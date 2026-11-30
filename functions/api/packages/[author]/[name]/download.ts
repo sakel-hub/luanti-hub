@@ -28,7 +28,8 @@ import {
   isPureGitD1Package,
   isMesehubArchiveHost,
   buildForgejoApiArchiveUrl,
-  rewriteMesehubArchiveUrlToApi
+  rewriteMesehubArchiveUrlToApi,
+  isUntrustedTunnelOrPrivateHost
 } from '../../../lib/upstream';
 import { findJam2026BrewBySlug } from '../../../lib/jam-2026';
 import { parseCookies, verifySessionToken } from '../../../auth/lib/session';
@@ -784,8 +785,22 @@ export async function onRequest(context: {
 
   const MAX_BUFFER_BYTES = 25 * 1024 * 1024; // 25 MB threshold for in-memory ZIP normalization
   let zipSafetyError: string | null = null;
+  const blockedHosts = new Set<string>();
+  let workerBlockedDirectFallbackUrl = '';
 
   for (const candidateUrl of candidateUrls) {
+    let candidateHost = '';
+    try {
+      candidateHost = new URL(candidateUrl).hostname.toLowerCase();
+    } catch {
+      continue;
+    }
+    if (candidateHost && blockedHosts.has(candidateHost)) {
+      continue;
+    }
+    const isSafeDirectUrl =
+      candidateUrl.startsWith('https://') && !isUntrustedTunnelOrPrivateHost(candidateUrl);
+
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 6500);
     try {
@@ -800,10 +815,38 @@ export async function onRequest(context: {
       });
       clearTimeout(timer);
 
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (res.headers?.get?.('X-LuantiHub-Redirect-Blocked') === '1') {
+          continue;
+        }
+        if (
+          res.status === 401 ||
+          res.status === 403 ||
+          res.status === 429 ||
+          res.status === 502 ||
+          res.status === 503
+        ) {
+          if (candidateHost) blockedHosts.add(candidateHost);
+          if (!workerBlockedDirectFallbackUrl && isSafeDirectUrl) {
+            workerBlockedDirectFallbackUrl = candidateUrl;
+          }
+        }
+        continue;
+      }
 
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
+      if (ct.includes('text/html')) {
+        if (candidateHost) blockedHosts.add(candidateHost);
+        if (
+          !workerBlockedDirectFallbackUrl &&
+          isSafeDirectUrl &&
+          res.headers?.get?.('X-LuantiHub-Redirect-Blocked') !== '1'
+        ) {
+          workerBlockedDirectFallbackUrl = candidateUrl;
+        }
+        continue;
+      }
+      if (ct.includes('application/json') || ct.includes('text/plain')) {
         continue;
       }
 
@@ -841,11 +884,19 @@ export async function onRequest(context: {
       clearTimeout(timer);
       if (err instanceof Error && /Unsafe ZIP archive rejected/i.test(err.message)) {
         zipSafetyError = err.message;
+      } else {
+        if (candidateHost) blockedHosts.add(candidateHost);
+        if (!workerBlockedDirectFallbackUrl && isSafeDirectUrl) {
+          workerBlockedDirectFallbackUrl = candidateUrl;
+        }
       }
     }
   }
 
   if (!hasContentDbMirror) {
+    if (!zipSafetyError && workerBlockedDirectFallbackUrl) {
+      return Response.redirect(workerBlockedDirectFallbackUrl, 302);
+    }
     return new Response(
       JSON.stringify({
         error: zipSafetyError || 'Package archive could not be retrieved from its Git repository.'

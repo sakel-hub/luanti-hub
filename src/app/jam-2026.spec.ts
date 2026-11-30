@@ -5170,4 +5170,171 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       clearIsolateCachesForTests();
     }
   });
+
+  it('preserves honest API headers for Forgejo /api/v1/ archives and returns safe 302 direct fallback when Cloudflare Worker IP is blocked by git.minetest.land', async () => {
+    clearIsolateCachesForTests();
+    resetJam2026IsolateCacheForTests();
+
+    const { fetchWithAnubisSupport } = await import('../../functions/api/lib/upstream');
+    const commitSha = '6f4853973b000b033098cb706093baf801153839';
+    const expectedApiArchiveUrl = `https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/archive/${commitSha}.zip`;
+
+    const origFetch = globalThis.fetch;
+    try {
+      // 1. fetchWithAnubisSupport preserves original User-Agent and Accept on /api/v1/ endpoints
+      const capturedApiHeaders: Array<{ url: string; ua: string; accept: string }> = [];
+      globalThis.fetch = vi.fn(async (input: any, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        const h = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+        capturedApiHeaders.push({
+          url,
+          ua: h.get('User-Agent') || '',
+          accept: h.get('Accept') || ''
+        });
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/zip' }
+        });
+      }) as any;
+
+      const apiRes = await fetchWithAnubisSupport(expectedApiArchiveUrl, {
+        headers: {
+          'User-Agent': 'Luanti/5.11.0 (LuantiHub; +https://luantihub.org)',
+          Accept: 'application/zip, application/octet-stream, */*'
+        }
+      });
+      expect(apiRes.status).toBe(200);
+      expect(capturedApiHeaders[0].ua).toBe('Luanti/5.11.0 (LuantiHub; +https://luantihub.org)');
+      expect(capturedApiHeaders[0].ua).not.toContain('Mozilla/5.0');
+      expect(capturedApiHeaders[0].accept).toBe('application/zip, application/octet-stream, */*');
+
+      // 2. When Worker IP is blocked (403) on git.minetest.land for anthony_blanthony/all_the_time,
+      //    skip redundant retries on the blocked host and return 302 to the verified Forgejo API zip URL
+      const makeMockDb = () => ({
+        prepare: (sql: string) => ({
+          bind: () => ({
+            first: async () => {
+              if (sql.includes('FROM packages')) {
+                return {
+                  id: 'anthony_blanthony/all_the_time',
+                  author_name: 'anthony_blanthony',
+                  name: 'all_the_time',
+                  type: 'game',
+                  status: 'active',
+                  repo_url: 'https://git.minetest.land/anthony_blanthony/all_the_time',
+                  provider: 'mesehub',
+                  default_branch: 'ALL_THE_TIME',
+                  tags: JSON.stringify(['jam_game_2026', 'gamejam', 'git', 'mesehub', 'game']),
+                  contentdb_downloads: 0,
+                  latest_commit_sha: commitSha
+                };
+              }
+              return null;
+            },
+            all: async () => {
+              if (sql.includes('FROM releases')) {
+                return {
+                  results: [
+                    {
+                      id: 1617,
+                      version: '6f48539',
+                      tag_name: '6f48539',
+                      commit_sha: commitSha,
+                      download_url: expectedApiArchiveUrl
+                    }
+                  ]
+                };
+              }
+              return { results: [] };
+            },
+            run: async () => ({ meta: { changes: 1 } })
+          })
+        })
+      });
+
+      const brewJson = JSON.stringify([
+        {
+          repository: 'https://git.minetest.land/anthony_blanthony/all_the_time',
+          commit: commitSha,
+          title: 'ALL THE TIME',
+          description: 'ALL THE TIME.',
+          hasScreenshot: true,
+          publishedAt: '2026-11-29T23:46:52.560Z'
+        }
+      ]);
+
+      let mesehubAttempts = 0;
+      globalThis.fetch = vi.fn(async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.startsWith('https://jam.greenxenith.com/api/brews')) {
+          return new Response(brewJson, { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url.startsWith('https://git.minetest.land/')) {
+          mesehubAttempts++;
+          return new Response('Forbidden', { status: 403 });
+        }
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as any;
+
+      const blockedRes = await handlePackageDownload({
+        params: { author: 'anthony_blanthony', name: 'all_the_time' },
+        request: new Request('https://luantihub.org/api/packages/anthony_blanthony/all_the_time/download/?reason=new', {
+          headers: { 'User-Agent': 'Luanti/5.14.0' }
+        }),
+        env: { DB: makeMockDb() }
+      });
+      expect(blockedRes.status).toBe(302);
+      expect(blockedRes.headers.get('Location')).toBe(expectedApiArchiveUrl);
+      expect(mesehubAttempts).toBe(1);
+
+      // 3. Genuinely missing repo returning 404 still returns 404 (never 302)
+      globalThis.fetch = vi.fn(async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.startsWith('https://jam.greenxenith.com/api/brews')) {
+          return new Response(brewJson, { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url.startsWith('https://git.minetest.land/')) {
+          return new Response('Not Found', { status: 404 });
+        }
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as any;
+
+      const missingRes = await handlePackageDownload({
+        params: { author: 'anthony_blanthony', name: 'all_the_time' },
+        request: new Request('https://luantihub.org/api/packages/anthony_blanthony/all_the_time/download/?reason=new', {
+          headers: { 'User-Agent': 'Luanti/5.14.0' }
+        }),
+        env: { DB: makeMockDb() }
+      });
+      expect(missingRes.status).toBe(404);
+
+      // 4. SSRF-blocked redirect (X-LuantiHub-Redirect-Blocked: 1) never records a 302 fallback
+      globalThis.fetch = vi.fn(async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.startsWith('https://jam.greenxenith.com/api/brews')) {
+          return new Response(brewJson, { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url.startsWith('https://git.minetest.land/')) {
+          return new Response('', {
+            status: 302,
+            headers: { Location: 'https://evil-tunnel.trycloudflare.com/payload.zip' }
+          });
+        }
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as any;
+
+      const ssrfRes = await handlePackageDownload({
+        params: { author: 'anthony_blanthony', name: 'all_the_time' },
+        request: new Request('https://luantihub.org/api/packages/anthony_blanthony/all_the_time/download/?reason=new', {
+          headers: { 'User-Agent': 'Luanti/5.14.0' }
+        }),
+        env: { DB: makeMockDb() }
+      });
+      expect(ssrfRes.status).toBe(404);
+    } finally {
+      globalThis.fetch = origFetch;
+      clearIsolateCachesForTests();
+      resetJam2026IsolateCacheForTests();
+    }
+  });
 });

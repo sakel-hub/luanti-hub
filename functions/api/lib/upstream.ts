@@ -5203,14 +5203,16 @@ export async function fetchWithAnubisSupport(
     return new Response('Bad Gateway: Too many upstream redirects.', { status: 502 });
   };
 
+  const isProgrammaticApiPath = pathname.toLowerCase().startsWith('/api/');
   const isAnubisCandidate =
-    host.includes('minetest.land') ||
-    host.includes('mesehub') ||
-    host.includes('mese.hub') ||
-    host.includes('gitea') ||
-    host.includes('forgejo') ||
-    host.includes('codeberg') ||
-    host.startsWith('git.');
+    !isProgrammaticApiPath &&
+    (host.includes('minetest.land') ||
+      host.includes('mesehub') ||
+      host.includes('mese.hub') ||
+      host.includes('gitea') ||
+      host.includes('forgejo') ||
+      host.includes('codeberg') ||
+      host.startsWith('git.'));
   if (!isAnubisCandidate) {
     return fetchWithManualRedirectGuard(url, init);
   }
