@@ -9,6 +9,7 @@ import {
   invalidateEdgeCacheKeys,
   fetchGitRepoReleasesAndTags,
   fetchGitSmartHttpRefs,
+  fetchGitCommitTimestampIso,
   syncDebouncedGitVersionStamp,
   buildGitBranchArchiveUrl,
   rewriteRelativeMarkdownUrls,
@@ -68,7 +69,8 @@ import {
   computeLuantiClientReleaseId,
   resolveGitProviderFromRepoUrl,
   runWithD1ColumnFallback,
-  claimD1BackfillSlot
+  claimD1BackfillSlot,
+  rewriteMesehubArchiveUrlToApi
 } from '../../../lib/upstream';
 import {
   fetchJam2026FallbackReadme,
@@ -461,8 +463,8 @@ function buildNormalizedReleases(
         title: r.title || r.tag_name || r.version,
         tag_name: r.tag_name || r.version,
         commit_sha: r.commit_sha,
-        url: r.download_url || r.url,
-        download_url: r.download_url || r.url,
+        url: rewriteMesehubArchiveUrlToApi(r.download_url || r.url || ''),
+        download_url: rewriteMesehubArchiveUrlToApi(r.download_url || r.url || ''),
         size: r.size || r.file_size || undefined,
         file_size: typeof r.file_size === 'string' ? r.file_size : (Number(r.size) > 0 ? formatByteSize(Number(r.size)) : undefined),
         min_minetest_version: r.min_minetest_version,
@@ -1351,7 +1353,8 @@ export async function onRequestGet(context: { request?: Request; params: { autho
                   context.env.DB,
                   d1Pkg,
                   fastBundledReleases[0]?.commit_sha || fastBundledReleases[0]?.tag_name,
-                  true
+                  true,
+                  fastBundledReleases[0]?.released_at || fastBundledReleases[0]?.release_date || null
                 );
               }
             } catch {
@@ -1594,7 +1597,12 @@ export async function onRequestGet(context: { request?: Request; params: { autho
             d1Pkg.updated_at || d1Pkg.created_at || null
           );
         } else if (smartRefs?.headSha) {
-          await syncDebouncedGitVersionStamp(context.env.DB, d1Pkg, smartRefs.headSha, false);
+          const headTs = await fetchGitCommitTimestampIso(
+            d1Pkg.repo_url,
+            d1Pkg.default_branch || smartRefs?.defaultBranch,
+            smartRefs.headSha
+          ).catch(() => null);
+          await syncDebouncedGitVersionStamp(context.env.DB, d1Pkg, smartRefs.headSha, false, headTs);
         }
       }
       const branch = d1Pkg.default_branch || smartRefs?.defaultBranch || 'main';
@@ -2360,8 +2368,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
   const d1HardDeps = parseJsonArray(d1Pkg?.dependencies);
   const d1SoftDeps = parseJsonArray(d1Pkg?.optional_dependencies);
   const isRegisteredInGitCommunity = Boolean(
-    (d1Pkg && (d1Pkg.provider !== 'contentdb' || d1Tags.includes('git'))) ||
-    (Boolean(repoUrl) && (normalizedTags.includes('jam_game_2026') || d1Tags.includes('jam_game_2026')))
+    d1Pkg && (d1Pkg.provider !== 'contentdb' || d1Tags.includes('git'))
   );
   const sources: Array<'official' | 'git'> = isRegisteredInGitCommunity ? ['official', 'git'] : ['official'];
 
@@ -3257,8 +3264,7 @@ export async function onRequestPatch(context: { request: Request; params: { auth
           provider = ?,
           short_desc = COALESCE(NULLIF(?, ''), short_desc),
           latest_commit_sha = COALESCE(?, latest_commit_sha),
-          metadata_synced_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE metadata_synced_at END,
-          updated_at = CURRENT_TIMESTAMP
+          metadata_synced_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE metadata_synced_at END
         WHERE id = ?`
       ).bind(
         JSON.stringify(finalTags),

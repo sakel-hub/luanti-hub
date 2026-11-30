@@ -121,6 +121,7 @@ describe('provideLuantiWebMcpTools', () => {
     {
       id: 'zenonseth/strata',
       author: 'zenonseth',
+      author_id: 'user-zenonseth-1',
       name: 'strata',
       title: 'Strata',
       type: 'game',
@@ -131,6 +132,28 @@ describe('provideLuantiWebMcpTools', () => {
       license: 'MIT',
       media_license: 'CC-BY-SA-4.0',
       repo_url: 'https://codeberg.org/zenonseth/strata',
+      provider: 'codeberg',
+      source: 'git',
+      sources: ['git'],
+      tags: ['jam_game_2026', 'gamejam', 'game'],
+      badge_tags: ['jam_game_2026'],
+      min_minetest_version: '5.18.0',
+      status: 'active'
+    },
+    {
+      id: 'exevirus/back_tracks',
+      author: 'exevirus',
+      name: 'back_tracks',
+      title: 'Back Tracks',
+      type: 'game',
+      short_desc: 'Unclaimed Jam 2026 entry without a registered Luanti Hub author.',
+      thumbnail: '/logo.svg',
+      score: 0,
+      downloads: 50,
+      license: 'MIT',
+      media_license: 'CC-BY-SA-4.0',
+      repo_url: 'https://github.com/exevirus/back_tracks',
+      provider: 'github',
       source: 'git',
       sources: ['git'],
       tags: ['jam_game_2026', 'gamejam', 'game'],
@@ -308,13 +331,14 @@ describe('provideLuantiWebMcpTools', () => {
     const allGames = JSON.parse(
       String(searchTool.execute({ type: 'game', limit: 10 }, { signal: new AbortController().signal }))
     );
-    expect(allGames.totalMatches).toBe(2);
+    expect(allGames.totalMatches).toBe(3);
     expect(allGames.packages.map((p: { id: string }) => p.id)).toEqual([
       'Wuzzy/mineclonia',
-      'zenonseth/strata'
+      'zenonseth/strata',
+      'exevirus/back_tracks'
     ]);
 
-    // Filter by tag + git source
+    // Filter by tag + git source (must exclude unregistered Git entries like exevirus/back_tracks)
     const jamGit = JSON.parse(
       String(
         searchTool.execute(

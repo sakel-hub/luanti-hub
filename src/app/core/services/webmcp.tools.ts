@@ -4,7 +4,7 @@ import {
   makeEnvironmentProviders,
   provideExperimentalWebMcpTools
 } from '@angular/core';
-import { LuantiPackage } from '../models/package.model';
+import { LuantiPackage, isRegisteredGitCommunityPackage } from '../models/package.model';
 import { PackageService } from './package.service';
 
 const MIN_SEARCH_LIMIT = 1;
@@ -149,7 +149,11 @@ export function provideLuantiWebMcpTools(): EnvironmentProviders {
               if (!matchesPackageType(pkg, requestedType)) {
                 return false;
               }
-              if (requestedSource !== 'all') {
+              if (requestedSource === 'git') {
+                if (!isRegisteredGitCommunityPackage(pkg)) {
+                  return false;
+                }
+              } else if (requestedSource !== 'all') {
                 const hasSource =
                   pkg.source === requestedSource ||
                   (Array.isArray(pkg.sources) &&

@@ -97,7 +97,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       {
         url: 'https://git.minetest.land/rubenwardy/jam_quest',
         expectedProvider: 'mesehub',
-        expectedZip: 'https://git.minetest.land/rubenwardy/jam_quest/archive/abc1234.zip'
+        expectedZip: 'https://git.minetest.land/api/v1/repos/rubenwardy/jam_quest/archive/abc1234.zip'
       },
       {
         url: 'https://gitlab.com/team_luanti/sub_group/voxel_jam',
@@ -893,6 +893,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       providers: [provideHttpClient(), provideHttpClientTesting(), PackageService]
     });
     const pkgService = TestBed.inject(PackageService);
+    await new Promise((r) => setTimeout(r, 10));
     (pkgService as any).edgeApiAvailable = true;
     (pkgService as any).__allowPromoTagSyncInTests = true;
 
@@ -1017,7 +1018,8 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
     expect(catalogAfterSync[0].badge_tags).toContain('jam_game_2026');
     expect(catalogAfterSync[0].repo_url).toBe('https://gitlab.com/sztest/confspace');
     expect(catalogAfterSync[0].sources).toContain('official');
-    expect(catalogAfterSync[0].sources).toContain('git');
+    expect(catalogAfterSync[0].sources).not.toContain('git');
+    expect(catalogAfterSync[0].source).toBe('official');
 
     const promoRows = pkgService.activePromotionalRows();
     expect(promoRows).toHaveLength(1);
@@ -1031,18 +1033,23 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
   });
 
   it('stamps Jam 2026 tags post-hydration when repo_url is discovered later and handles mid-flight applyBootPayload sync races', async () => {
+    localStorage.removeItem('lh_hydrated_meta_v17');
+    sessionStorage.clear();
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting(), PackageService]
     });
-    const pkgService = TestBed.inject(PackageService);
-    (pkgService as any).edgeApiAvailable = true;
-    (pkgService as any).__allowPromoTagSyncInTests = true;
 
     let resolveFirstJamFetch!: (res: Response) => void;
     let jamFetchCount = 0;
 
     globalThis.fetch = vi.fn(async (input: any) => {
       const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('/api/packages/?boot=1')) {
+        return new Response(JSON.stringify({ packages: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
       if (url.includes('/api/jam-2026')) {
         jamFetchCount++;
         const payload = {
@@ -1094,6 +1101,11 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       }
       return new Response('{}', { status: 200 });
     }) as any;
+
+    const pkgService = TestBed.inject(PackageService);
+    await new Promise((r) => setTimeout(r, 10));
+    (pkgService as any).edgeApiAvailable = true;
+    (pkgService as any).__allowPromoTagSyncInTests = true;
 
     const jamPromo = {
       id: 'promo-jam-2026',
@@ -1180,7 +1192,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 80));
 
     // Now simulate /api/packages/hydrate discovering repo_url for Warr1024/confspace!
     const unhydratedWarr = pkgService
@@ -1200,7 +1212,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
     expect(confspaceCards[0].tags).toContain('gamejam');
     expect(confspaceCards[0].badge_tags).toContain('jam_game_2026');
     expect(confspaceCards[0].sources).toContain('official');
-    expect(confspaceCards[0].sources).toContain('git');
+    expect(pkgService.decentralizedGitPackages().map((p) => p.id)).not.toContain('Warr1024/confspace');
 
     const promoRowPkgs = pkgService.activePromotionalRows()[0].packages;
     expect(promoRowPkgs).toHaveLength(1);
@@ -1394,17 +1406,22 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
   });
 
   it('does not trigger repeated network fetches or reactive loops when an active promotional row has 0 matching packages and _packages updates during hydration', async () => {
+    localStorage.removeItem('lh_hydrated_meta_v17');
+    sessionStorage.clear();
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting(), PackageService]
     });
-    const pkgService = TestBed.inject(PackageService);
-    (pkgService as any).__allowPromoTagSyncInTests = true;
-    (pkgService as any).edgeApiAvailable = true;
 
     let jamFetchCount = 0;
     let tagFetchCount = 0;
     globalThis.fetch = vi.fn(async (input: any) => {
       const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('/api/packages/?boot=1')) {
+        return new Response(JSON.stringify({ packages: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
       if (url.startsWith('/api/jam-2026')) {
         jamFetchCount++;
         return new Response(JSON.stringify({ brews: [] }), {
@@ -1424,6 +1441,10 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
         headers: { 'Content-Type': 'application/json' }
       });
     }) as any;
+
+    const pkgService = TestBed.inject(PackageService);
+    (pkgService as any).__allowPromoTagSyncInTests = true;
+    (pkgService as any).edgeApiAvailable = true;
 
     const jamPromo = {
       id: 'luanti-jam-2026-empty',
@@ -1462,7 +1483,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
     });
 
     TestBed.flushEffects();
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise((r) => setTimeout(r, 80));
 
     expect(jamFetchCount).toBe(1);
     expect(tagFetchCount).toBe(1);
@@ -4927,6 +4948,223 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       const liteJson: any = await liteRes.json();
       expect(liteJson.score).toBe(0);
       expect(healedScoreZero).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+      clearIsolateCachesForTests();
+    }
+  });
+
+  it('downloads MeseHub (git.minetest.land) packages like ALL THE TIME via /api/v1/repos/.../archive/... even with legacy web /archive/ rows in D1 and preserves PWA/other forge archive behavior', async () => {
+    const cachesMock = createInMemoryEdgeCaches();
+    (globalThis as any).caches = cachesMock;
+    clearIsolateCachesForTests();
+    await invalidateEdgeCacheKeys([
+      BOOT_CATALOG_EDGE_CACHE_KEY,
+      UPDATES_EDGE_CACHE_KEY,
+      IN_GAME_CATALOG_CACHE_PREFIX
+    ]);
+
+    const {
+      buildGitBranchArchiveUrl,
+      buildGitTagArchiveUrl,
+      rewriteMesehubArchiveUrlToApi
+    } = await import('../../functions/api/lib/upstream');
+    const { convertJam2026BrewToRawPackage } = await import('./core/services/jam-2026-sync.helper');
+    const { PackageService } = await import('./core/services/package.service');
+
+    // 1. Archive URL builders use Forgejo API for MeseHub while preserving Codeberg/GitHub/GitLab
+    expect(
+      buildGitBranchArchiveUrl(
+        'https://git.minetest.land/anthony_blanthony/all_the_time',
+        'anthony_blanthony',
+        'all_the_time',
+        'HEAD',
+        'mesehub'
+      )
+    ).toBe('https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/archive/HEAD.zip');
+    expect(
+      buildGitTagArchiveUrl('mesehub', 'git.minetest.land', 'anthony_blanthony', 'all_the_time', 'v1.0.0')
+    ).toBe('https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/archive/v1.0.0.zip');
+    expect(
+      buildGitBranchArchiveUrl('https://codeberg.org/wuzzy/eyeballs', 'Wuzzy', 'eyeballs', 'HEAD', 'codeberg')
+    ).toBe('https://codeberg.org/wuzzy/eyeballs/archive/HEAD.zip');
+
+    // Legacy web /archive/ URLs on MeseHub are rewritten to /api/v1/repos/.../archive/...
+    expect(
+      rewriteMesehubArchiveUrlToApi(
+        'https://git.minetest.land/anthony_blanthony/all_the_time/archive/6f4853973b000b033098cb706093baf801153839.zip'
+      )
+    ).toBe(
+      'https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/archive/6f4853973b000b033098cb706093baf801153839.zip'
+    );
+    expect(rewriteMesehubArchiveUrlToApi('https://codeberg.org/wuzzy/eyeballs/archive/HEAD.zip')).toBe(
+      'https://codeberg.org/wuzzy/eyeballs/archive/HEAD.zip'
+    );
+
+    // 2. Client-side Jam 2026 sync helper emits the Forgejo API zip URL for MeseHub
+    const clientBrew = convertJam2026BrewToRawPackage({
+      repository: 'https://git.minetest.land/anthony_blanthony/all_the_time',
+      commit: '6f4853973b000b033098cb706093baf801153839',
+      title: 'ALL THE TIME',
+      description: 'ALL THE TIME.',
+      commitUrl:
+        'https://git.minetest.land/anthony_blanthony/all_the_time/src/commit/6f4853973b000b033098cb706093baf801153839',
+      hasScreenshot: true,
+      publishedAt: '2026-11-29T23:46:52.560Z'
+    });
+    expect(clientBrew?.['download_zip_url']).toBe(
+      'https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/archive/6f4853973b000b033098cb706093baf801153839.zip'
+    );
+
+    // 3. Backend /download endpoint succeeds for anthony_blanthony/all_the_time even when D1 holds a legacy web /archive/ row
+    const commitSha = '6f4853973b000b033098cb706093baf801153839';
+    const expectedApiArchiveUrl = `https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/archive/${commitSha}.zip`;
+    const gameZipBytes = buildCrcZip([
+      { path: 'all_the_time/game.conf', content: 'title = ALL THE TIME\nauthor = Anthony_Blanthony\n' },
+      { path: 'all_the_time/MODS/ATT/init.lua', content: '-- all the time\n' }
+    ]);
+
+    const origFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: any) => {
+      const url = typeof input === 'string' ? input : input.url;
+      requestedUrls.push(url);
+      if (url === 'https://jam.greenxenith.com/api/brews') {
+        return new Response(
+          JSON.stringify([
+            {
+              repository: 'https://git.minetest.land/anthony_blanthony/all_the_time',
+              commit: commitSha,
+              title: 'ALL THE TIME',
+              description: 'ALL THE TIME.',
+              commitUrl: `https://git.minetest.land/anthony_blanthony/all_the_time/src/commit/${commitSha}`,
+              hasScreenshot: true,
+              publishedAt: '2026-11-29T23:46:52.560Z'
+            }
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === expectedApiArchiveUrl) {
+        return new Response(gameZipBytes as unknown as BodyInit, {
+          status: 200,
+          headers: { 'Content-Type': 'application/zip' }
+        });
+      }
+      if (url.startsWith('https://git.minetest.land/') && url.includes('/archive/') && !url.includes('/api/v1/repos/')) {
+        return new Response('<html><title>Sign in - Mesehub</title></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' }
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as any;
+
+    try {
+      const mockDb = {
+        prepare: (sql: string) => ({
+          bind: (..._args: any[]) => ({
+            first: async () => {
+              if (sql.includes('FROM packages')) {
+                return {
+                  id: 'anthony_blanthony/all_the_time',
+                  author_name: 'anthony_blanthony',
+                  name: 'all_the_time',
+                  type: 'game',
+                  status: 'active',
+                  repo_url: 'https://git.minetest.land/anthony_blanthony/all_the_time',
+                  provider: 'mesehub',
+                  default_branch: 'ALL_THE_TIME',
+                  min_minetest_version: '5.18.0',
+                  tags: JSON.stringify(['jam_game_2026', 'gamejam', 'git', 'mesehub', 'game']),
+                  contentdb_downloads: 0,
+                  latest_commit_sha: commitSha,
+                  updated_at: '2026-11-29T23:46:52.560Z'
+                };
+              }
+              return null;
+            },
+            all: async () => {
+              if (sql.includes('FROM releases')) {
+                return {
+                  results: [
+                    {
+                      id: 1605,
+                      version: '6f48539',
+                      tag_name: '6f48539',
+                      commit_sha: commitSha,
+                      download_url: `https://git.minetest.land/anthony_blanthony/all_the_time/archive/${commitSha}.zip`
+                    }
+                  ]
+                };
+              }
+              return { results: [] };
+            },
+            run: async () => ({ meta: { changes: 1 } })
+          })
+        })
+      };
+
+      const dlRes = await handlePackageDownload({
+        params: { author: 'anthony_blanthony', name: 'all_the_time' },
+        request: new Request('https://luantihub.org/api/packages/anthony_blanthony/all_the_time/download/?reason=new', {
+          headers: { 'User-Agent': 'Luanti/5.18.0' }
+        }),
+        env: { DB: mockDb }
+      });
+
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.headers.get('Content-Type')).toBe('application/zip');
+      const outBytes = new Uint8Array(await dlRes.arrayBuffer());
+      expect(outBytes[0]).toBe(0x50);
+      expect(outBytes[1]).toBe(0x4b);
+      expect(requestedUrls).toContain(expectedApiArchiveUrl);
+      expect(
+        requestedUrls.some((u) => u.startsWith('https://git.minetest.land/') && u.includes('/archive/') && !u.includes('/api/v1/repos/'))
+      ).toBe(false);
+
+      // 4. PWA PackageService.downloadPackage rewrites legacy MeseHub release URLs and preserves standard Edge API downloads
+      const pkgService = TestBed.inject(PackageService);
+      (pkgService as any).edgeApiAvailable = true;
+      const anchorClicks: string[] = [];
+      const origCreateElement = document.createElement.bind(document);
+      const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tagName: string, options?: any) => {
+        const el = origCreateElement(tagName, options);
+        if (tagName.toLowerCase() === 'a') {
+          vi.spyOn(el as HTMLAnchorElement, 'click').mockImplementation(() => {
+            anchorClicks.push((el as HTMLAnchorElement).getAttribute('href') || '');
+          });
+        }
+        return el;
+      }) as any);
+      vi.spyOn(pkgService, 'trackDownload').mockImplementation(() => {});
+
+      const testPkg = {
+        id: 'anthony_blanthony/all_the_time',
+        author: 'anthony_blanthony',
+        name: 'all_the_time',
+        title: 'ALL THE TIME',
+        type: 'game',
+        provider: 'mesehub',
+        source: 'git',
+        sources: ['git'],
+        repo_url: 'https://git.minetest.land/anthony_blanthony/all_the_time',
+        default_branch: 'ALL_THE_TIME'
+      } as any;
+
+      pkgService.downloadPackage(
+        testPkg,
+        `https://git.minetest.land/anthony_blanthony/all_the_time/archive/${commitSha}.zip`
+      );
+      expect(anchorClicks[0]).toBe(expectedApiArchiveUrl);
+
+      (pkgService as any).edgeApiAvailable = false;
+      pkgService.downloadPackage(testPkg);
+      expect(anchorClicks[1]).toBe(
+        'https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/archive/ALL_THE_TIME.zip'
+      );
+
+      createSpy.mockRestore();
     } finally {
       globalThis.fetch = origFetch;
       clearIsolateCachesForTests();

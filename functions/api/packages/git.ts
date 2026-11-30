@@ -18,6 +18,7 @@ import {
   parseJsonArray,
   invalidateEdgeCacheKeys,
   fetchGitRepoReleasesAndTags,
+  buildGitReleasesTagsCacheKey,
   buildGitBranchArchiveUrl,
   rewriteRelativeMarkdownUrls,
   autoResolveBrokenRepoReport,
@@ -317,8 +318,12 @@ async function resolveAuditGitReleases(
 
   const target = parseGitRepoTarget(repoUrl, owner, repo);
   if (smartRefs && smartRefs.tags.length > 0 && target) {
-    const encOwnerPath = target.owner.split('/').map(encodeURIComponent).join('/');
-    const relCacheKey = `/__git_releases_tags_v3/${target.host}/${encOwnerPath}/${encodeURIComponent(target.repo.toLowerCase())}/${encodeURIComponent(rawMinVersion)}`;
+    const relCacheKey = buildGitReleasesTagsCacheKey(
+      target.host,
+      target.owner,
+      target.repo,
+      rawMinVersion
+    );
     const cachedReleases = await readEdgeCacheJson<DiscoveredGitRelease[]>(relCacheKey);
 
     if (Array.isArray(cachedReleases) && cachedReleases.length > 0) {
@@ -2538,6 +2543,15 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
         (packagePayload as any).file_size = estFileSize;
       }
 
+      const rawTopRelIso = String(discoveredReleases[0]?.released_at || '').trim();
+      const parsedTopRelMs = rawTopRelIso ? Date.parse(rawTopRelIso) : NaN;
+      const verifiedReleaseUpdatedIso =
+        Number.isFinite(parsedTopRelMs) &&
+        parsedTopRelMs > 0 &&
+        parsedTopRelMs <= Date.now() + 5 * 60 * 1000
+          ? new Date(parsedTopRelMs).toISOString()
+          : null;
+
       const runPackageUpsert = () => context.env.DB.prepare(`
         INSERT INTO packages (
           id, author_id, author_name, name, title, type, short_desc, long_desc,
@@ -2607,7 +2621,10 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
             WHEN packages.status_reason LIKE '[ADMIN]%' THEN packages.flagged_at
             ELSE NULL
           END,
-          updated_at = CURRENT_TIMESTAMP
+          updated_at = CASE
+            WHEN ? IS NOT NULL AND (packages.updated_at IS NULL OR datetime(?) > datetime(packages.updated_at)) THEN ?
+            ELSE packages.updated_at
+          END
       `).bind(
         packageId,
         authorId,
@@ -2649,7 +2666,10 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
         initialStatus,
         initialStatusReason,
         initialStatus,
-        preservedCreatedAt
+        preservedCreatedAt,
+        verifiedReleaseUpdatedIso,
+        verifiedReleaseUpdatedIso,
+        verifiedReleaseUpdatedIso
       ).run();
 
       let columnsRetried = false;

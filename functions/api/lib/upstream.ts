@@ -843,8 +843,17 @@ import {
   normalizeRepoKey,
   DEFUNCT_GIT_HOSTS,
   isEligibleGitRepoUrl,
-  buildRawDirectoryBaseUrl
+  buildRawDirectoryBaseUrl,
+  isMesehubArchiveHost,
+  buildForgejoApiArchiveUrl,
+  rewriteMesehubArchiveUrlToApi
 } from '../../../src/app/core/config/git-providers.config';
+export {
+  isMesehubArchiveHost,
+  buildForgejoApiArchiveUrl,
+  rewriteMesehubArchiveUrlToApi
+};
+
 export {
   parseJsonArray,
   extractEngineVersionString,
@@ -1781,6 +1790,9 @@ export function buildGitBranchArchiveUrl(
       : `https://github.com/${encOwner}/${encRepo}/archive/refs/heads/${safeBranch}.zip`;
   }
   const { provider, host, owner, repo } = target;
+  if (isMesehubArchiveHost(host, _providerHint)) {
+    return buildForgejoApiArchiveUrl(host, owner, repo, isHead ? 'HEAD' : rawBranch);
+  }
   if (host.includes('bitbucket.org')) {
     return `https://bitbucket.org/${owner}/${repo}/get/${isHead ? 'HEAD' : safeBranch}.zip`;
   }
@@ -2366,15 +2378,15 @@ export function buildGitTagArchiveUrl(
 ): string {
   const encTag = encodeURIComponent(tagName);
   const lowerHost = (host || '').toLowerCase();
+  if (isMesehubArchiveHost(lowerHost, provider)) {
+    return buildForgejoApiArchiveUrl(host, owner, repo, tagName);
+  }
   if (provider === 'bitbucket' || lowerHost.includes('bitbucket.org')) {
     return `https://bitbucket.org/${owner}/${repo}/get/${encTag}.zip`;
   }
   if (
     provider === 'codeberg' ||
-    provider === 'mesehub' ||
     lowerHost.includes('codeberg') ||
-    lowerHost.includes('minetest.land') ||
-    lowerHost.includes('mesehub') ||
     lowerHost.includes('gitea') ||
     lowerHost.includes('forgejo')
   ) {
@@ -2751,6 +2763,19 @@ export async function fetchGitSmartHttpRefs(
 }
 
 /**
+ * Returns true when two version fingerprints represent the exact same commit SHA,
+ * including 7..12 char abbreviated SHAs vs full 40-char SHAs of the same commit.
+ */
+export function areEquivalentHexCommitShas(a?: string | null, b?: string | null): boolean {
+  const la = String(a || '').trim().toLowerCase();
+  const lb = String(b || '').trim().toLowerCase();
+  if (!la || !lb) return false;
+  if (la === lb) return true;
+  const hexRe = /^[0-9a-f]{7,40}$/;
+  return hexRe.test(la) && hexRe.test(lb) && (la.startsWith(lb) || lb.startsWith(la));
+}
+
+/**
  * Synchronizes a Git package's latest version fingerprint (`latestTag || headSha`) into D1
  * with a 6-hour trailing-edge debounce window for branch-only commit updates so rapid multi-commit
  * pushes coalesce into a single update notification.
@@ -2780,7 +2805,17 @@ export async function syncDebouncedGitVersionStamp(
     return false;
   }
 
-  if (prev === cleanNext) return false;
+  if (areEquivalentHexCommitShas(prev, cleanNext) || prev === cleanNext) {
+    if (cleanNext.length > prev.length) {
+      try {
+        await db.prepare(`UPDATE packages SET latest_commit_sha = ? WHERE id = ?`).bind(cleanNext, d1Pkg.id).run();
+        d1Pkg.latest_commit_sha = cleanNext;
+      } catch {
+        // Non-fatal
+      }
+    }
+    return false;
+  }
 
   // Guard against representation switches (e.g. a 7-40 char hex commit SHA vs a non-hex tag label)
   // so switching between a tag name and its underlying commit SHA does not falsely bump updated_at.
@@ -2802,10 +2837,22 @@ export async function syncDebouncedGitVersionStamp(
 
   const prevUpdatedMs = Date.parse(String(d1Pkg.updated_at || '')) || 0;
   const obsMs = observedReleaseDateIso ? (Date.parse(String(observedReleaseDateIso)) || 0) : 0;
+  const maxAllowedFutureMs = Date.now() + 5 * 60 * 1000;
+
+  // Never fabricate `updated_at = now` when upstream release/commit date is missing or implausibly future-dated.
+  if (obsMs <= 0 || obsMs > maxAllowedFutureMs) {
+    try {
+      await db.prepare(`UPDATE packages SET latest_commit_sha = ? WHERE id = ?`).bind(cleanNext, d1Pkg.id).run();
+      d1Pkg.latest_commit_sha = cleanNext;
+    } catch {
+      // Non-fatal
+    }
+    return false;
+  }
 
   // If the observed release/tag timestamp is not newer than the package's existing updated_at,
-  // record the normalized commit SHA in D1 without bumping updated_at to Date.now().
-  if (obsMs > 0 && prevUpdatedMs > 0 && obsMs <= prevUpdatedMs) {
+  // record the normalized commit SHA in D1 without bumping updated_at.
+  if (prevUpdatedMs > 0 && obsMs <= prevUpdatedMs) {
     try {
       await db.prepare(`UPDATE packages SET latest_commit_sha = ? WHERE id = ?`).bind(cleanNext, d1Pkg.id).run();
       d1Pkg.latest_commit_sha = cleanNext;
@@ -2825,7 +2872,7 @@ export async function syncDebouncedGitVersionStamp(
   }
 
   try {
-    const nextUpdatedIso = obsMs > 0 ? new Date(obsMs).toISOString() : new Date().toISOString();
+    const nextUpdatedIso = new Date(obsMs).toISOString();
     await db
       .prepare(`UPDATE packages SET latest_commit_sha = ?, updated_at = ? WHERE id = ?`)
       .bind(cleanNext, nextUpdatedIso, d1Pkg.id)
@@ -2836,6 +2883,16 @@ export async function syncDebouncedGitVersionStamp(
   } catch {
     return false;
   }
+}
+
+export function buildGitReleasesTagsCacheKey(
+  host: string,
+  owner: string,
+  repo: string,
+  minMinetestVersion = '5.0.0'
+): string {
+  const encOwnerPath = owner.split('/').map(encodeURIComponent).join('/');
+  return `/__git_releases_tags_v4/${host}/${encOwnerPath}/${encodeURIComponent(repo.toLowerCase())}/${encodeURIComponent(minMinetestVersion)}`;
 }
 
 /**
@@ -2867,7 +2924,7 @@ export async function fetchGitRepoReleasesAndTags(
 
   const { provider, host, owner, repo } = target;
   const encOwnerPath = owner.split('/').map(encodeURIComponent).join('/');
-  const relCacheKey = `/__git_releases_tags_v3/${host}/${encOwnerPath}/${encodeURIComponent(repo.toLowerCase())}/${encodeURIComponent(minMinetestVersion)}`;
+  const relCacheKey = buildGitReleasesTagsCacheKey(host, owner, repo, minMinetestVersion);
   if (!forceRefresh) {
     const cachedReleases = await readEdgeCacheJson<DiscoveredGitRelease[]>(relCacheKey);
     if (Array.isArray(cachedReleases) && cachedReleases.length > 0) {
@@ -3118,69 +3175,130 @@ export async function fetchGitRepoReleasesAndTags(
     }
   }
 
-  // 3. Graceful Atom/RSS feed fallback if REST APIs were rate-limited or disabled on the forge
-  if (results.length === 0 && provider !== 'bitbucket') {
-    const feedUrls =
-      provider === 'github'
-        ? [
-            `https://github.com/${encOwnerPath}/${encodeURIComponent(repo)}/releases.atom`,
-            `https://github.com/${encOwnerPath}/${encodeURIComponent(repo)}/tags.atom`
-          ]
-        : provider === 'gitlab'
-          ? [`https://${host}/${encOwnerPath}/${encodeURIComponent(repo)}/-/tags?format=atom`]
-          : [`https://${host}/${encOwnerPath}/${encodeURIComponent(repo)}/releases.rss`];
-
-    for (const feedUrl of feedUrls) {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3200);
+  const parseFeedTagEntries = (xml: string): Array<{ tagName: string; rawTitle: string; releasedAt: string }> => {
+    const entries: Array<{ tagName: string; rawTitle: string; releasedAt: string }> = [];
+    const itemRegex = /<(?:entry|item)>([\s\S]*?)<\/(?:entry|item)>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = itemRegex.exec(xml)) !== null && entries.length < MAX_PACKAGE_RELEASES * 2) {
+      const block = m[1];
+      const linkMatch =
+        block.match(/<link[^>]*href=["']([^"']+)["']/i) || block.match(/<link>([\s\S]*?)<\/link>/i);
+      const linkHref = (linkMatch?.[1] || '').trim();
+      const tagFromLink = linkHref.match(/\/(?:releases\/tag|tags|archive)\/([^/?#"'\s]+)/i)?.[1];
+      const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const rawTitle = (titleMatch?.[1] || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+      let decodedTag = '';
       try {
-        const feedRes = await fetchWithAnubisSupport(feedUrl, {
-          headers: { 'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)' },
-          signal: ctrl.signal
-        });
-        clearTimeout(timer);
-        if (!feedRes.ok) continue;
-        const xml = await feedRes.text();
-        const itemRegex = /<(?:entry|item)>([\s\S]*?)<\/(?:entry|item)>/gi;
-        let m: RegExpExecArray | null;
-        while ((m = itemRegex.exec(xml)) !== null && results.length < MAX_PACKAGE_RELEASES) {
-          const block = m[1];
-          const linkMatch =
-            block.match(/<link[^>]*href=["']([^"']+)["']/i) || block.match(/<link>([\s\S]*?)<\/link>/i);
-          const linkHref = (linkMatch?.[1] || '').trim();
-          const tagFromLink = linkHref.match(/\/(?:releases\/tag|tags|archive)\/([^/?#"'\s]+)/i)?.[1];
-          const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-          const rawTitle = (titleMatch?.[1] || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
-          const tagName = decodeURIComponent(tagFromLink || rawTitle.split(/\s+/)[0] || '').trim();
-          if (!tagName || seenTags.has(tagName)) continue;
-          seenTags.add(tagName);
-          const dateMatch = block.match(/<(?:updated|pubDate)>([\s\S]*?)<\/(?:updated|pubDate)>/i);
-          const archiveUrl = buildGitTagArchiveUrl(provider, host, owner, repo, tagName);
-          results.push({
-            id: `feed-${results.length + 1}`,
-            version: rawTitle || tagName,
-            title: rawTitle || tagName,
-            tag_name: tagName,
-            commit_sha: '',
-            url: archiveUrl,
-            download_url: archiveUrl,
-            min_minetest_version: minMinetestVersion,
-            changelog: undefined,
-            release_date: (dateMatch?.[1] || '').trim(),
-            released_at: (dateMatch?.[1] || '').trim()
-          });
-        }
-        if (results.length > 0) break;
+        decodedTag = decodeURIComponent(tagFromLink || rawTitle.split(/\s+/)[0] || '').trim();
       } catch {
-        clearTimeout(timer);
+        decodedTag = (tagFromLink || rawTitle.split(/\s+/)[0] || '').trim();
+      }
+      if (!decodedTag) continue;
+      const dateMatch = block.match(/<(?:updated|pubDate)>([\s\S]*?)<\/(?:updated|pubDate)>/i);
+      entries.push({
+        tagName: decodedTag,
+        rawTitle: rawTitle || decodedTag,
+        releasedAt: (dateMatch?.[1] || '').trim()
+      });
+    }
+    return entries;
+  };
+
+  // 3. Graceful Atom/RSS feed fallback & timestamp enrichment (rate-limit-free)
+  if (provider !== 'bitbucket') {
+    const needsFallback = results.length === 0;
+    const needsDateEnrichment = !needsFallback && results.some((r) => !String(r.released_at || '').trim());
+    if (needsFallback || needsDateEnrichment) {
+      const feedUrls =
+        provider === 'github'
+          ? needsDateEnrichment
+            ? [
+                `https://github.com/${encOwnerPath}/${encodeURIComponent(repo)}/tags.atom`,
+                `https://github.com/${encOwnerPath}/${encodeURIComponent(repo)}/releases.atom`
+              ]
+            : [
+                `https://github.com/${encOwnerPath}/${encodeURIComponent(repo)}/releases.atom`,
+                `https://github.com/${encOwnerPath}/${encodeURIComponent(repo)}/tags.atom`
+              ]
+          : provider === 'gitlab'
+            ? [`https://${host}/${encOwnerPath}/${encodeURIComponent(repo)}/-/tags?format=atom`]
+            : [`https://${host}/${encOwnerPath}/${encodeURIComponent(repo)}/releases.rss`];
+
+      const feedDateByTag = new Map<string, string>();
+
+      for (const feedUrl of feedUrls) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), needsDateEnrichment ? 2800 : 3200);
+        try {
+          const feedRes = await fetchWithAnubisSupport(feedUrl, {
+            headers: { 'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)' },
+            signal: ctrl.signal
+          });
+          clearTimeout(timer);
+          if (!feedRes.ok) continue;
+          const xml = await feedRes.text();
+          const feedEntries = parseFeedTagEntries(xml);
+
+          if (needsFallback) {
+            for (const entry of feedEntries) {
+              if (results.length >= MAX_PACKAGE_RELEASES) break;
+              if (seenTags.has(entry.tagName)) continue;
+              seenTags.add(entry.tagName);
+              const archiveUrl = buildGitTagArchiveUrl(provider, host, owner, repo, entry.tagName);
+              results.push({
+                id: `feed-${results.length + 1}`,
+                version: entry.rawTitle,
+                title: entry.rawTitle,
+                tag_name: entry.tagName,
+                commit_sha: '',
+                url: archiveUrl,
+                download_url: archiveUrl,
+                min_minetest_version: minMinetestVersion,
+                changelog: undefined,
+                release_date: entry.releasedAt,
+                released_at: entry.releasedAt
+              });
+            }
+            if (results.length > 0) break;
+          } else {
+            for (const entry of feedEntries) {
+              if (!entry.releasedAt) continue;
+              const exactKey = entry.tagName.toLowerCase();
+              const normKey = normalizeReleaseTagKey(entry.tagName);
+              if (!feedDateByTag.has(exactKey)) feedDateByTag.set(exactKey, entry.releasedAt);
+              if (normKey && !feedDateByTag.has(normKey)) feedDateByTag.set(normKey, entry.releasedAt);
+            }
+            let allTopFilled = true;
+            for (const r of results) {
+              if (!String(r.released_at || '').trim()) {
+                const rawTag = String(r.tag_name || r.version || '').trim();
+                const matchedDate =
+                  feedDateByTag.get(rawTag.toLowerCase()) ||
+                  feedDateByTag.get(normalizeReleaseTagKey(rawTag));
+                if (matchedDate) {
+                  r.released_at = matchedDate;
+                  r.release_date = matchedDate;
+                } else {
+                  allTopFilled = false;
+                }
+              }
+            }
+            const newestAfterEnrich = sortAndCapReleases(results, 1)[0];
+            if (allTopFilled || (feedDateByTag.size > 0 && Boolean(newestAfterEnrich?.released_at))) {
+              break;
+            }
+          }
+        } catch {
+          clearTimeout(timer);
+        }
       }
     }
   }
 
   const sortedResults = sortAndCapReleases(results, MAX_PACKAGE_RELEASES);
 
-  // For GitHub repos where the newest tag is a plain Git tag without a formal GitHub Release object,
-  // enrich the top tag with its commit date and commit message so timestamps and sorting are accurate.
+  // Secondary fallback: if the newest tag still has no timestamp after Atom/RSS enrichment on GitHub,
+  // query the GitHub commit endpoint for its commit date and message.
   if (
     provider === 'github' &&
     sortedResults.length > 0 &&
@@ -3220,6 +3338,110 @@ export async function fetchGitRepoReleasesAndTags(
     await writeEdgeCacheJson(relCacheKey, sortedResults, 120);
   }
   return sortedResults;
+}
+
+/**
+ * Fetches the verified upstream commit timestamp (ISO-8601 UTC) for a branch HEAD or commit SHA
+ * so branch-only updates record genuine commit dates instead of fabricating `Date.now()`.
+ */
+export async function fetchGitCommitTimestampIso(
+  repoUrl?: string | null,
+  branch?: string | null,
+  commitSha?: string | null
+): Promise<string | null> {
+  const target = parseGitRepoTarget(repoUrl);
+  if (!target) return null;
+
+  const { provider, host, owner, repo } = target;
+  const encOwnerPath = owner.split('/').map(encodeURIComponent).join('/');
+  const cleanSha = String(commitSha || '').trim();
+  const cleanBranch = String(branch || '').trim();
+  const ref = cleanSha && cleanSha !== 'HEAD' ? cleanSha : (cleanBranch || 'HEAD');
+  const maxAllowedFutureMs = Date.now() + 5 * 60 * 1000;
+
+  const validateIso = (raw: any): string | null => {
+    const str = String(raw || '').trim();
+    if (!str) return null;
+    const ms = Date.parse(str);
+    if (!Number.isFinite(ms) || ms <= 0 || ms > maxAllowedFutureMs) return null;
+    return new Date(ms).toISOString();
+  };
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  try {
+    if (provider === 'github') {
+      const lowerShaPrefix = /^[0-9a-f]{7,40}$/i.test(cleanSha) ? cleanSha.toLowerCase() : '';
+      const rawRef = lowerShaPrefix ? cleanSha : (cleanBranch || ref);
+      const encodedRefPath = rawRef.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+      const atomUrl = `https://github.com/${encOwnerPath}/${encodeURIComponent(repo)}/commits/${encodedRefPath}.atom`;
+      const res = await fetchWithAnubisSupport(atomUrl, {
+        headers: { 'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)' },
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const xml = await res.text();
+      const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = entryRegex.exec(xml)) !== null) {
+        const block = m[1];
+        const dateMatch = block.match(/<(?:updated|published)>([\s\S]*?)<\/(?:updated|published)>/i);
+        const parsed = validateIso(dateMatch?.[1]);
+        if (!parsed) continue;
+        if (lowerShaPrefix) {
+          const idOrLink = block.toLowerCase();
+          if (idOrLink.includes(lowerShaPrefix) || idOrLink.includes(lowerShaPrefix.slice(0, 7))) {
+            return parsed;
+          }
+        } else {
+          return parsed;
+        }
+      }
+      return null;
+    }
+
+    let apiUrl = '';
+    if (provider === 'codeberg') {
+      apiUrl = `https://${host}/api/v1/repos/${encOwnerPath}/${encodeURIComponent(repo)}/git/commits/${encodeURIComponent(ref)}`;
+    } else if (provider === 'gitlab') {
+      const projectPath = encodeURIComponent(`${owner}/${repo}`);
+      apiUrl = `https://${host}/api/v4/projects/${projectPath}/repository/commits/${encodeURIComponent(ref)}`;
+    } else if (provider === 'bitbucket') {
+      const bbOwnerPath = owner.toLowerCase().split('/').map(encodeURIComponent).join('/');
+      apiUrl = `https://api.bitbucket.org/2.0/repositories/${bbOwnerPath}/${encodeURIComponent(repo.toLowerCase())}/commit/${encodeURIComponent(ref)}`;
+    }
+    if (!apiUrl) {
+      clearTimeout(timer);
+      return null;
+    }
+
+    const res = await fetchWithAnubisSupport(apiUrl, {
+      headers: {
+        'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)',
+        Accept: 'application/json'
+      },
+      signal: ctrl.signal
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data: any = await res.json().catch(() => null);
+    if (!data || typeof data !== 'object') return null;
+
+    if (provider === 'codeberg') {
+      return validateIso(data?.commit?.committer?.date || data?.commit?.author?.date || data?.created);
+    }
+    if (provider === 'gitlab') {
+      return validateIso(data?.committed_date || data?.authored_date || data?.created_at);
+    }
+    if (provider === 'bitbucket') {
+      return validateIso(data?.date);
+    }
+    return null;
+  } catch {
+    clearTimeout(timer);
+    return null;
+  }
 }
 
 export function normalizeReleaseTagKey(raw?: string | null): string {
@@ -5930,7 +6152,7 @@ export async function fetchRepoReadmeCached(repoUrl?: string): Promise<string | 
  * Single source of truth for Cloudflare Edge Cache key versions and builders.
  * Centralizes key construction and mutation invalidation so version bumps never leave stale cache entries.
  */
-export const BOOT_CATALOG_EDGE_CACHE_KEY = '/__api_boot_catalog_bundle_v26';
+export const BOOT_CATALOG_EDGE_CACHE_KEY = '/__api_boot_catalog_bundle_v27';
 export const IN_GAME_CATALOG_CACHE_PREFIX = '/__catalog_edge_v17_';
 export const FOR_CLIENT_CACHE_PREFIX = '/__for_client_v8';
 export const PKG_DEPS_CACHE_PREFIX = '/__pkg_deps_v3';

@@ -27,6 +27,7 @@ import {
   parseLuantiBlogFeed,
   enrichLuantiBlogPostFromArticleHtml,
   hasComplementaryContentDbSource,
+  isRegisteredGitCommunityPackage,
   reconcilePackageDownloadCounts
 } from '../models/package.model';
 import { SettingsService } from './settings.service';
@@ -62,6 +63,9 @@ import {
   isPackageDeprecated,
   normalizeRepoComparisonKey,
   isUntrustedTunnelOrPrivateHost,
+  isMesehubArchiveHost,
+  buildForgejoApiArchiveUrl,
+  rewriteMesehubArchiveUrlToApi,
   GitProviderId
 } from '../config/git-providers.config';
 import {
@@ -512,7 +516,9 @@ export class PackageService {
         if (seenIds.has(pkg.id.toLowerCase())) return false;
 
         if (filterType !== 'all' && pkg.type !== filterType) return false;
-        if (
+        if (filterSource === 'git') {
+          if (!isRegisteredGitCommunityPackage(pkg)) return false;
+        } else if (
           filterSource !== 'all' &&
           pkg.source !== filterSource &&
           !pkg.sources?.includes(filterSource as PackageSource)
@@ -679,7 +685,7 @@ export class PackageService {
     const automationSet = new Set<LuantiPackage>(automation);
 
     const gitMods = sortByHeroScore(
-      list.filter(p => p.source === 'git' || p.sources?.includes('git'))
+      list.filter(p => isRegisteredGitCommunityPackage(p))
     );
 
     const textures = sortByHeroScore(list.filter(p => p.type === 'txp'));
@@ -1742,7 +1748,9 @@ export class PackageService {
         return false;
       }
       if (type !== 'all' && pkg.type !== type) return false;
-      if (
+      if (source === 'git') {
+        if (!isRegisteredGitCommunityPackage(pkg)) return false;
+      } else if (
         source !== 'all' &&
         pkg.source !== source &&
         !pkg.sources?.includes(source as PackageSource)
@@ -2167,10 +2175,10 @@ export class PackageService {
     );
   });
 
-  // Strictly packages submitted from decentralized Git repositories (source === 'git' or dual-indexed in sources)
+  // Strictly packages submitted from decentralized Git repositories by registered Luanti Hub users
   readonly decentralizedGitPackages = computed(() => {
     return this.sortByRelevanceDesc(
-      this._packages().filter(p => p.source === 'git' || p.sources?.includes('git')),
+      this._packages().filter(p => isRegisteredGitCommunityPackage(p)),
       CAROUSEL_CAP,
       pkg => (pkg.latest_commit_sha ? 8 : 0) + (pkg.source === 'git' && !pkg.sources?.includes('official') ? 6 : 0)
     );
@@ -4367,6 +4375,7 @@ export class PackageService {
         sessionStorage.removeItem('lh_boot_cache_v24');
         sessionStorage.removeItem('lh_boot_cache_v25');
         sessionStorage.removeItem('lh_boot_cache_v26');
+        sessionStorage.removeItem('lh_boot_cache_v27');
       }
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem('lh_active_promotions_v1');
@@ -5626,7 +5635,7 @@ export class PackageService {
       };
       let existingTs = this.lastCatalogSyncAt || Date.now();
       try {
-        const rawCached = sessionStorage.getItem('lh_boot_cache_v26');
+        const rawCached = sessionStorage.getItem('lh_boot_cache_v27');
         if (rawCached) {
           existingTs = JSON.parse(rawCached)?.ts || existingTs;
         }
@@ -5704,7 +5713,7 @@ export class PackageService {
       payloadJson = JSON.stringify(bootPayload);
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.setItem(
-          'lh_boot_cache_v26',
+          'lh_boot_cache_v27',
           `{"ts":${ts},"edge":${Boolean(this.edgeApiAvailable)},"payload":${payloadJson}}`
         );
       }
@@ -5876,7 +5885,8 @@ export class PackageService {
               sessionStorage.getItem('lh_boot_cache_v22') ||
               sessionStorage.getItem('lh_boot_cache_v23') ||
               sessionStorage.getItem('lh_boot_cache_v24') ||
-              sessionStorage.getItem('lh_boot_cache_v25')
+              sessionStorage.getItem('lh_boot_cache_v25') ||
+              sessionStorage.getItem('lh_boot_cache_v26')
             ) {
               this.hadLegacyBootCache = true;
               sessionStorage.removeItem('lh_boot_cache_v14');
@@ -5891,8 +5901,9 @@ export class PackageService {
               sessionStorage.removeItem('lh_boot_cache_v23');
               sessionStorage.removeItem('lh_boot_cache_v24');
               sessionStorage.removeItem('lh_boot_cache_v25');
+              sessionStorage.removeItem('lh_boot_cache_v26');
             }
-            const rawCached = sessionStorage.getItem('lh_boot_cache_v26');
+            const rawCached = sessionStorage.getItem('lh_boot_cache_v27');
             if (rawCached) {
               const parsed = JSON.parse(rawCached) as { ts: number; edge: boolean; payload: any };
               if (parsed && parsed.payload && Date.now() - parsed.ts < 300_000) {
@@ -7704,9 +7715,11 @@ export class PackageService {
         : `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}reason=web`;
     };
 
-    let targetUrl = withWebReason(
-      customDownloadUrl ||
-      `/api/packages/${encodeURIComponent(resolvedAuthor)}/${encodeURIComponent(pkg.name)}/download?reason=web`
+    let targetUrl = rewriteMesehubArchiveUrlToApi(
+      withWebReason(
+        customDownloadUrl ||
+        `/api/packages/${encodeURIComponent(resolvedAuthor)}/${encodeURIComponent(pkg.name)}/download?reason=web`
+      )
     );
 
     // When running without Edge API (e.g. static mirror fallback or local ng serve without wrangler),
@@ -7714,12 +7727,13 @@ export class PackageService {
     if (!customDownloadUrl && (!this.edgeApiAvailable || window.location.hostname.includes('localhost') || window.location.hostname === '127.0.0.1')) {
       if (isGitPkg) {
         if (preferredRelease?.download_url && preferredRelease.download_url.startsWith('http')) {
-          targetUrl = preferredRelease.download_url;
+          targetUrl = rewriteMesehubArchiveUrlToApi(preferredRelease.download_url);
         } else if (pkg.repo_url || resolvedAuthor) {
           const cleanRepo = (pkg.repo_url || `https://github.com/${resolvedAuthor}/${pkg.name}`)
             .replace(/\/$/, '')
             .replace(/\.git$/, '');
           const branch = pkg.default_branch || 'HEAD';
+          const detectedDirect = detectGitProviderFromUrl(cleanRepo);
           if (pkg.provider === 'gitlab' || cleanRepo.includes('gitlab.com')) {
             try {
               const u = new URL(cleanRepo);
@@ -7731,11 +7745,16 @@ export class PackageService {
               const repoName = cleanRepo.split('/').pop() || pkg.name;
               targetUrl = `${cleanRepo}/-/archive/${branch}/${repoName}-${branch}.zip`;
             }
+          } else if (isMesehubArchiveHost(detectedDirect?.host, pkg.provider)) {
+            targetUrl = buildForgejoApiArchiveUrl(
+              detectedDirect?.host || 'git.minetest.land',
+              detectedDirect?.owner || resolvedAuthor,
+              detectedDirect?.repo || pkg.name,
+              branch
+            );
           } else if (
             pkg.provider === 'codeberg' ||
-            pkg.provider === 'mesehub' ||
-            cleanRepo.includes('codeberg.org') ||
-            cleanRepo.includes('git.minetest.land')
+            cleanRepo.includes('codeberg.org')
           ) {
             targetUrl = `${cleanRepo}/archive/${branch}.zip`;
           } else {
@@ -9923,6 +9942,9 @@ export class PackageService {
         }
         if (provider === 'gitlab') {
           return `https://${host}/${owner}/${repo}/-/archive/${encTag}/${encodeURIComponent(repo)}-${encTag}.zip`;
+        }
+        if (isMesehubArchiveHost(host, provider)) {
+          return buildForgejoApiArchiveUrl(host, owner, repo, tagName);
         }
         return `https://${host}/${owner}/${repo}/archive/${encTag}.zip`;
       };

@@ -18,6 +18,8 @@ import {
   sanitizeLuantiTechnicalName,
   isPureGitD1Package,
   fetchGitSmartHttpRefs,
+  fetchGitCommitTimestampIso,
+  areEquivalentHexCommitShas,
   syncDebouncedGitVersionStamp,
   invalidateEdgeCacheKeys,
   buildPackageCacheInvalidationKeys,
@@ -618,13 +620,18 @@ export async function onRequestGet(context: {
               d1Pkg.name || name
             ).catch(() => null);
             const liveHeadSha = gitRefs?.headSha;
-            if (liveHeadSha && liveHeadSha !== d1Pkg.latest_commit_sha) {
+            if (liveHeadSha && !areEquivalentHexCommitShas(liveHeadSha, d1Pkg.latest_commit_sha)) {
+              const commitTs = await fetchGitCommitTimestampIso(
+                d1Pkg.repo_url,
+                gitRefs?.defaultBranch || d1Pkg.default_branch,
+                liveHeadSha
+              ).catch(() => null);
               const bumped = await syncDebouncedGitVersionStamp(
                 context.env.DB,
                 d1Pkg,
                 liveHeadSha,
                 false,
-                new Date().toISOString()
+                commitTs
               ).catch(() => false);
               if (bumped) {
                 await invalidateEdgeCacheKeys(

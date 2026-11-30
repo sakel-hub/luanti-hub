@@ -4,6 +4,8 @@ import {
   fetchGitRepoReleasesAndTags,
   fetchGitReleaseNotesBetweenRefs,
   fetchGitSmartHttpRefs,
+  fetchGitCommitTimestampIso,
+  areEquivalentHexCommitShas,
   syncDebouncedGitVersionStamp,
   ensureExtendedPackageColumns,
   buildGitBranchArchiveUrl,
@@ -16,6 +18,7 @@ import {
   invalidateEdgeCacheKeys,
   buildPackageCacheInvalidationKeys,
   normalizeGitRepoInputUrl,
+  rewriteMesehubArchiveUrlToApi,
   MAX_PACKAGE_RELEASES
 } from '../../../lib/upstream';
 import { findJam2026BrewRepoBySlug } from '../../../lib/jam-2026';
@@ -339,7 +342,7 @@ export async function onRequestGet(context: { request: Request; params: { author
         commit_sha: r.commit_sha,
         url: packagedUrl,
         download_url: packagedUrl,
-        upstream_url: r.download_url,
+        upstream_url: rewriteMesehubArchiveUrlToApi(r.download_url),
         min_minetest_version: r.min_minetest_version,
         max_minetest_version: r.max_minetest_version,
         changelog: sanitizeReleaseNotesText(r.changelog, tag),
@@ -379,10 +382,14 @@ export async function onRequestGet(context: { request: Request; params: { author
       const topD1Tag = String(topD1?.tag_name || topD1?.version || '').trim();
       const topMergedSha = String(topMerged?.commit_sha || '').trim();
       const topD1Sha = String(topD1?.commit_sha || '').trim();
+      const observedRelIso = topMerged?.released_at || topMerged?.release_date || null;
+      const topD1MissingDate =
+        !String(topD1?.released_at || '').trim() && Boolean(String(observedRelIso || '').trim());
       const hasNewerRelease =
         d1Releases.length === 0 ||
         topMergedTag !== topD1Tag ||
-        (Boolean(topMergedSha) && topMergedSha !== topD1Sha);
+        (Boolean(topMergedSha) && !areEquivalentHexCommitShas(topMergedSha, topD1Sha)) ||
+        topD1MissingDate;
 
       if (hasNewerRelease || forceRefresh) {
         try {
@@ -414,9 +421,10 @@ export async function onRequestGet(context: { request: Request; params: { author
               await stmt.run();
             }
           }
-          const observedRelIso = topMerged?.released_at || topMerged?.release_date || null;
           const newestRelTime = Date.parse(String(observedRelIso || '')) || 0;
           const prevPkgTime = Date.parse(String(d1Pkg.updated_at || '')) || 0;
+          const maxAllowedFutureMs = Date.now() + 5 * 60 * 1000;
+          const hasValidNewestRelTime = newestRelTime > 0 && newestRelTime <= maxAllowedFutureMs;
           await syncDebouncedGitVersionStamp(
             context.env.DB,
             d1Pkg,
@@ -424,7 +432,20 @@ export async function onRequestGet(context: { request: Request; params: { author
             true,
             observedRelIso
           );
-          if (newestRelTime > prevPkgTime) {
+          if (hasValidNewestRelTime && newestRelTime > prevPkgTime) {
+            const nextIso = new Date(newestRelTime).toISOString();
+            await context.env.DB.prepare(
+              `UPDATE packages SET updated_at = ? WHERE id = ?`
+            ).bind(nextIso, d1Pkg.id).run();
+            d1Pkg.updated_at = nextIso;
+          } else if (
+            topD1MissingDate &&
+            hasValidNewestRelTime &&
+            topMergedSha &&
+            areEquivalentHexCommitShas(topMergedSha, String(d1Pkg.latest_commit_sha || '')) &&
+            prevPkgTime > newestRelTime
+          ) {
+            // Self-heal rows whose updated_at was previously bumped to sync time when the release lacked released_at
             const nextIso = new Date(newestRelTime).toISOString();
             await context.env.DB.prepare(
               `UPDATE packages SET updated_at = ? WHERE id = ?`
@@ -513,7 +534,7 @@ export async function onRequestGet(context: { request: Request; params: { author
         commit_sha: r.commit_sha,
         url: packagedUrl,
         download_url: packagedUrl,
-        upstream_url: r.download_url,
+        upstream_url: rewriteMesehubArchiveUrlToApi(r.download_url),
         min_minetest_version: r.min_minetest_version,
         max_minetest_version: r.max_minetest_version,
         changelog: sanitizeReleaseNotesText(r.changelog, tag),
@@ -536,7 +557,8 @@ export async function onRequestGet(context: { request: Request; params: { author
         : (d1Pkg?.default_branch || smartRefs?.defaultBranch || 'HEAD');
     const resolvedHeadSha = smartRefs?.headSha || 'HEAD';
     if (!usedExplicitRepoFallback && context.env.DB && d1Pkg?.id && smartRefs?.headSha) {
-      await syncDebouncedGitVersionStamp(context.env.DB, d1Pkg, smartRefs.headSha, false);
+      const headTs = await fetchGitCommitTimestampIso(resolvedRepoUrl, branch, smartRefs.headSha).catch(() => null);
+      await syncDebouncedGitVersionStamp(context.env.DB, d1Pkg, smartRefs.headSha, false, headTs);
     }
     const branchUrl = buildGitBranchArchiveUrl(resolvedRepoUrl, author, name, branch);
     const packagedUrl = `/api/packages/${encodeURIComponent(author)}/${encodeURIComponent(name)}/download`;

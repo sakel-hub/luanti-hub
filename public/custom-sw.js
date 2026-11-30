@@ -372,6 +372,18 @@
           return '';
       return trimmed;
   }
+  function areEquivalentCommitShas(rawA, rawB) {
+      const a = normalizeCommitShaPart(rawA);
+      const b = normalizeCommitShaPart(rawB);
+      if (!a || !b)
+          return false;
+      const la = a.toLowerCase();
+      const lb = b.toLowerCase();
+      if (la === lb)
+          return true;
+      const hexRe = /^[0-9a-f]{7,40}$/;
+      return hexRe.test(la) && hexRe.test(lb) && (la.startsWith(lb) || lb.startsWith(la));
+  }
   function parseNotificationTimestampMs(rawIso) {
       if (rawIso === undefined || rawIso === null)
           return null;
@@ -522,7 +534,10 @@
       let mergedSha = newSha || prevSha;
       if (prevSha && newSha && prevSha !== newSha) {
           const isHex = (s) => /^[0-9a-f]{7,40}$/i.test(s);
-          if (isHex(newSha) && !isHex(prevSha)) {
+          if (areEquivalentCommitShas(prevSha, newSha)) {
+              mergedSha = newSha.length >= prevSha.length ? newSha : prevSha;
+          }
+          else if (isHex(newSha) && !isHex(prevSha)) {
               mergedSha = newSha;
           }
           else if (isHex(prevSha) && !isHex(newSha)) {
@@ -559,8 +574,8 @@
           const hasPrevSha = Boolean(prevSha);
           const hasNewSha = Boolean(newSha);
           if (hasPrevSha && hasNewSha) {
-              if (prevSha.toLowerCase() === newSha.toLowerCase()) {
-                  // Same concrete commit SHA: only advance if both stamps have sequential ContentDB release IDs and newRel > prevRel
+              if (areEquivalentCommitShas(prevSha, newSha)) {
+                  // Same concrete commit SHA (including 12-char boot vs 40-char detail prefix): only advance if both stamps have sequential ContentDB release IDs and newRel > prevRel
                   if (prevRel &&
                       newRel &&
                       prevRel !== newRel &&
@@ -574,7 +589,7 @@
               }
               else if (isHexSha(prevSha) === isHexSha(newSha)) {
                   // Both have concrete SHAs of the same representation (e.g. both hex SHAs) and they differ.
-                  // Require either release ID to strictly advance OR timestamp to strictly advance (when both timestamps are present).
+                  // Require either release ID to strictly advance OR timestamp to strictly advance (and never notify on a "" -> ts backfill for the same release ID).
                   const relMovedBackwards = Boolean(prevRel && newRel) &&
                       Number.isFinite(prevRelNum) &&
                       Number.isFinite(newRelNum) &&
@@ -588,7 +603,9 @@
                   const prevMs = parseNotificationTimestampMs(prevUpd);
                   const newMs = parseNotificationTimestampMs(newUpd);
                   const timeDidNotAdvance = prevMs !== null && newMs !== null && newMs <= prevMs;
-                  if (!relMovedBackwards && (relStrictlyAdvanced || !timeDidNotAdvance)) {
+                  const sameReleaseTimestampBackfill = Boolean(prevRel && newRel && prevRel === newRel) && prevMs === null;
+                  if (!relMovedBackwards &&
+                      (relStrictlyAdvanced || (!timeDidNotAdvance && !sameReleaseTimestampBackfill))) {
                       genuinelyAdvanced = true;
                   }
               }

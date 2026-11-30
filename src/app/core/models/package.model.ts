@@ -855,6 +855,38 @@ export function hasComplementaryContentDbSource(
 }
 
 /**
+ * Returns true when a package is owned by a registered Luanti Hub user (a non-`ext_` D1 user ID).
+ */
+export function hasRegisteredLuantiHubAuthor(
+  pkg?: { author_id?: string | null } | null
+): boolean {
+  const id = String(pkg?.author_id || '').trim();
+  return Boolean(id && !id.startsWith('ext_'));
+}
+
+/**
+ * Returns true when a package belongs in Luanti Hub's "Git Community" catalog views:
+ * it has a `git` source, is not backed solely by `provider === 'contentdb'`, and is owned
+ * by a registered Luanti Hub user in D1.
+ */
+export function isRegisteredGitCommunityPackage(
+  pkg?: {
+    source?: PackageSource | string;
+    sources?: Array<PackageSource | string>;
+    provider?: string;
+    author_id?: string | null;
+  } | null
+): boolean {
+  if (!pkg) return false;
+  const hasGitSource = Boolean(
+    pkg.source === 'git' ||
+      (Array.isArray(pkg.sources) && pkg.sources.includes('git'))
+  );
+  const isNotContentDbProvider = !pkg.provider || pkg.provider !== 'contentdb';
+  return hasGitSource && isNotContentDbProvider && hasRegisteredLuantiHubAuthor(pkg);
+}
+
+/**
  * Reconciles primary LuantiHub and complementary ContentDB download counts so
  * `downloads === luantihubDownloads + contentdbDownloads` consistently across Edge, SSR, and client state.
  */

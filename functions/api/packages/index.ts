@@ -1849,7 +1849,6 @@ export async function onRequestGet(context: {
                 new Set([...(Array.isArray(pkg.tags) ? pkg.tags : []), ...gitScan.jam2026Tags])
               ).filter(Boolean);
               pkg.badge_tags = parseBadgeTagsArray([...(Array.isArray(pkg.badge_tags) ? pkg.badge_tags : []), 'jam_game_2026']);
-              pkg.sources = Array.from(new Set([...(Array.isArray(pkg.sources) ? pkg.sources : ['official']), 'git']));
               const canonicalId = pkg.id || `${pkg.author}/${pkg.name}`;
               for (const jt of gitScan.jam2026Tags) {
                 recentPromoTagPairs.push({ tag: jt, pkgId: canonicalId });
@@ -2132,7 +2131,7 @@ export async function onRequestGet(context: {
     : Promise.resolve<any[]>([]);
   let authorDisplayMapPromise = Promise.resolve<{
     byUserId: Map<string, string>;
-    byHandle: Map<string, { userId: string; displayName: string }>;
+    byHandle: Map<string, { userId?: string; displayName: string }>;
   }>({
     byUserId: new Map(),
     byHandle: new Map()
@@ -2257,23 +2256,26 @@ export async function onRequestGet(context: {
         SELECT u.id AS user_id, u.username, u.display_name, ui.provider_username, ui.verified
         FROM users u
         LEFT JOIN user_identities ui ON ui.user_id = u.id
-        WHERE u.display_name IS NOT NULL AND TRIM(u.display_name) != ''
+        WHERE u.id NOT LIKE 'ext_%'
       `).all()
         .then((res: any) => {
           const byUserId = new Map<string, string>();
-          const byHandle = new Map<string, { userId: string; displayName: string }>();
+          const byHandle = new Map<string, { userId?: string; displayName: string }>();
           for (const row of (res.results || [])) {
             const userId = String(row?.user_id || '').trim();
+            if (!userId || userId.startsWith('ext_')) continue;
             const displayName = String(row?.display_name || '').trim();
-            if (!userId || !displayName) continue;
-            byUserId.set(userId, displayName);
+            if (displayName) {
+              byUserId.set(userId, displayName);
+            }
             const uname = String(row?.username || '').trim().toLowerCase();
             if (uname) {
               byHandle.set(uname, { userId, displayName });
             }
             const displayLower = displayName.toLowerCase();
             if (displayLower && !byHandle.has(displayLower)) {
-              byHandle.set(displayLower, { userId, displayName });
+              // Unverified free-text display_name may resolve displayName only — never grant author_id ownership.
+              byHandle.set(displayLower, { displayName });
             }
             if (row?.verified && row?.provider_username) {
               const provHandle = String(row.provider_username).trim().toLowerCase();
@@ -2286,7 +2288,7 @@ export async function onRequestGet(context: {
         })
         .catch(() => ({
           byUserId: new Map<string, string>(),
-          byHandle: new Map<string, { userId: string; displayName: string }>()
+          byHandle: new Map<string, { userId?: string; displayName: string }>()
         }));
 
       velocityPromise = env.DB.prepare(`
@@ -2530,22 +2532,24 @@ export async function onRequestGet(context: {
       }
     }
 
-    if (!resolvedDisplayName) {
+    if (!resolvedUserId || !resolvedDisplayName) {
       for (const h of handles) {
         const raw = String(h || '').trim();
         if (!raw || !/[-_](?:hub|git|dev|lab|mods?)$/i.test(raw)) continue;
         const base = normalizeLuantiBaseAuthor(raw);
         if (!base) continue;
         const baseHandleMatch = authorDisplayMap.byHandle.get(base);
-        if (baseHandleMatch?.displayName) {
+        if (baseHandleMatch) {
           if (!resolvedUserId && baseHandleMatch.userId) resolvedUserId = baseHandleMatch.userId;
-          resolvedDisplayName = baseHandleMatch.displayName;
-          break;
+          if (!resolvedDisplayName && baseHandleMatch.displayName) resolvedDisplayName = baseHandleMatch.displayName;
+          if (resolvedUserId && resolvedDisplayName) break;
         }
-        const cdbAuthor = upstreamCasingByBaseAuthor.get(base);
-        if (cdbAuthor) {
-          resolvedDisplayName = cdbAuthor;
-          break;
+        if (!resolvedDisplayName) {
+          const cdbAuthor = upstreamCasingByBaseAuthor.get(base);
+          if (cdbAuthor) {
+            resolvedDisplayName = cdbAuthor;
+            if (resolvedUserId) break;
+          }
         }
       }
     }
@@ -2677,7 +2681,6 @@ export async function onRequestGet(context: {
       : parsedTags;
     const isGitSource =
       isGitProviderId(effectiveProvider) ||
-      isGitProviderId(detectedRepoProvider) ||
       cleanParsedTags.includes('git');
     const isAlsoOfficial =
       !isPoisonedCdbRow &&
@@ -3413,9 +3416,6 @@ export async function onRequestGet(context: {
                 ...(Array.isArray(pkg.badge_tags) ? pkg.badge_tags : []),
                 'jam_game_2026'
               ]);
-              pkg.sources = Array.from(
-                new Set([...(Array.isArray(pkg.sources) ? pkg.sources : ['official']), 'git'])
-              );
               if (env.DB) {
                 const canonicalPkgId = pkg.id || `${pkg.author}/${pkg.name}`;
                 for (const jt of gitScan.jam2026Tags) {

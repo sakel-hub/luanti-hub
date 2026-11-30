@@ -1969,6 +1969,7 @@ description = Mob animation and spawning framework.
         {
           id: 'sakel-hub/x_custom',
           author: 'sakel-hub',
+          author_id: 'user-sakel-1',
           name: 'x_custom',
           title: 'Sakel Custom Git Mod',
           type: 'mod',
@@ -4784,7 +4785,7 @@ supported_games = minetest_game, voxelibre
     const mockPkgRow: any = {
       id: 'modder/branch_only_mod',
       latest_commit_sha: null,
-      updated_at: new Date().toISOString()
+      updated_at: new Date(Date.now() - 30_000).toISOString()
     };
     // Initial seed sets latest_commit_sha without bumping updated_at
     const seeded = await syncDebouncedGitVersionStamp(
@@ -4801,7 +4802,8 @@ supported_games = minetest_game, voxelibre
       mockGitDb,
       mockPkgRow,
       '2222222222222222222222222222222222222222',
-      false
+      false,
+      new Date(Date.now() - 10_000).toISOString()
     );
     expect(debouncedRapid).toBe(false);
     expect(mockPkgRow.latest_commit_sha).toBe('1111111111111111111111111111111111111111');
@@ -4812,7 +4814,8 @@ supported_games = minetest_game, voxelibre
       mockGitDb,
       mockPkgRow,
       '2222222222222222222222222222222222222222',
-      false
+      false,
+      new Date(Date.now() - 10_000).toISOString()
     );
     expect(advancedAfterDebounce).toBe(true);
     expect(mockPkgRow.latest_commit_sha).toBe('2222222222222222222222222222222222222222');
@@ -5922,6 +5925,7 @@ supported_games = minetest_game, voxelibre
     ).toBe('https://api.bitbucket.org/2.0/repositories/minetest_gamers/everness/src/master/screenshot.png');
 
     // 3. PackageService.needsTileHydration flags dual-source Git packages whose banner is still a ContentDB URL
+    localStorage.removeItem('lh_hydrated_meta_v17');
     const pkgService = TestBed.inject(PackageService);
     const gitShot = 'https://bitbucket.org/minetest_gamers/everness/raw/master/screenshot.png';
     const cdbThumb = 'https://content.luanti.org/thumbnails/1/everness.png';
@@ -17771,6 +17775,244 @@ core.register_node(modname .. ":panel", {
       expect(hydrateJson.hydrated['helpo3d/blank_slate']?.score).toBeUndefined();
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  it('keeps ContentDB D1 stub rows out of Git sources in GET /api/packages/?boot=1 and aligns Home Git Community carousel with View All (/git) for registered users only', async () => {
+    const { onRequestGet: packagesBootGet } = await import('../../functions/api/packages/index');
+    const { clearIsolateCachesForTests } = await import('../../functions/api/lib/upstream');
+    clearIsolateCachesForTests();
+
+    const cacheStore = new Map<string, Response>();
+    (globalThis as any).caches = {
+      default: {
+        match: async (req: Request | string) => {
+          const k = typeof req === 'string' ? req : req.url;
+          const hit = cacheStore.get(k);
+          return hit ? hit.clone() : undefined;
+        },
+        put: async (req: Request | string, res: Response) => {
+          const k = typeof req === 'string' ? req : req.url;
+          cacheStore.set(k, res.clone());
+        },
+        delete: async (req: Request | string) => cacheStore.delete(typeof req === 'string' ? req : req.url)
+      }
+    };
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: any) => {
+      const url = typeof input === 'string' ? input : String(input?.url || '');
+      if (url.includes('content.luanti.org/api/packages/?fmt=vcs') || url.includes('/api/packages/?fmt=vcs')) {
+        return new Response(
+          JSON.stringify([
+            {
+              author: 'mt-mods',
+              name: 'i3',
+              title: 'i3',
+              type: 'mod',
+              short_desc: 'Next-gen inventory',
+              repo: 'https://github.com/mt-historical/i3',
+              downloads: 289922
+            },
+            {
+              author: 'TenPlus1',
+              name: 'mobs',
+              title: 'Mobs Redo',
+              type: 'mod',
+              short_desc: 'Mob API',
+              repo: 'https://codeberg.org/tenplus1/mobs_redo',
+              downloads: 527749
+            },
+            {
+              author: 'TenPlus1',
+              name: 'cdb_only_mod',
+              title: 'CDB Only By Registered User',
+              type: 'mod',
+              short_desc: 'ContentDB only package by registered author',
+              downloads: 5000
+            }
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/api/scores/')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/tags/')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as any;
+
+    try {
+      const d1Packages = [
+        {
+          id: 'mt-mods/i3',
+          author_id: null,
+          author_name: 'mt-mods',
+          name: 'i3',
+          title: 'i3',
+          type: 'mod',
+          short_desc: 'Next-gen inventory',
+          repo_url: 'https://github.com/mt-historical/i3',
+          provider: 'contentdb',
+          license: 'MIT',
+          media_license: 'MIT',
+          tags: JSON.stringify(['inventory']),
+          contentdb_downloads: 289922,
+          luantihub_downloads: 0,
+          downloads_count: 289922,
+          score: 0,
+          status: 'active'
+        },
+        {
+          id: 'TenPlus1/mobs',
+          author_id: 'user-tenplus1',
+          author_name: 'TenPlus1',
+          name: 'mobs',
+          title: 'Mobs Redo',
+          type: 'mod',
+          short_desc: 'Mob API',
+          repo_url: 'https://codeberg.org/tenplus1/mobs_redo',
+          provider: 'codeberg',
+          license: 'MIT',
+          media_license: 'MIT',
+          tags: JSON.stringify(['contentdb', 'git', 'codeberg', 'mobs']),
+          contentdb_downloads: 527749,
+          luantihub_downloads: 120,
+          downloads_count: 527869,
+          score: 5,
+          status: 'active'
+        },
+        {
+          id: 'NoDisplayGitUser/my_mod',
+          author_id: null,
+          author_name: 'NoDisplayGitUser',
+          name: 'my_mod',
+          title: 'My Git Mod',
+          type: 'mod',
+          short_desc: 'Submitted by registered user without display_name',
+          repo_url: 'https://github.com/NoDisplayGitUser/my_mod',
+          provider: 'github',
+          license: 'MIT',
+          media_license: 'MIT',
+          tags: JSON.stringify(['git', 'github']),
+          contentdb_downloads: 0,
+          luantihub_downloads: 15,
+          downloads_count: 15,
+          score: 0,
+          status: 'active'
+        },
+        {
+          id: 'exevirus/back_tracks',
+          author_id: null,
+          author_name: 'exevirus',
+          name: 'back_tracks',
+          title: 'Back Tracks',
+          type: 'game',
+          short_desc: 'Unclaimed Jam 2026 entry',
+          repo_url: 'https://github.com/exevirus/back_tracks',
+          provider: 'github',
+          license: 'MIT',
+          media_license: 'MIT',
+          tags: JSON.stringify(['jam_game_2026', 'gamejam', 'git', 'github', 'game']),
+          contentdb_downloads: 0,
+          luantihub_downloads: 3,
+          downloads_count: 3,
+          score: 0,
+          status: 'active'
+        },
+        {
+          id: 'MisterE/world_folder_media',
+          author_id: 'ext_MisterE',
+          author_name: 'MisterE',
+          name: 'world_folder_media',
+          title: 'World Folder Media',
+          type: 'mod',
+          short_desc: 'Legacy ext_ placeholder row',
+          repo_url: 'https://gitlab.com/zughy-friends-minetest/world_folder_media',
+          provider: 'gitlab',
+          license: 'MIT',
+          media_license: 'MIT',
+          tags: JSON.stringify(['git', 'gitlab']),
+          contentdb_downloads: 0,
+          luantihub_downloads: 3,
+          downloads_count: 3,
+          score: 0,
+          status: 'active'
+        }
+      ];
+
+      const mockDb = {
+        prepare: (sql: string) => ({
+          bind: (..._args: any[]) => ({
+            all: async () => {
+              if (sql.includes('FROM packages') && sql.includes("status = 'active'")) {
+                return { results: d1Packages };
+              }
+              return { results: [] };
+            },
+            run: async () => ({ meta: { changes: 0 } })
+          }),
+          all: async () => {
+            if (sql.includes('FROM users u')) {
+              expect(sql).toContain("u.id NOT LIKE 'ext_%'");
+              return {
+                results: [
+                  { user_id: 'user-tenplus1', username: 'TenPlus1', display_name: 'TenPlus1', provider_username: 'tenplus1', verified: 1 },
+                  { user_id: 'user-nodisplay', username: 'NoDisplayGitUser', display_name: null, provider_username: 'NoDisplayGitUser', verified: 1 },
+                  { user_id: 'user-spoofer', username: 'random_user', display_name: 'exevirus', provider_username: 'random_user', verified: 1 }
+                ]
+              };
+            }
+            return { results: [] };
+          }
+        })
+      };
+
+      const bootRes = await packagesBootGet({
+        request: new Request('https://luantihub.org/api/packages/?boot=1&nocache=1'),
+        env: { DB: mockDb }
+      });
+      expect(bootRes.status).toBe(200);
+      const bootJson: any = await bootRes.json();
+
+      // 1. ContentDB D1 stub row (mt-mods/i3) MUST remain official-only (never 'git')
+      const i3Boot = bootJson.packages.find((p: any) => p.id === 'mt-mods/i3');
+      expect(i3Boot?.provider).toBe('contentdb');
+      expect(i3Boot?.source).toBe('official');
+      expect(i3Boot?.sources).toEqual(['official']);
+      expect(i3Boot?.author_id).toBeUndefined();
+
+      // 2. Registered user without display_name resolves author_id from users table
+      const noDisplayBoot = bootJson.packages.find((p: any) => p.id === 'NoDisplayGitUser/my_mod');
+      expect(noDisplayBoot?.author_id).toBe('user-nodisplay');
+      expect(noDisplayBoot?.source).toBe('git');
+
+      // 3. Legacy ext_* author_id and spoofed unverified display_name are never exposed as a registered user
+      const extBoot = bootJson.packages.find((p: any) => p.id === 'MisterE/world_folder_media');
+      expect(extBoot?.author_id).toBeUndefined();
+      expect(extBoot?.source).toBe('git');
+      const spoofedBoot = bootJson.packages.find((p: any) => p.id === 'exevirus/back_tracks');
+      expect(spoofedBoot?.author_id).toBeUndefined();
+
+      // 4. Frontend Home carousel & View All (/git) MUST show the exact same registered-user Git packages
+      const pkgService = TestBed.inject(PackageService);
+      (pkgService as any).applyBootPayload(bootJson);
+
+      const homeGitIds = pkgService.decentralizedGitPackages().map(p => p.id).sort();
+      pkgService.selectPrimaryNavTab('git');
+      const viewAllGitIds = pkgService.filteredPackages().map(p => p.id).sort();
+
+      expect(homeGitIds).toEqual(['NoDisplayGitUser/my_mod', 'TenPlus1/mobs']);
+      expect(viewAllGitIds).toEqual(homeGitIds);
+      expect(viewAllGitIds).not.toContain('mt-mods/i3');
+      expect(viewAllGitIds).not.toContain('exevirus/back_tracks');
+      expect(viewAllGitIds).not.toContain('MisterE/world_folder_media');
+      expect(viewAllGitIds).not.toContain('TenPlus1/cdb_only_mod');
+    } finally {
+      globalThis.fetch = origFetch;
+      clearIsolateCachesForTests();
     }
   });
 });

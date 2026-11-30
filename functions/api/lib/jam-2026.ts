@@ -30,7 +30,9 @@ import {
 } from './upstream';
 import {
   isUntrustedTunnelOrPrivateHost,
-  unwrapProxiedImageUrl
+  unwrapProxiedImageUrl,
+  isMesehubArchiveHost,
+  buildForgejoApiArchiveUrl
 } from '../../../src/app/core/config/git-providers.config';
 
 export const JAM_2026_API_ORIGIN = 'https://jam.greenxenith.com';
@@ -269,7 +271,9 @@ export function normalizeJam2026BrewEntry(raw: any): Jam2026NormalizedPackage | 
   const jamEntryId = legacyId || repoInfo.canonicalRepoUrl.toLowerCase();
 
   let downloadZipUrl = `${repoInfo.canonicalRepoUrl}/archive/${commit}.zip`;
-  if (repoInfo.host === 'gitlab.com' || repoInfo.host === 'gitgud.io') {
+  if (isMesehubArchiveHost(repoInfo.host, repoInfo.provider)) {
+    downloadZipUrl = buildForgejoApiArchiveUrl(repoInfo.host, repoInfo.author, repoInfo.rawRepoName, commit);
+  } else if (repoInfo.host === 'gitlab.com' || repoInfo.host === 'gitgud.io') {
     downloadZipUrl = `${repoInfo.canonicalRepoUrl}/-/archive/${commit}/${repoInfo.rawRepoName}-${commit}.zip`;
   } else if (repoInfo.host === 'bitbucket.org') {
     downloadZipUrl = `${repoInfo.canonicalRepoUrl}/get/${commit}.zip`;
@@ -1039,10 +1043,13 @@ export function applyJam2026RepoOverlayOnCatalog(
       ? [...existingBadgeTags, JAM_2026_PRIMARY_TAG]
       : existingBadgeTags;
 
+    const isOfficialPkg = Array.isArray(pkg.sources)
+      ? pkg.sources.includes('official')
+      : pkg.source === 'official' || pkg.provider === 'contentdb';
     const baseSources: string[] = Array.isArray(pkg.sources) && pkg.sources.length > 0
       ? pkg.sources
       : [pkg.source || 'official'];
-    const needsGitSource = !baseSources.includes('git');
+    const needsGitSource = !isOfficialPkg && !baseSources.includes('git');
     const nextSources = needsGitSource ? [...baseSources, 'git'] : baseSources;
 
     const needsRepoBackfill = Boolean(!pkg.repo_url && matchedDiscoveredRepoUrl);
@@ -1071,9 +1078,6 @@ export function applyJam2026RepoOverlayOnCatalog(
         pkg.latest_commit_sha &&
         pkg.latest_commit_sha !== matchedJamBrew.latest_commit_sha
     );
-    const isOfficialPkg = Array.isArray(pkg.sources)
-      ? pkg.sources.includes('official')
-      : pkg.source === 'official' || pkg.provider === 'contentdb';
     const nextJamRelease =
       !isOfficialPkg && matchedJamBrew && Number(matchedJamBrew.release) > (Number(pkg.release) || 0)
         ? Number(matchedJamBrew.release)

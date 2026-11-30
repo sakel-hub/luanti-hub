@@ -611,7 +611,7 @@ export async function syncVerifiedAuthorGitPackages(
           );
           claimExistingBatchStmts.push(
             env.DB.prepare(
-              `UPDATE packages SET author_id = ?, tags = ?, updated_at = CURRENT_TIMESTAMP WHERE LOWER(id) = LOWER(?)`
+              `UPDATE packages SET author_id = ?, tags = ? WHERE LOWER(id) = LOWER(?)`
             ).bind(resolvedUserId, JSON.stringify(updatedTags), canonicalId)
           );
         }
@@ -1055,8 +1055,7 @@ export async function syncVerifiedAuthorGitPackages(
               flagged_at = CASE
                 WHEN excluded.status = 'flagged' AND COALESCE(packages.status, 'active') != 'delisted' THEN COALESCE(packages.flagged_at, CURRENT_TIMESTAMP)
                 ELSE packages.flagged_at
-              END,
-              updated_at = CURRENT_TIMESTAMP
+              END
           `).bind(
             canonicalId,
             resolvedUserId,

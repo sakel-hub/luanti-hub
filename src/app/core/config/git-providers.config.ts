@@ -1405,5 +1405,69 @@ export function buildRawDirectoryBaseUrl(repoUrl?: string | null, branch = 'main
   return `${trimmed.replace(/\.git$/i, '').replace(/\/+$/, '')}/raw/${effectiveBranch}`;
 }
 
+/**
+ * Returns `true` when `host` or `providerHint` refers to MeseHub (`git.minetest.land` / `mese.hub`),
+ * whose web `/archive/<ref>.zip` route redirects anonymous requests to `/user/login` while
+ * `/api/v1/repos/<owner>/<repo>/archive/<ref>.zip` serves the archive directly.
+ */
+export function isMesehubArchiveHost(host?: string | null, providerHint?: string | null): boolean {
+  if (typeof providerHint === 'string' && providerHint.trim().toLowerCase() === 'mesehub') {
+    return true;
+  }
+  const cleanHost = String(host || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, '');
+  if (!cleanHost) return false;
+  return (
+    cleanHost === 'git.minetest.land' ||
+    cleanHost === 'mese.hub' ||
+    cleanHost.endsWith('.minetest.land') ||
+    cleanHost.includes('mesehub')
+  );
+}
+
+/**
+ * Builds a Forgejo/Gitea REST API archive URL (`GET /api/v1/repos/<owner>/<repo>/archive/<ref>.zip`).
+ * Expects raw (unencoded) `owner`, `repo`, and `ref` values.
+ */
+export function buildForgejoApiArchiveUrl(
+  host: string,
+  owner: string,
+  repo: string,
+  ref = 'HEAD'
+): string {
+  const cleanHost = String(host || 'git.minetest.land').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const encOwner = String(owner || '')
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/');
+  const encRepo = encodeURIComponent(String(repo || '').replace(/\.git$/i, ''));
+  const cleanRef = String(ref || 'HEAD').trim() || 'HEAD';
+  const encRef = encodeURIComponent(cleanRef);
+  return `https://${cleanHost}/api/v1/repos/${encOwner}/${encRepo}/archive/${encRef}.zip`;
+}
+
+/**
+ * Rewrites legacy MeseHub web `/<owner>/<repo>/archive/<ref>.zip` URLs (including stale rows
+ * persisted in D1 `releases.download_url`) to `/api/v1/repos/<owner>/<repo>/archive/<ref>.zip`.
+ */
+export function rewriteMesehubArchiveUrlToApi(rawUrl: string): string {
+  const clean = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!clean || !/^https?:\/\//i.test(clean)) return clean;
+  try {
+    const u = new URL(clean);
+    if (!isMesehubArchiveHost(u.hostname)) return clean;
+    if (u.pathname.toLowerCase().startsWith('/api/v1/repos/')) return clean;
+    const match = u.pathname.match(/^\/([^/]+)\/([^/]+)\/archive\/(.+)$/i);
+    if (!match) return clean;
+    return `https://${u.hostname}/api/v1/repos/${match[1]}/${match[2]}/archive/${match[3]}${u.search}`;
+  } catch {
+    return clean;
+  }
+}
+
+
 
 

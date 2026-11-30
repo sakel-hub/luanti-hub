@@ -20,10 +20,15 @@ import {
   buildAuthorStatsEdgeCacheKey,
   readResponseBytesBounded,
   fetchGitSmartHttpRefs,
+  fetchGitCommitTimestampIso,
+  areEquivalentHexCommitShas,
   syncDebouncedGitVersionStamp,
   normalizeLuantiBaseAuthor,
   sanitizeLuantiTechnicalName,
-  isPureGitD1Package
+  isPureGitD1Package,
+  isMesehubArchiveHost,
+  buildForgejoApiArchiveUrl,
+  rewriteMesehubArchiveUrlToApi
 } from '../../../lib/upstream';
 import { findJam2026BrewBySlug } from '../../../lib/jam-2026';
 import { parseCookies, verifySessionToken } from '../../../auth/lib/session';
@@ -48,6 +53,9 @@ function buildCommitArchiveUrl(repoUrl: string, author: string, name: string, co
   }
   if (target.provider === 'bitbucket') {
     return `https://bitbucket.org/${target.owner}/${target.repo}/get/${encodeURIComponent(cleanSha)}.zip`;
+  }
+  if (isMesehubArchiveHost(target.host, target.provider)) {
+    return buildForgejoApiArchiveUrl(target.host, target.owner, target.repo, cleanSha);
   }
   return `https://${target.host}/${target.owner}/${target.repo}/archive/${encodeURIComponent(cleanSha)}.zip`;
 }
@@ -575,13 +583,22 @@ export async function onRequest(context: {
           liveUpdateArchiveUrl = buildCommitArchiveUrl(effectiveRepoUrl, effectiveAuthor, effectiveName, liveUpdateCommitSha) || '';
         }
       }
-      if (env.DB && pkgRecord?.id && newestFingerprint && newestFingerprint !== String(pkgRecord.latest_commit_sha || '').trim()) {
+      if (env.DB && pkgRecord?.id && newestFingerprint && !areEquivalentHexCommitShas(newestFingerprint, pkgRecord.latest_commit_sha)) {
+        const observedTs =
+          newestGitRel?.released_at ||
+          (liveUpdateCommitSha
+            ? await fetchGitCommitTimestampIso(
+                effectiveRepoUrl,
+                gitRefs?.defaultBranch || pkgRecord?.default_branch,
+                liveUpdateCommitSha
+              ).catch(() => null)
+            : null);
         await syncDebouncedGitVersionStamp(
           env.DB,
           pkgRecord,
           newestFingerprint,
           Boolean(newestGitRel),
-          newestGitRel?.released_at || new Date().toISOString()
+          observedTs
         ).catch(() => false);
       }
     } catch {
@@ -635,7 +652,7 @@ export async function onRequest(context: {
   const candidateUrls: string[] = [];
   const seenCandidates = new Set<string>();
   const addCandidate = (url?: string | null) => {
-    const clean = typeof url === 'string' ? url.trim() : '';
+    const clean = rewriteMesehubArchiveUrlToApi(typeof url === 'string' ? url.trim() : '');
     if (!clean || !clean.startsWith('http') || seenCandidates.has(clean)) return;
     // Never add contentdb.milcho.org for binary downloads (it is a static SPA that returns 200 OK index.html)
     if (clean.includes('contentdb.milcho.org')) return;

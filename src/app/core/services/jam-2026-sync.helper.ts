@@ -14,7 +14,9 @@ import { LuantiPackage, PackageSource } from '../models/package.model';
 import {
   detectGitProviderFromUrl,
   normalizeRepoComparisonKey,
-  toProxiedGitImageIfNeeded
+  toProxiedGitImageIfNeeded,
+  isMesehubArchiveHost,
+  buildForgejoApiArchiveUrl
 } from '../config/git-providers.config';
 import { parseBadgeTagsArray } from '../config/package-utils.config';
 
@@ -90,7 +92,9 @@ export function convertJam2026BrewToRawPackage(
   const host = parsedUrl.hostname.toLowerCase();
 
   let downloadZipUrl = `${cleanRepoUrl}/archive/${commit}.zip`;
-  if (host === 'gitlab.com' || host === 'gitgud.io') {
+  if (isMesehubArchiveHost(host, provider)) {
+    downloadZipUrl = buildForgejoApiArchiveUrl(host, owner, repoName, commit);
+  } else if (host === 'gitlab.com' || host === 'gitgud.io') {
     downloadZipUrl = `${cleanRepoUrl}/-/archive/${commit}/${repoName}-${commit}.zip`;
   } else if (host === 'bitbucket.org') {
     downloadZipUrl = `${cleanRepoUrl}/get/${commit}.zip`;
@@ -180,13 +184,15 @@ export function resolveJam2026OverlayForHydratedRepo(
     ? mergeTags(existingTags, extraJamTags)
     : Array.from(new Set([...(existingTags || []), ...extraJamTags]));
   const mergedBadges = parseBadgeTagsArray([...(existingBadgeTags || []), 'jam_game_2026']);
+  const isOfficialPkg = Boolean(existingSources?.includes('official'));
   const baseSources =
     existingSources && existingSources.length > 0
       ? existingSources
       : ((repoUrl ? ['git'] : []) as PackageSource[]);
-  const mergedSources: PackageSource[] = repoUrl
-    ? Array.from(new Set<PackageSource>([...baseSources, 'git']))
-    : baseSources;
+  const mergedSources: PackageSource[] =
+    repoUrl && !isOfficialPkg
+      ? Array.from(new Set<PackageSource>([...baseSources, 'git']))
+      : baseSources;
   return {
     tags: mergedTags,
     badgeTags: mergedBadges.length > 0 ? mergedBadges : undefined,
@@ -381,9 +387,11 @@ export async function syncJam2026ClientRowTagIfNeeded(options: {
           changed = true;
         }
         const existingSources = (pkg.sources && pkg.sources.length > 0 ? pkg.sources : [pkg.source]) as Array<'official' | 'git'>;
-        const nextSources: Array<'official' | 'git'> = existingSources.includes('git')
-          ? existingSources
-          : [...existingSources, 'git'];
+        const isOfficialPkg = existingSources.includes('official') || pkg.provider === 'contentdb';
+        const nextSources: Array<'official' | 'git'> =
+          isOfficialPkg || existingSources.includes('git')
+            ? existingSources
+            : [...existingSources, 'git'];
         if (nextSources.length !== existingSources.length) {
           changed = true;
         }
@@ -426,7 +434,7 @@ export async function syncJam2026ClientRowTagIfNeeded(options: {
           tags: nextTags,
           badge_tags: nextBadgeTags,
           sources: nextSources,
-          source: 'git'
+          source: nextSources.includes('git') ? 'git' : pkg.source
         };
         nextPkg._searchBlob = buildSearchBlob(nextPkg);
         return nextPkg;
