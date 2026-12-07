@@ -34,6 +34,59 @@ import {
 } from '../../functions/api/auth/lib/session';
 import { onRequest as middlewareOnRequest } from '../../functions/_middleware';
 import { onRequestPost as logoutOnRequestPost } from '../../functions/api/auth/logout';
+import {
+  safeDecodeParam,
+  normalizeGitRepoInputUrl,
+  buildPackageDetailEdgeCacheKey,
+  buildPackageCacheInvalidationKeys
+} from '../../functions/api/lib/edge-cache';
+import {
+  buildSharedZipCacheKey,
+  readResponseBytesBounded,
+  normalizeLuantiPackageZip
+} from '../../functions/api/lib/zip-normalizer';
+import {
+  escapeHtml,
+  fetchSpaShellHtml,
+  injectSsrSeoIntoHtml
+} from '../../functions/api/lib/ssr-html';
+import { DomSanitizer } from '@angular/platform-browser';
+import {
+  getSafeExternalHref,
+  getExternalHostLabel,
+  parseSafeMarkdownHtml
+} from './features/modal/package-markdown.helper';
+import { CatalogFilterStore } from './core/services/catalog/catalog-filter.store';
+import { CatalogSwimlanesStore } from './core/services/catalog/catalog-swimlanes.store';
+import { OverlayNavigationService } from './core/services/catalog/overlay-navigation.service';
+import { PackageHydrationService } from './core/services/catalog/package-hydration.service';
+import { AuthService } from './core/services/auth.service';
+import { SubmitModalComponent } from './features/submit/submit-modal.component';
+import { ProfileDrawerComponent } from './features/profile/profile-drawer.component';
+
+@Component({
+  selector: 'app-overlay-focus-wrapper-host',
+  imports: [OverlayFocusDirective],
+  template: `
+    @if (open()) {
+      <div
+        id="wrapped-backdrop"
+        class="luanti-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        (click)="open.set(false)">
+        <div class="wrapper-layer">
+          <div id="wrapped-panel" appOverlayFocus (click)="$event.stopPropagation()">
+            <p id="wrapped-text">Wrapped content</p>
+          </div>
+        </div>
+      </div>
+    }
+  `
+})
+class OverlayFocusWrapperHostComponent {
+  readonly open = signal(true);
+}
 
 @Component({
   selector: 'app-overlay-focus-test-host',
@@ -285,6 +338,216 @@ describe('Pass 1 Audit & Modernization Invariants', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('Clear-Site-Data')).toBe('"cookies"');
       expect(res.headers.get('Cache-Control')).toContain('no-store');
+    });
+  });
+
+  describe('Pass 2 Modularized Edge & Modal Helpers', () => {
+    it('builds consistent Edge Cache keys and invalidation lists', () => {
+      expect(safeDecodeParam('LC%252520Creations')).toBe('LC Creations');
+      expect(normalizeGitRepoInputUrl('https://github.com/user/repo.git/tree/main')).toBe(
+        'https://github.com/user/repo'
+      );
+      expect(normalizeGitRepoInputUrl('http://127.0.0.1/private/repo')).toBeUndefined();
+
+      const key = buildPackageDetailEdgeCacheKey('Alice', 'CoolMod', 'full', 'sk');
+      expect(key).toContain('/full/sk/alice/coolmod');
+
+      const invalidations = buildPackageCacheInvalidationKeys('Alice', 'CoolMod', {
+        includeBootCatalog: true,
+        includeAuthorProfile: true
+      });
+      expect(invalidations).toContain(buildPackageDetailEdgeCacheKey('Alice', 'CoolMod', 'full', 'en'));
+      expect(invalidations).toContain('/__api_author_profile_v2/alice');
+    });
+
+    it('enforces bounded ZIP reads and deterministic shared ZIP keys', async () => {
+      expect(buildSharedZipCacheKey('SaKeL', 'Everness', 'v1.2')).toBe(
+        'https://cache.luantihub.internal/__pkg_zip_v4/sakel/everness/v1.2'
+      );
+
+      const small = await readResponseBytesBounded(new Response(new Uint8Array([1, 2, 3, 4])), 10);
+      expect(small?.byteLength).toBe(4);
+
+      const oversized = await readResponseBytesBounded(
+        new Response(new Uint8Array(32), { headers: { 'content-length': '32' } }),
+        8
+      );
+      expect(oversized).toBeNull();
+
+      const nonZip = new Uint8Array([0x00, 0x01, 0x02]);
+      expect(normalizeLuantiPackageZip(nonZip, 'mod')).toBe(nonZip);
+    });
+
+    it('escapes HTML and injects SSR SEO tags via shared ssr-html helpers', async () => {
+      expect(escapeHtml('<script>"test"</script>')).toBe('&lt;script&gt;&quot;test&quot;&lt;/script&gt;');
+      const fallbackHtml = await fetchSpaShellHtml(undefined, 'https://luantihub.org');
+      const rendered = injectSsrSeoIntoHtml(fallbackHtml, {
+        fullTitle: 'CoolMod — Luanti Hub',
+        description: 'Fast mod',
+        keywordsContent: 'luanti, coolmod',
+        canonicalUrl: 'https://luantihub.org/package/alice/coolmod',
+        imageUrl: 'https://luantihub.org/banner.png',
+        semanticBodyHtml: '<h1>CoolMod</h1>',
+        scriptBlock: '<script id="luanti-pkg-jsonld" type="application/ld+json">{}</script>'
+      });
+      expect(rendered).toContain('<title>CoolMod — Luanti Hub</title>');
+      expect(rendered).toContain('<main class="sr-only"><h1>CoolMod</h1></main>');
+      expect(rendered).toContain('luanti-pkg-jsonld');
+    });
+
+    it('sanitizes markdown HTML and validates safe external links', () => {
+      TestBed.configureTestingModule({});
+      const sanitizer = TestBed.inject(DomSanitizer);
+
+      expect(getSafeExternalHref('https://codeberg.org/tenplus1/farming')).toBe(
+        'https://codeberg.org/tenplus1/farming'
+      );
+      expect(getSafeExternalHref('javascript:alert(1)')).toBeNull();
+      expect(getExternalHostLabel('https://www.github.com/minetest/minetest')).toBe('github.com');
+
+      const html = parseSafeMarkdownHtml(
+        '# Hello\n\n[Safe](https://github.com/luanti-org/luanti) [Bad](javascript:alert(1)) <script>evil()</script>',
+        sanitizer
+      );
+      expect(html).toContain('https://github.com/luanti-org/luanti');
+      expect(html).not.toContain('javascript:');
+      expect(html).not.toContain('<script');
+    });
+  });
+
+  describe('Pass 2 Catalog Sub-Stores & Facade Parity', () => {
+    it('shares exact state signals and stores across PackageService and catalog sub-stores', () => {
+      TestBed.configureTestingModule({
+        providers: [provideHttpClient(), provideHttpClientTesting()]
+      });
+
+      const pkgService = TestBed.inject(PackageService);
+      const filterStore = TestBed.inject(CatalogFilterStore);
+      const swimlanesStore = TestBed.inject(CatalogSwimlanesStore);
+      const overlayNav = TestBed.inject(OverlayNavigationService);
+      const hydrationService = TestBed.inject(PackageHydrationService);
+
+      const samplePkg: any = {
+        id: 'alice/skybox',
+        author: 'alice',
+        name: 'skybox',
+        title: 'Skybox',
+        type: 'mod',
+        short_desc: 'Dynamic skies',
+        source: 'official',
+        downloads: 1200,
+        score: 4.8,
+        tags: ['environment']
+      };
+
+      filterStore._packages.set([samplePkg]);
+      expect(pkgService.packages().length).toBe(1);
+      expect(pkgService.filteredPackages()[0].id).toBe('alice/skybox');
+      expect(swimlanesStore.trendingPackages()[0].id).toBe('alice/skybox');
+      expect(swimlanesStore.getMatchScore(samplePkg)).toBe(pkgService.getMatchScore(samplePkg));
+
+      overlayNav._activePackage.set(samplePkg);
+      expect(pkgService.activePackage()?.id).toBe('alice/skybox');
+      expect(overlayNav.buildCanonicalUrlString('/mods', { q: 'sky', empty: null })).toBe('/mods?q=sky');
+
+      hydrationService.setHydratedMetaEntry('alice/skybox', { license: 'MIT' });
+      expect((pkgService as any).hydratedMetaCache.get('alice/skybox')?.license).toBe('MIT');
+    });
+  });
+
+  describe('Pass 2 Zoneless OnPush & Overlay Regression Guards', () => {
+    it('tracks SubmitModalComponent repoUrl programmatically and autofills verifyUsername on input under OnPush', () => {
+      TestBed.configureTestingModule({
+        imports: [SubmitModalComponent],
+        providers: [provideHttpClient(), provideHttpClientTesting()]
+      });
+
+      const fixture = TestBed.createComponent(SubmitModalComponent);
+      const comp = fixture.componentInstance;
+      fixture.detectChanges();
+
+      comp.repoUrl = 'https://codeberg.org/tenplus1/farming';
+      expect(comp.parsedRepoTarget()).toEqual({
+        provider: 'codeberg',
+        owner: 'tenplus1',
+        repo: 'farming'
+      });
+
+      const input = fixture.nativeElement.querySelector('#git-url') as HTMLInputElement;
+      expect(input).toBeTruthy();
+      input.value = 'https://github.com/luanti-org/minetest_game';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      fixture.detectChanges();
+
+      expect(comp.parsedRepoTarget()).toEqual({
+        provider: 'github',
+        owner: 'luanti-org',
+        repo: 'minetest_game'
+      });
+      expect(comp.verifyUsername).toBe('luanti-org');
+    });
+
+    it('preserves pre-mount ProfileDrawerComponent promo dates and reflects signal updates into datetime-local inputs', () => {
+      TestBed.configureTestingModule({
+        imports: [ProfileDrawerComponent],
+        providers: [provideHttpClient(), provideHttpClientTesting()]
+      });
+
+      const authService = TestBed.inject(AuthService);
+      (authService as any)._currentUser.set({
+        id: 'admin-1',
+        username: 'sakel',
+        display_name: 'SaKeL',
+        avatar_url: 'logo.svg',
+        role: 'admin',
+        is_admin: true,
+        identities: [{ provider: 'contentdb', username: 'sakel', verified: true }],
+        packages: []
+      });
+
+      const fixture = TestBed.createComponent(ProfileDrawerComponent);
+      const comp = fixture.componentInstance;
+
+      // Mutate dates before mounting ProfilePromotionsTabComponent
+      comp.promoStartsAtLocal = '2026-12-01T09:30';
+      comp.setPromoPresetDays(10);
+      expect(comp.promoExpiresAtLocal).toBe('2026-12-11T09:30');
+
+      comp.activeTab.set('promotions');
+      comp.showPromoForm.set(true);
+      fixture.detectChanges();
+
+      const pickers = Array.from(
+        fixture.nativeElement.querySelectorAll('input[type="datetime-local"]')
+      ) as HTMLInputElement[];
+      expect(pickers.length).toBe(2);
+      expect(comp.promoExpiresAtLocal).toBe('2026-12-11T09:30');
+    });
+
+    it('blocks drag-outside backdrop dismissal even when an intermediate wrapper sits between backdrop and panel', () => {
+      TestBed.configureTestingModule({
+        imports: [OverlayFocusWrapperHostComponent]
+      });
+      const fixture = TestBed.createComponent(OverlayFocusWrapperHostComponent);
+      document.body.appendChild(fixture.nativeElement);
+      try {
+        fixture.detectChanges();
+        const backdrop = fixture.nativeElement.querySelector('#wrapped-backdrop') as HTMLElement;
+        const wrappedText = fixture.nativeElement.querySelector('#wrapped-text') as HTMLElement;
+
+        wrappedText.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+        backdrop.click();
+        fixture.detectChanges();
+        expect(fixture.componentInstance.open()).toBe(true);
+
+        backdrop.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+        backdrop.click();
+        fixture.detectChanges();
+        expect(fixture.componentInstance.open()).toBe(false);
+      } finally {
+        fixture.destroy();
+        fixture.nativeElement.remove();
+      }
     });
   });
 });

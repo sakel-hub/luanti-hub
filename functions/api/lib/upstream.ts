@@ -13,6 +13,50 @@ import {
   buildUtcDateRange,
   buildDualPeriodDateRange
 } from '../../../src/app/core/domain/telemetry-series.domain';
+import {
+  safeDecodeParam,
+  normalizeGitRepoInputUrl,
+  BOOT_CATALOG_EDGE_CACHE_KEY,
+  IN_GAME_CATALOG_CACHE_PREFIX,
+  FOR_CLIENT_CACHE_PREFIX,
+  PKG_DEPS_CACHE_PREFIX,
+  UPDATES_EDGE_CACHE_KEY,
+  UPDATES_D1_OVERLAY_CACHE_KEY,
+  PACKAGE_DETAIL_CACHE_VERSION,
+  AUTHOR_PROFILE_CACHE_PREFIX,
+  PACKAGE_REVIEWS_CACHE_PREFIX,
+  canUseIsolateCache,
+  getIsolateCache,
+  setIsolateCache,
+  clearEdgeCacheIsolateState,
+  claimD1BackfillSlot,
+  runSingleflight,
+  readEdgeCacheJson,
+  readEdgeCacheJsonSwr,
+  writeEdgeCacheJson,
+  invalidateEdgeCacheKeys,
+  deleteEdgeCacheKeys,
+  type SharedEdgeRatingEntry,
+  readSharedEdgeRatingsMap,
+  mergeSharedEdgeRatingsMap,
+  readEdgeCacheVariant,
+  writeEdgeCacheVariant,
+  buildPackageDetailEdgeCacheKey,
+  buildPackageReviewsEdgeCacheKey,
+  buildSsrPackageMetaEdgeCacheKey,
+  buildAuthorProfileEdgeCacheKey,
+  buildPackageStatsEdgeCacheKey,
+  buildAuthorStatsEdgeCacheKey,
+  type PackageCacheInvalidationOptions,
+  buildPackageCacheInvalidationKeys
+} from './edge-cache';
+import {
+  readResponseBytesBounded,
+  normalizeLuantiPackageZip,
+  buildSharedZipCacheKey,
+  getCachedNormalizedZip,
+  setCachedNormalizedZip
+} from './zip-normalizer';
 
 export {
   MAX_PACKAGE_RELEASES,
@@ -25,31 +69,52 @@ export {
   rewriteRelativeMarkdownUrls,
   formatUtcDate,
   buildUtcDateRange,
-  buildDualPeriodDateRange
+  buildDualPeriodDateRange,
+  safeDecodeParam,
+  normalizeGitRepoInputUrl,
+  BOOT_CATALOG_EDGE_CACHE_KEY,
+  IN_GAME_CATALOG_CACHE_PREFIX,
+  FOR_CLIENT_CACHE_PREFIX,
+  PKG_DEPS_CACHE_PREFIX,
+  UPDATES_EDGE_CACHE_KEY,
+  UPDATES_D1_OVERLAY_CACHE_KEY,
+  PACKAGE_DETAIL_CACHE_VERSION,
+  AUTHOR_PROFILE_CACHE_PREFIX,
+  PACKAGE_REVIEWS_CACHE_PREFIX,
+  claimD1BackfillSlot,
+  runSingleflight,
+  readEdgeCacheJson,
+  readEdgeCacheJsonSwr,
+  writeEdgeCacheJson,
+  invalidateEdgeCacheKeys,
+  deleteEdgeCacheKeys,
+  type SharedEdgeRatingEntry,
+  readSharedEdgeRatingsMap,
+  mergeSharedEdgeRatingsMap,
+  readEdgeCacheVariant,
+  writeEdgeCacheVariant,
+  buildPackageDetailEdgeCacheKey,
+  buildPackageReviewsEdgeCacheKey,
+  buildSsrPackageMetaEdgeCacheKey,
+  buildAuthorProfileEdgeCacheKey,
+  buildPackageStatsEdgeCacheKey,
+  buildAuthorStatsEdgeCacheKey,
+  type PackageCacheInvalidationOptions,
+  buildPackageCacheInvalidationKeys,
+  readResponseBytesBounded,
+  normalizeLuantiPackageZip,
+  buildSharedZipCacheKey,
+  getCachedNormalizedZip,
+  setCachedNormalizedZip
 };
+
+export function clearIsolateCachesForTests(): void {
+  clearEdgeCacheIsolateState();
+}
 
 // High-Availability Upstream Proxy with Automatic Mirror Failover & Cloudflare Edge Cache
 const PRIMARY_UPSTREAM = 'https://content.luanti.org/api';
 const MIRROR_UPSTREAM = 'https://contentdb.milcho.org/api';
-
-/**
- * Safely URL-decodes a Cloudflare Pages `context.params` route segment, iteratively unwrapping
- * nested `%25` double/multi-encoding (e.g. `"LC%252520Creations"` -> `"LC Creations"`) without
- * throwing `URIError` on malformed percent sequences.
- */
-export function safeDecodeParam(value: unknown, maxIterations = 16): string {
-  let current = String(value ?? '').replace(/%(?:25)+([0-9A-Fa-f]{2})/g, '%$1');
-  for (let i = 0; i < maxIterations && current.includes('%'); i++) {
-    try {
-      const next = decodeURIComponent(current);
-      if (next === current) break;
-      current = next.replace(/%(?:25)+([0-9A-Fa-f]{2})/g, '%$1');
-    } catch {
-      break;
-    }
-  }
-  return current;
-}
 
 export async function fetchWithFailover(path: string, options: RequestInit = {}): Promise<Response> {
   // Primary ContentDB (https://content.luanti.org/api) is online and serves as our primary source of truth.
@@ -248,127 +313,6 @@ export async function fetchRecentContentDbReviewsCached(
   }
 }
 
-interface EdgeCacheEnvelope<T = any> {
-  __lhCacheV1: 1;
-  exp: number;
-  swrExp?: number;
-  data: T;
-}
-
-const isolateJsonCache = new Map<string, { exp: number; swrExp?: number; data: any }>();
-const isolateInFlightSwr = new Map<string, Promise<any>>();
-const d1BackfillCooldowns = new Map<string, { sig: string; exp: number }>();
-const MAX_ISOLATE_CACHE_ENTRIES = 250;
-const NATIVE_FETCH_REF = typeof fetch !== 'undefined' ? fetch : null;
-
-function canUseIsolateCache(): boolean {
-  if (typeof fetch !== 'undefined' && NATIVE_FETCH_REF && globalThis.fetch !== NATIVE_FETCH_REF) {
-    return false;
-  }
-  return !Boolean((globalThis.fetch as any)?.mock || (globalThis.fetch as any)?._isMockFunction);
-}
-
-function getIsolateCacheEntry<T>(key: string): { data: T; stale: boolean } | null {
-  if (!canUseIsolateCache()) return null;
-  const hit = isolateJsonCache.get(key);
-  if (!hit) return null;
-  const now = Date.now();
-  if (now <= hit.exp) {
-    return { data: hit.data as T, stale: false };
-  }
-  if (hit.swrExp && now <= hit.swrExp) {
-    return { data: hit.data as T, stale: true };
-  }
-  isolateJsonCache.delete(key);
-  return null;
-}
-
-function getIsolateCache<T>(key: string): T | null {
-  const entry = getIsolateCacheEntry<T>(key);
-  return entry && !entry.stale ? entry.data : null;
-}
-
-function setIsolateCache(key: string, data: any, ttlSeconds: number, swrSeconds = 0): void {
-  if (!canUseIsolateCache() || ttlSeconds <= 0 || data === undefined || data === null) return;
-  const now = Date.now();
-  if (isolateJsonCache.size >= MAX_ISOLATE_CACHE_ENTRIES) {
-    for (const [k, v] of isolateJsonCache.entries()) {
-      const hardExp = v.swrExp ?? v.exp;
-      if (now > hardExp) isolateJsonCache.delete(k);
-    }
-    if (isolateJsonCache.size >= MAX_ISOLATE_CACHE_ENTRIES) {
-      const oldestKey = isolateJsonCache.keys().next().value;
-      if (oldestKey) isolateJsonCache.delete(oldestKey);
-    }
-  }
-  const safeSwr = Math.max(0, Math.floor(swrSeconds));
-  isolateJsonCache.set(key, {
-    exp: now + ttlSeconds * 1000,
-    ...(safeSwr > 0 ? { swrExp: now + (ttlSeconds + safeSwr) * 1000 } : {}),
-    data
-  });
-}
-
-function unwrapEdgeCacheEnvelope<T>(raw: any): { data: T; exp?: number; swrExp?: number } | null {
-  if (raw === null || raw === undefined) return null;
-  if (
-    typeof raw === 'object' &&
-    raw.__lhCacheV1 === 1 &&
-    'data' in raw &&
-    typeof raw.exp === 'number'
-  ) {
-    return {
-      data: raw.data as T,
-      exp: raw.exp,
-      swrExp: typeof raw.swrExp === 'number' ? raw.swrExp : undefined
-    };
-  }
-  return { data: raw as T };
-}
-
-/**
- * Deduplicates expensive read-path D1 backfill writes inside a single Worker isolate
- * so concurrent requests do not burn duplicate D1 row writes. Always returns `true` under mocked tests.
- */
-export function claimD1BackfillSlot(pkgId: string, signature: string, ttlMs = 600_000): boolean {
-  if (!pkgId || !signature) return false;
-  if (!canUseIsolateCache()) return true;
-  const key = pkgId.trim().toLowerCase();
-  const now = Date.now();
-  const existing = d1BackfillCooldowns.get(key);
-  if (existing && existing.exp > now && existing.sig === signature) {
-    return false;
-  }
-  if (d1BackfillCooldowns.size >= 500) {
-    for (const [k, v] of d1BackfillCooldowns.entries()) {
-      if (v.exp <= now || d1BackfillCooldowns.size >= 400) {
-        d1BackfillCooldowns.delete(k);
-      }
-      if (d1BackfillCooldowns.size < 400) break;
-    }
-  }
-  d1BackfillCooldowns.set(key, { sig: signature, exp: now + ttlMs });
-  return true;
-}
-
-/**
- * Coalesces concurrent cold cache rebuilds inside the active Worker isolate.
- */
-export async function runSingleflight<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  if (!canUseIsolateCache()) {
-    return await fn();
-  }
-  const existing = isolateInFlightSwr.get(key);
-  if (existing) {
-    return (await existing) as T;
-  }
-  const promise = fn().finally(() => {
-    isolateInFlightSwr.delete(key);
-  });
-  isolateInFlightSwr.set(key, promise);
-  return await promise;
-}
-
 /**
  * Fetches JSON from upstream ContentDB / mirror with Cloudflare Edge Cache API + Isolate Memory Cache support.
  * Optionally negotiates localized package metadata via `Accept-Language` when `options.lang` is provided.
@@ -479,253 +423,6 @@ export async function fetchUpstreamJsonCached<T = any>(
     return await readFallbackCache();
   }
 }
-
-function buildEdgeCacheRequestUrl(cacheKeyPath: string): string {
-  if (!cacheKeyPath) return 'https://cache.luantihub.internal/';
-  if (cacheKeyPath.startsWith('http://') || cacheKeyPath.startsWith('https://')) {
-    return cacheKeyPath;
-  }
-  return `https://cache.luantihub.internal${cacheKeyPath.startsWith('/') ? cacheKeyPath : '/' + cacheKeyPath}`;
-}
-
-/**
- * Reads a cached JSON response payload from Isolate Memory or Cloudflare's Edge Cache (`caches.default`),
- * unwrapping `__lhCacheV1` TTL envelopes so Isolate LRU never outlives the remaining Edge Cache TTL.
- */
-export async function readEdgeCacheJson<T = any>(cacheKeyPath: string): Promise<T | null> {
-  const keyUrl = buildEdgeCacheRequestUrl(cacheKeyPath);
-  const memHit = getIsolateCache<T>(keyUrl);
-  if (memHit !== null) {
-    return memHit;
-  }
-
-  const edgeCache = typeof caches !== 'undefined' ? (caches as any).default : null;
-  if (!edgeCache) return null;
-  try {
-    const cacheReq = new Request(keyUrl, { method: 'GET' });
-    const cached = await edgeCache.match(cacheReq);
-    if (cached) {
-      const rawParsed = await cached.json();
-      const unwrapped = unwrapEdgeCacheEnvelope<T>(rawParsed);
-      if (!unwrapped) return null;
-      const now = Date.now();
-      if (typeof unwrapped.exp === 'number') {
-        if (now > unwrapped.exp) {
-          return null;
-        }
-        const remSec = Math.max(1, Math.min(180, Math.ceil((unwrapped.exp - now) / 1000)));
-        setIsolateCache(keyUrl, unwrapped.data, remSec);
-      } else {
-        setIsolateCache(keyUrl, unwrapped.data, 60);
-      }
-      return unwrapped.data;
-    }
-  } catch {
-    // Ignore cache read error
-  }
-  return null;
-}
-
-/**
- * Reads a cached JSON response with non-blocking Stale-While-Revalidate (`swrSeconds`) via `waitUntil`,
- * deduplicating concurrent background refreshes per Worker isolate via `runSingleflight`.
- */
-export async function readEdgeCacheJsonSwr<T = any>(
-  cacheKeyPath: string,
-  waitUntil: ((promise: Promise<any>) => void) | undefined,
-  refreshFn: () => Promise<T | null | undefined>
-): Promise<{ data: T; hitType: 'HIT-EDGE' | 'STALE-EDGE' } | null> {
-  const keyUrl = buildEdgeCacheRequestUrl(cacheKeyPath);
-  const scheduleRefresh = () => {
-    const task = runSingleflight(`swr:${keyUrl}`, () => refreshFn().catch(() => null));
-    if (typeof waitUntil === 'function') {
-      waitUntil(task);
-    }
-  };
-
-  const memEntry = getIsolateCacheEntry<T>(keyUrl);
-  if (memEntry) {
-    if (memEntry.stale) {
-      scheduleRefresh();
-      return { data: memEntry.data, hitType: 'STALE-EDGE' };
-    }
-    return { data: memEntry.data, hitType: 'HIT-EDGE' };
-  }
-
-  const edgeCache = typeof caches !== 'undefined' ? (caches as any).default : null;
-  if (!edgeCache) return null;
-  try {
-    const cached = await edgeCache.match(new Request(keyUrl, { method: 'GET' }));
-    if (!cached) return null;
-    const unwrapped = unwrapEdgeCacheEnvelope<T>(await cached.json());
-    if (!unwrapped) return null;
-    const now = Date.now();
-    if (typeof unwrapped.exp !== 'number' || now <= unwrapped.exp) {
-      const remSec = typeof unwrapped.exp === 'number'
-        ? Math.max(1, Math.min(180, Math.ceil((unwrapped.exp - now) / 1000)))
-        : 60;
-      const remSwrSec = typeof unwrapped.swrExp === 'number' && unwrapped.swrExp > now
-        ? Math.max(0, Math.ceil((unwrapped.swrExp - now) / 1000) - remSec)
-        : 0;
-      setIsolateCache(keyUrl, unwrapped.data, remSec, remSwrSec);
-      return { data: unwrapped.data, hitType: 'HIT-EDGE' };
-    }
-    if (typeof unwrapped.swrExp === 'number' && now <= unwrapped.swrExp) {
-      setIsolateCache(keyUrl, unwrapped.data, 1, Math.min(30, Math.max(1, Math.ceil((unwrapped.swrExp - now) / 1000))));
-      scheduleRefresh();
-      return { data: unwrapped.data, hitType: 'STALE-EDGE' };
-    }
-  } catch {
-    // Ignore SWR cache read error
-  }
-  return null;
-}
-
-/**
- * Writes a JSON response payload into Isolate Memory and Cloudflare's Edge Cache (`caches.default`)
- * wrapped in a `__lhCacheV1` envelope with optional `swrSeconds` grace storage.
- */
-export async function writeEdgeCacheJson(
-  cacheKeyPath: string,
-  payload: any,
-  ttlSeconds = 300,
-  swrSeconds = 0
-): Promise<void> {
-  const safeTtl = Math.max(1, Math.floor(ttlSeconds));
-  const safeSwr = Math.max(0, Math.floor(swrSeconds));
-  const keyUrl = buildEdgeCacheRequestUrl(cacheKeyPath);
-  setIsolateCache(keyUrl, payload, safeTtl, safeSwr);
-
-  const edgeCache = typeof caches !== 'undefined' ? (caches as any).default : null;
-  if (!edgeCache) return;
-  try {
-    const now = Date.now();
-    const envelope: EdgeCacheEnvelope = {
-      __lhCacheV1: 1,
-      exp: now + safeTtl * 1000,
-      ...(safeSwr > 0 ? { swrExp: now + (safeTtl + safeSwr) * 1000 } : {}),
-      data: payload
-    };
-    const cacheTotalTtl = safeTtl + safeSwr;
-    const cacheReq = new Request(keyUrl, { method: 'GET' });
-    const cacheRes = new Response(JSON.stringify(envelope), {
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': `public, max-age=${cacheTotalTtl}, s-maxage=${cacheTotalTtl}`
-      }
-    });
-    await edgeCache.put(cacheReq, cacheRes);
-  } catch {
-    // Ignore cache write error
-  }
-}
-
-/**
- * Evicts active keys from Isolate Memory, D1 backfill cooldowns, and Cloudflare's Edge Cache (`caches.default`)
- * after a D1 mutation, pruning legacy dead version sweeps to minimize Cache API subrequest consumption.
- */
-export async function invalidateEdgeCacheKeys(cacheKeyPaths: string[]): Promise<void> {
-  if (!Array.isArray(cacheKeyPaths)) return;
-
-  const expandedUrls = new Set<string>([
-    buildEdgeCacheRequestUrl(BOOT_CATALOG_EDGE_CACHE_KEY),
-    UPDATES_EDGE_CACHE_KEY,
-    UPDATES_D1_OVERLAY_CACHE_KEY,
-    'https://cache.luantihub.internal/__api_boot_recently_added_v2',
-    'https://cache.luantihub.internal/__recent_reviews_v1',
-    'https://cache.luantihub.internal/__d1_recent_reviews_v1',
-    'https://cache.luantihub.internal/__jam_2026_standalone_delta_v1',
-    'https://cache.luantihub.internal/__jam_2026_standalone_delta_v2',
-    'https://cache.luantihub.internal/__promo_row_sync_v5_tags%3Djam_game_2026%7Cauthors%3D',
-    'https://cache.luantihub.internal/__promo_row_sync_v5_tags%3Dgamejam%2Cjam_game_2026%7Cauthors%3D'
-  ]);
-  for (const tSig of ['all', 'game', 'mod', 'txp']) {
-    for (const fmtSig of ['', 'json', 'keys']) {
-      expandedUrls.add(
-        `https://cache.luantihub.internal${IN_GAME_CATALOG_CACHE_PREFIX}${encodeURIComponent(`q=&a=&t=${tSig}&p=&fmt=${fmtSig}&cw=0`)}`
-      );
-      for (const hSig of ['deprecated', '*,deprecated']) {
-        expandedUrls.add(
-          `https://cache.luantihub.internal${IN_GAME_CATALOG_CACHE_PREFIX}${encodeURIComponent(`q=&a=&t=${tSig}&p=&fmt=${fmtSig}&cw=0&h=${hSig}&tg=&gm=&ev=&s=&o=&lm=&lc=`)}`
-        );
-      }
-    }
-  }
-  const mutatedPackageSlugs: string[] = [];
-  for (const p of cacheKeyPaths) {
-    if (!p) continue;
-    expandedUrls.add(buildEdgeCacheRequestUrl(p));
-    const pkgDetailMatch = p.match(
-      /(?:\/__api_pkg_detail_v\d+\/|\/pkg-detail-v\d+\/)(?:full-readme\/|full\/|lite\/)?([^/]+)\/([^/]+)$/i
-    );
-    if (pkgDetailMatch) {
-      const decA = safeDecodeParam(pkgDetailMatch[1]).toLowerCase();
-      const decN = safeDecodeParam(pkgDetailMatch[2]).toLowerCase();
-      mutatedPackageSlugs.push(`${decA}/${decN}`);
-      d1BackfillCooldowns.delete(`${decA}/${decN}`);
-      const a = encodeURIComponent(decA);
-      const n = encodeURIComponent(decN);
-      expandedUrls.add(`https://edge-cache.luantihub.local/${PACKAGE_DETAIL_CACHE_VERSION}/full/${a}/${n}`);
-      expandedUrls.add(`https://edge-cache.luantihub.local/${PACKAGE_DETAIL_CACHE_VERSION}/full-readme/${a}/${n}`);
-      expandedUrls.add(`https://edge-cache.luantihub.local/${PACKAGE_DETAIL_CACHE_VERSION}/lite/${a}/${n}`);
-      for (const loc of ['sk', 'de', 'fr', 'es', 'ru']) {
-        expandedUrls.add(`https://edge-cache.luantihub.local/${PACKAGE_DETAIL_CACHE_VERSION}/full/${loc}/${a}/${n}`);
-        expandedUrls.add(`https://edge-cache.luantihub.local/${PACKAGE_DETAIL_CACHE_VERSION}/full-readme/${loc}/${a}/${n}`);
-        expandedUrls.add(`https://edge-cache.luantihub.local/${PACKAGE_DETAIL_CACHE_VERSION}/lite/${loc}/${a}/${n}`);
-      }
-      for (const loc of ['en', 'sk', 'de', 'fr', 'es', 'ru']) {
-        expandedUrls.add(`https://cache.luantihub.internal${FOR_CLIENT_CACHE_PREFIX}/${loc}/${a}/${n}/fsv=8`);
-      }
-      expandedUrls.add(`https://cache.luantihub.internal/__pkg_zip_v4/${a}/${n}/latest`);
-      expandedUrls.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${a}/${n}/hard`);
-      expandedUrls.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${a}/${n}/all`);
-      const zipPrefix = `https://cache.luantihub.internal/__pkg_zip_v4/${a}/${n}/`;
-      for (const zk of Array.from(sharedIsolateZipCache.keys())) {
-        if (zk.startsWith(zipPrefix)) {
-          sharedIsolateZipCache.delete(zk);
-        }
-      }
-    }
-  }
-
-  for (const url of expandedUrls) {
-    isolateJsonCache.delete(url);
-  }
-  for (const k of Array.from(isolateJsonCache.keys())) {
-    if (
-      k.startsWith('https://cache.luantihub.internal/__catalog_edge_v') ||
-      k.startsWith('https://cache.luantihub.internal/__api_hydrate_v') ||
-      k.startsWith('https://cache.luantihub.internal/__api_updates_v') ||
-      k.startsWith('https://cache.luantihub.internal/__for_client_v') ||
-      k.startsWith('https://cache.luantihub.internal/__pkg_deps_v') ||
-      k.startsWith('https://cache.luantihub.internal/__git_zip_size_v') ||
-      k.startsWith('https://cache.luantihub.internal/__promo_row_sync_v') ||
-      k.startsWith('https://cache.luantihub.internal/__jam_2026_standalone_delta_v') ||
-      k.startsWith('https://cache.luantihub.internal/__unified_tags_v') ||
-      (mutatedPackageSlugs.length > 0 &&
-        k.includes('/__git_repo_scan_v') &&
-        mutatedPackageSlugs.some((slug) => k.includes(`/${encodeURIComponent(slug.split('/')[0])}/${encodeURIComponent(slug.split('/')[1])}`)))
-    ) {
-      isolateJsonCache.delete(k);
-    }
-  }
-
-  const edgeCache = typeof caches !== 'undefined' ? (caches as any).default : null;
-  if (!edgeCache) return;
-
-  await Promise.all(
-    Array.from(expandedUrls).map(async (url) => {
-      try {
-        const req = new Request(url, { method: 'GET' });
-        await edgeCache.delete(req);
-      } catch {
-        // Ignore individual delete error
-      }
-    })
-  );
-}
-
-export const deleteEdgeCacheKeys = invalidateEdgeCacheKeys;
 
   let lastKnownActivePromotions: any[] | null = null;
 
@@ -928,73 +625,6 @@ export {
   isEligibleGitRepoUrl,
   buildRawDirectoryBaseUrl
 };
-
-export interface SharedEdgeRatingEntry {
-  score: number;
-  review_thread_counts?: {
-    positive: number;
-    neutral: number;
-    negative: number;
-  };
-  checked?: boolean;
-}
-
-const SHARED_EDGE_RATINGS_CACHE_KEY = '/__pkg_ratings_map_v3';
-
-/**
- * Reads the shared Edge Cache map of hydrated package star ratings & review thread counts (`/__pkg_ratings_map_v2`).
- * Enables upstream ContentDB packages (which may not have a full row in D1 `packages`) to retain their
- * hydrated star ratings across catalog boots with zero D1 row reads.
- */
-export async function readSharedEdgeRatingsMap(): Promise<Record<string, SharedEdgeRatingEntry>> {
-  const cached = await readEdgeCacheJson<Record<string, SharedEdgeRatingEntry>>(SHARED_EDGE_RATINGS_CACHE_KEY);
-  return cached && typeof cached === 'object' && !Array.isArray(cached) ? cached : {};
-}
-
-/**
- * Merges newly hydrated package star ratings and review thread counts into `/__pkg_ratings_map_v2`
- * in Isolate Memory + Cloudflare Edge Cache (24h TTL).
- */
-export async function mergeSharedEdgeRatingsMap(
-  updates: Record<string, SharedEdgeRatingEntry>
-): Promise<void> {
-  if (!updates || Object.keys(updates).length === 0) return;
-  const current = await readSharedEdgeRatingsMap();
-  let changed = false;
-  for (const [rawKey, entry] of Object.entries(updates)) {
-    const k = String(rawKey || '').trim().toLowerCase();
-    if (!k || !entry) continue;
-    const validCounts = parseNonZeroReviewThreadCounts(entry.review_thread_counts);
-    const validScore = typeof entry.score === 'number' && entry.score >= 1 && entry.score <= 5 ? entry.score : 0;
-    const isChecked = Boolean(entry.checked || validScore > 0 || validCounts);
-    if (validScore <= 0 && !validCounts && !isChecked) continue;
-    const prev = current[k];
-    const isExplicitZeroReset = Boolean(entry.checked && validScore === 0 && !validCounts);
-    const nextScore = isExplicitZeroReset
-      ? 0
-      : (validScore > 0 ? validScore : (prev?.score || 0));
-    const nextCounts = isExplicitZeroReset
-      ? undefined
-      : (validCounts || prev?.review_thread_counts);
-    const nextChecked = isChecked || Boolean(prev?.checked);
-    if (
-      !prev ||
-      prev.score !== nextScore ||
-      prev.checked !== nextChecked ||
-      JSON.stringify(prev.review_thread_counts) !== JSON.stringify(nextCounts)
-    ) {
-      current[k] = {
-        score: nextScore,
-        ...(nextCounts ? { review_thread_counts: nextCounts } : {}),
-        ...(nextChecked ? { checked: true } : {})
-      };
-      changed = true;
-    }
-  }
-  if (changed) {
-    await writeEdgeCacheJson(SHARED_EDGE_RATINGS_CACHE_KEY, current, 86400);
-  }
-}
 
 /**
  * Heuristic SPDX license identifier detection from LICENSE or README text
@@ -1840,565 +1470,6 @@ export function buildGitBranchArchiveUrl(
     : `https://github.com/${owner}/${repo}/archive/refs/heads/${safeBranch}.zip`;
 }
 
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function computeCrc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) {
-    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-/**
- * Zero-recompression ZIP normalizer for the Luanti C++ Engine (`pkgmgr.lua` / `extract_zip` / `get_base_folder`).
- * - Verifies EOCD & Central Directory headers.
- * - Locates the true Luanti package root inside the archive (`game.conf`, `modpack.conf`, `modpack.txt`,
- *   `mod.conf`, `init.lua`, `texture_pack.conf`), unwrapping nested subdirectories automatically.
- * - Detects multi-mod repositories (modpacks) missing `modpack.conf` and synthesizes a valid `modpack.conf`.
- * - Detects texture packs missing `texture_pack.conf` and synthesizes a valid `texture_pack.conf`.
- * - Rebases all file paths cleanly under `<sanitizedPackageName>/` and strips `.git/`, `.github/`, `.gitlab/` CI clutter.
- * - Converts streaming data-descriptor Local File Headers (bit 3 `0x0008` used by GitHub/GitLab `git archive`)
- *   into explicit pre-sized Local File Headers for maximum compatibility with Luanti's `minizip` extractor.
- */
-/**
- * Reads an HTTP response body into a `Uint8Array` with a strict streaming byte cap (`maxBytes`),
- * aborting oversized chunked transfers even when `Content-Length` is omitted or spoofed.
- */
-export async function readResponseBytesBounded(
-  response: Response,
-  maxBytes: number
-): Promise<Uint8Array | null> {
-  if (!response || maxBytes <= 0) return null;
-  const contentLength = Number(response.headers?.get?.('content-length') || 0);
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    await response.body?.cancel?.().catch(() => {});
-    return null;
-  }
-
-  if (!response.body || typeof response.body.getReader !== 'function') {
-    const ab = await response.arrayBuffer();
-    if (ab.byteLength > maxBytes) return null;
-    return new Uint8Array(ab);
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } catch {
-    await reader.cancel().catch(() => {});
-    return null;
-  }
-
-  if (chunks.length === 1) {
-    return chunks[0];
-  }
-  const out = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
-}
-
-export function normalizeLuantiPackageZip(
-  zipBytes: Uint8Array,
-  packageName: string,
-  packageType: string = 'mod'
-): Uint8Array {
-  if (!zipBytes || zipBytes.length < 22) return zipBytes;
-  if (zipBytes[0] !== 0x50 || zipBytes[1] !== 0x4b) return zipBytes;
-
-  const MAX_ZIP_ENTRIES = 32768;
-  const MAX_TOTAL_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
-  const MAX_NORMALIZED_OUT_BYTES = 40 * 1024 * 1024;
-
-  const safePkgName = (packageName || 'mod')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '_')
-    .replace(/^_+|_+$/g, '') || 'mod';
-  const normalizedPkgType = (packageType || 'mod').trim().toLowerCase();
-
-  let safetyViolationError: Error | null = null;
-  try {
-    const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
-
-    // 1. Locate End of Central Directory (EOCD) signature 0x06054b50
-    let eocdPos = -1;
-    const minEocdPos = Math.max(0, zipBytes.length - 65557);
-    for (let pos = zipBytes.length - 22; pos >= minEocdPos; pos--) {
-      if (view.getUint32(pos, true) === 0x06054b50) {
-        eocdPos = pos;
-        break;
-      }
-    }
-    if (eocdPos < 0) return zipBytes;
-
-    const totalEntries = view.getUint16(eocdPos + 10, true);
-    const cdSize = view.getUint32(eocdPos + 12, true);
-    const cdOffset = view.getUint32(eocdPos + 16, true);
-
-    if (totalEntries > MAX_ZIP_ENTRIES) {
-      return zipBytes;
-    }
-
-    // Bail out on ZIP64 or invalid offsets
-    if (totalEntries === 0xffff || cdOffset === 0xffffffff || cdOffset + cdSize > eocdPos) {
-      return zipBytes;
-    }
-
-    interface ParsedZipEntry {
-      path: string;
-      versionMadeBy: number;
-      versionNeeded: number;
-      flags: number;
-      compressionMethod: number;
-      dosTime: number;
-      dosDate: number;
-      crc32: number;
-      compressedSize: number;
-      uncompressedSize: number;
-      externalAttrs: number;
-      compressedData: Uint8Array;
-    }
-
-    const entries: ParsedZipEntry[] = [];
-    const decoder = new TextDecoder();
-    let ptr = cdOffset;
-    let totalUncompressedBytes = 0;
-    let droppedUnsafeTraversalEntry = false;
-
-    for (let i = 0; i < totalEntries; i++) {
-      if (ptr + 46 > eocdPos) return zipBytes;
-      if (view.getUint32(ptr, true) !== 0x02014b50) return zipBytes;
-
-      const versionMadeBy = view.getUint16(ptr + 4, true);
-      const versionNeeded = view.getUint16(ptr + 6, true);
-      const flags = view.getUint16(ptr + 8, true);
-      const compressionMethod = view.getUint16(ptr + 10, true);
-      const dosTime = view.getUint16(ptr + 12, true);
-      const dosDate = view.getUint16(ptr + 14, true);
-      const crc32 = view.getUint32(ptr + 16, true);
-      const compressedSize = view.getUint32(ptr + 20, true);
-      const uncompressedSize = view.getUint32(ptr + 24, true);
-      const fileNameLen = view.getUint16(ptr + 28, true);
-      const extraLen = view.getUint16(ptr + 30, true);
-      const commentLen = view.getUint16(ptr + 32, true);
-      const externalAttrs = view.getUint32(ptr + 38, true);
-      const localHeaderOffset = view.getUint32(ptr + 42, true);
-
-      if (compressionMethod !== 0 && compressionMethod !== 8) {
-        return zipBytes;
-      }
-
-      const rawNameBytes = zipBytes.subarray(ptr + 46, ptr + 46 + fileNameLen);
-      const rawDecodedPath = decoder.decode(rawNameBytes).replace(/\\/g, '/');
-      ptr += 46 + fileNameLen + extraLen + commentLen;
-
-      // ZipSlip / null-byte / Windows drive path traversal defense: strip any entry containing `\0`, `..`, or `C:` segments
-      const rawSegments = rawDecodedPath.split('/');
-      if (
-        rawDecodedPath.includes('\0') ||
-        rawSegments.includes('..') ||
-        /^[a-zA-Z]:/.test(rawSegments[0] || '')
-      ) {
-        droppedUnsafeTraversalEntry = true;
-        continue;
-      }
-
-      const normalizedPath = rawDecodedPath
-        .replace(/\/+/g, '/')
-        .replace(/^(?:\.\/)+/, '')
-        .replace(/^\/+/, '');
-      if (!normalizedPath || normalizedPath.endsWith('/')) {
-        continue;
-      }
-      const cleanSegments = normalizedPath.split('/').filter((seg) => seg && seg !== '.');
-      if (cleanSegments.length === 0) {
-        continue;
-      }
-      const safeRelativePath = cleanSegments.join('/');
-
-      totalUncompressedBytes += uncompressedSize;
-      if (totalUncompressedBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
-        return zipBytes;
-      }
-
-      if (localHeaderOffset + 30 > cdOffset) return zipBytes;
-      if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) return zipBytes;
-      const localNameLen = view.getUint16(localHeaderOffset + 26, true);
-      const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
-      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
-      const dataEnd = dataStart + compressedSize;
-      if (dataEnd > cdOffset) return zipBytes;
-
-      entries.push({
-        path: safeRelativePath,
-        versionMadeBy,
-        versionNeeded,
-        flags,
-        compressionMethod,
-        dosTime,
-        dosDate,
-        crc32,
-        compressedSize,
-        uncompressedSize,
-        externalAttrs,
-        compressedData: zipBytes.subarray(dataStart, dataEnd)
-      });
-    }
-
-    if (entries.length === 0) {
-      if (droppedUnsafeTraversalEntry) {
-        safetyViolationError = new Error('Unsafe ZIP archive rejected: path traversal entries detected.');
-        throw safetyViolationError;
-      }
-      return zipBytes;
-    }
-
-    // 2. Identify the Luanti package root directory prefix inside the ZIP
-    const ROOT_MARKERS = new Set([
-      'game.conf',
-      'modpack.conf',
-      'modpack.txt',
-      'mod.conf',
-      'init.lua',
-      'texture_pack.conf'
-    ]);
-
-    const markerDirs: Array<{ dir: string; depth: number; file: string }> = [];
-    for (const entry of entries) {
-      const lastSlash = entry.path.lastIndexOf('/');
-      const baseName = (lastSlash >= 0 ? entry.path.slice(lastSlash + 1) : entry.path).toLowerCase();
-      const dirPrefix = lastSlash >= 0 ? entry.path.slice(0, lastSlash + 1) : '';
-      if (ROOT_MARKERS.has(baseName)) {
-        const depth = dirPrefix ? dirPrefix.split('/').filter(Boolean).length : 0;
-        markerDirs.push({ dir: dirPrefix, depth, file: baseName });
-      }
-    }
-
-    let basePrefix = '';
-    let needsSynthesizedModpackConf = false;
-
-    if (markerDirs.length > 0) {
-      markerDirs.sort((a, b) => a.depth - b.depth);
-      const minDepth = markerDirs[0].depth;
-      const gameMarkerDirs = markerDirs.filter(m => m.file === 'game.conf');
-      const targetGameDepth =
-        gameMarkerDirs.length > 0
-          ? (normalizedPkgType === 'game' ? gameMarkerDirs[0].depth : minDepth)
-          : -1;
-      const shallowestGameDirs =
-        targetGameDepth >= 0
-          ? Array.from(new Set(gameMarkerDirs.filter(m => m.depth === targetGameDepth).map(m => m.dir)))
-          : [];
-
-      if (shallowestGameDirs.length === 1 && (normalizedPkgType === 'game' || gameMarkerDirs[0].depth === minDepth)) {
-        // Align with ContentDB `tree.py` (`detect_type`): `game.conf` takes precedence as a game root
-        basePrefix = shallowestGameDirs[0];
-      } else {
-        const shallowestDirs = Array.from(new Set(markerDirs.filter(m => m.depth === minDepth).map(m => m.dir)));
-        const firstParts = shallowestDirs[0].split('/').filter(Boolean);
-        const isLegacyGameModsLayout =
-          normalizedPkgType === 'game' &&
-          gameMarkerDirs.length === 0 &&
-          firstParts.length >= 2 &&
-          firstParts[firstParts.length - 2].toLowerCase() === 'mods';
-
-        if (isLegacyGameModsLayout) {
-          // Legacy `game.conf`-less Git game with sub-mods under `<root>/mods/<submod>/init.lua`:
-          // resolve `<root>/` above `mods/` rather than collapsing `mods/` into a modpack
-          const gameRootPrefix = firstParts.length > 2 ? firstParts.slice(0, -2).join('/') + '/' : '';
-          const allUnderSameGameMods = shallowestDirs.every(d =>
-            d.toLowerCase().startsWith(`${gameRootPrefix.toLowerCase()}mods/`)
-          );
-          if (allUnderSameGameMods) {
-            basePrefix = gameRootPrefix;
-          } else if (shallowestDirs.length === 1) {
-            basePrefix = shallowestDirs[0];
-          }
-        } else if (shallowestDirs.length === 1) {
-          basePrefix = shallowestDirs[0];
-        } else if (minDepth >= 1) {
-          // Multiple sibling mod folders at the same depth (e.g. `repo-main/mod_a/init.lua`, `repo-main/mod_b/init.lua`) -> Modpack!
-          const parentPrefix = firstParts.length > 1 ? firstParts.slice(0, -1).join('/') + '/' : '';
-          const allShareParent = shallowestDirs.every(d => d.startsWith(parentPrefix));
-          basePrefix = allShareParent ? parentPrefix : '';
-          if (normalizedPkgType !== 'game' && normalizedPkgType !== 'txp') {
-            needsSynthesizedModpackConf = true;
-          }
-        }
-      }
-    } else {
-      // No standard marker file found (e.g. texture pack without texture_pack.conf): find common single top-level directory
-      const topFolders = new Set<string>();
-      let hasRootFiles = false;
-      for (const entry of entries) {
-        const slashIdx = entry.path.indexOf('/');
-        if (slashIdx > 0) {
-          topFolders.add(entry.path.slice(0, slashIdx + 1));
-        } else {
-          hasRootFiles = true;
-        }
-      }
-      if (!hasRootFiles && topFolders.size === 1) {
-        basePrefix = Array.from(topFolders)[0];
-      }
-    }
-
-    // 3. Filter and rebase entries under `<safePkgName>/`
-    const hasRootGameConf = entries.some(entry => {
-      if (basePrefix && !entry.path.startsWith(basePrefix)) return false;
-      const rel = (basePrefix ? entry.path.slice(basePrefix.length) : entry.path).replace(/^\/+/, '');
-      return rel.toLowerCase() === 'game.conf';
-    });
-    const isResolvedGameRoot =
-      normalizedPkgType === 'game' || (hasRootGameConf && normalizedPkgType !== 'modpack');
-
-    const encoder = new TextEncoder();
-    const rebasedEntries: Array<{
-      newPathBytes: Uint8Array;
-      versionMadeBy: number;
-      versionNeeded: number;
-      flags: number;
-      compressionMethod: number;
-      dosTime: number;
-      dosDate: number;
-      crc32: number;
-      compressedSize: number;
-      uncompressedSize: number;
-      externalAttrs: number;
-      compressedData: Uint8Array;
-    }> = [];
-
-    const existingRelativeFiles = new Set<string>();
-
-    for (const entry of entries) {
-      if (basePrefix && !entry.path.startsWith(basePrefix)) continue;
-      const relPath = (basePrefix ? entry.path.slice(basePrefix.length) : entry.path).replace(/^\/+/, '');
-      if (!relPath) continue;
-
-      const lowerRel = relPath.toLowerCase();
-      if (
-        lowerRel === '.git' ||
-        lowerRel.startsWith('.git/') ||
-        lowerRel.startsWith('.github/') ||
-        lowerRel.startsWith('.gitlab/') ||
-        lowerRel === '.gitignore' ||
-        lowerRel === '.gitattributes' ||
-        lowerRel === '.gitmodules' ||
-        lowerRel === '.luacheckrc'
-      ) {
-        continue;
-      }
-
-      // Luanti Engine `pkgmgr.get_folder_type` checks `modpack.conf` & `modpack.txt` BEFORE `game.conf`.
-      // Strip any stray root-level modpack markers when `game.conf` defines a game root (nested `mods/<mp>/modpack.conf` is preserved).
-      if (
-        isResolvedGameRoot &&
-        hasRootGameConf &&
-        (lowerRel === 'modpack.conf' || lowerRel === 'modpack.txt')
-      ) {
-        continue;
-      }
-
-      existingRelativeFiles.add(lowerRel);
-      const finalPath = `${safePkgName}/${relPath}`;
-      rebasedEntries.push({
-        newPathBytes: encoder.encode(finalPath),
-        versionMadeBy: entry.versionMadeBy || 0x0314,
-        versionNeeded: Math.min(entry.versionNeeded || 20, 20),
-        // Clear bit 3 (0x0008 data descriptor) since sizes & CRC32 are written directly into the Local File Header
-        flags: (entry.flags & ~0x0008) | 0x0800,
-        compressionMethod: entry.compressionMethod,
-        dosTime: entry.dosTime,
-        dosDate: entry.dosDate,
-        crc32: entry.crc32,
-        compressedSize: entry.compressedSize,
-        uncompressedSize: entry.uncompressedSize,
-        externalAttrs: entry.externalAttrs || 0x81a40000,
-        compressedData: entry.compressedData
-      });
-    }
-
-    if (rebasedEntries.length === 0) return zipBytes;
-
-    // 4. Synthesize missing Luanti engine marker files when required by `pkgmgr.get_base_folder`
-    const addSynthesizedFile = (relFileName: string, contentText: string) => {
-      const dataBytes = encoder.encode(contentText);
-      const pathBytes = encoder.encode(`${safePkgName}/${relFileName}`);
-      rebasedEntries.unshift({
-        newPathBytes: pathBytes,
-        versionMadeBy: 0x0314,
-        versionNeeded: 20,
-        flags: 0x0800,
-        compressionMethod: 0, // Store
-        dosTime: 0,
-        dosDate: 0x5421,
-        crc32: computeCrc32(dataBytes),
-        compressedSize: dataBytes.length,
-        uncompressedSize: dataBytes.length,
-        externalAttrs: 0x81a40000, // -rw-r--r-- (0100644 << 16)
-        compressedData: dataBytes
-      });
-    };
-
-    if (
-      (needsSynthesizedModpackConf || normalizedPkgType === 'modpack') &&
-      normalizedPkgType !== 'game' &&
-      normalizedPkgType !== 'txp' &&
-      !existingRelativeFiles.has('game.conf') &&
-      !existingRelativeFiles.has('texture_pack.conf') &&
-      !existingRelativeFiles.has('modpack.conf') &&
-      !existingRelativeFiles.has('modpack.txt') &&
-      !existingRelativeFiles.has('init.lua')
-    ) {
-      addSynthesizedFile('modpack.conf', `name = ${safePkgName}\n`);
-    } else if (
-      normalizedPkgType === 'game' &&
-      !existingRelativeFiles.has('game.conf') &&
-      !existingRelativeFiles.has('init.lua') &&
-      !existingRelativeFiles.has('modpack.conf') &&
-      !existingRelativeFiles.has('modpack.txt') &&
-      !existingRelativeFiles.has('texture_pack.conf')
-    ) {
-      const synthesizedGameTitle = safePkgName.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-      addSynthesizedFile('game.conf', `title = ${synthesizedGameTitle}\n`);
-    } else if (
-      normalizedPkgType === 'txp' &&
-      !existingRelativeFiles.has('texture_pack.conf') &&
-      !existingRelativeFiles.has('mod.conf') &&
-      !existingRelativeFiles.has('init.lua') &&
-      !existingRelativeFiles.has('game.conf')
-    ) {
-      addSynthesizedFile('texture_pack.conf', `name = ${safePkgName}\n`);
-    } else if (
-      existingRelativeFiles.has('init.lua') &&
-      !existingRelativeFiles.has('mod.conf') &&
-      !existingRelativeFiles.has('modpack.conf') &&
-      !existingRelativeFiles.has('game.conf')
-    ) {
-      addSynthesizedFile('mod.conf', `name = ${safePkgName}\n`);
-    }
-
-    // Prepend explicit top-level `<safePkgName>/` directory entry (`drwxr-xr-x` / DOS directory bit 0x10)
-    rebasedEntries.unshift({
-      newPathBytes: encoder.encode(`${safePkgName}/`),
-      versionMadeBy: 0x0314,
-      versionNeeded: 20,
-      flags: 0x0800,
-      compressionMethod: 0,
-      dosTime: 0,
-      dosDate: 0x5421,
-      crc32: 0,
-      compressedSize: 0,
-      uncompressedSize: 0,
-      externalAttrs: 0x41ed0010,
-      compressedData: new Uint8Array(0)
-    });
-
-    // 5. Calculate exact output buffer size and assemble normalized ZIP
-    let localSectionSize = 0;
-    let cdSectionSize = 0;
-    for (const item of rebasedEntries) {
-      localSectionSize += 30 + item.newPathBytes.length + item.compressedSize;
-      cdSectionSize += 46 + item.newPathBytes.length;
-    }
-
-    const totalOutSize = localSectionSize + cdSectionSize + 22;
-    if (totalOutSize > MAX_NORMALIZED_OUT_BYTES) {
-      return zipBytes;
-    }
-    const outBuf = new Uint8Array(totalOutSize);
-    const outView = new DataView(outBuf.buffer);
-
-    let localOffset = 0;
-    const localOffsets: number[] = [];
-
-    for (const item of rebasedEntries) {
-      localOffsets.push(localOffset);
-      outView.setUint32(localOffset, 0x04034b50, true);
-      outView.setUint16(localOffset + 4, item.versionNeeded, true);
-      outView.setUint16(localOffset + 6, item.flags, true);
-      outView.setUint16(localOffset + 8, item.compressionMethod, true);
-      outView.setUint16(localOffset + 10, item.dosTime, true);
-      outView.setUint16(localOffset + 12, item.dosDate, true);
-      outView.setUint32(localOffset + 14, item.crc32, true);
-      outView.setUint32(localOffset + 18, item.compressedSize, true);
-      outView.setUint32(localOffset + 22, item.uncompressedSize, true);
-      outView.setUint16(localOffset + 26, item.newPathBytes.length, true);
-      outView.setUint16(localOffset + 28, 0, true); // extra field length = 0
-      outBuf.set(item.newPathBytes, localOffset + 30);
-      outBuf.set(item.compressedData, localOffset + 30 + item.newPathBytes.length);
-      localOffset += 30 + item.newPathBytes.length + item.compressedSize;
-    }
-
-    let cdWritePos = localOffset;
-    for (let i = 0; i < rebasedEntries.length; i++) {
-      const item = rebasedEntries[i];
-      outView.setUint32(cdWritePos, 0x02014b50, true);
-      outView.setUint16(cdWritePos + 4, item.versionMadeBy, true);
-      outView.setUint16(cdWritePos + 6, item.versionNeeded, true);
-      outView.setUint16(cdWritePos + 8, item.flags, true);
-      outView.setUint16(cdWritePos + 10, item.compressionMethod, true);
-      outView.setUint16(cdWritePos + 12, item.dosTime, true);
-      outView.setUint16(cdWritePos + 14, item.dosDate, true);
-      outView.setUint32(cdWritePos + 16, item.crc32, true);
-      outView.setUint32(cdWritePos + 20, item.compressedSize, true);
-      outView.setUint32(cdWritePos + 24, item.uncompressedSize, true);
-      outView.setUint16(cdWritePos + 28, item.newPathBytes.length, true);
-      outView.setUint16(cdWritePos + 30, 0, true); // extra length
-      outView.setUint16(cdWritePos + 32, 0, true); // comment length
-      outView.setUint16(cdWritePos + 34, 0, true); // disk number
-      outView.setUint16(cdWritePos + 36, 0, true); // internal attrs
-      outView.setUint32(cdWritePos + 38, item.externalAttrs, true);
-      outView.setUint32(cdWritePos + 42, localOffsets[i], true);
-      outBuf.set(item.newPathBytes, cdWritePos + 46);
-      cdWritePos += 46 + item.newPathBytes.length;
-    }
-
-    // Write End of Central Directory (EOCD)
-    outView.setUint32(cdWritePos, 0x06054b50, true);
-    outView.setUint16(cdWritePos + 4, 0, true);
-    outView.setUint16(cdWritePos + 6, 0, true);
-    outView.setUint16(cdWritePos + 8, rebasedEntries.length, true);
-    outView.setUint16(cdWritePos + 10, rebasedEntries.length, true);
-    outView.setUint32(cdWritePos + 12, cdSectionSize, true);
-    outView.setUint32(cdWritePos + 16, localOffset, true);
-    outView.setUint16(cdWritePos + 20, 0, true);
-
-    return outBuf;
-  } catch {
-    if (safetyViolationError) {
-      throw safetyViolationError;
-    }
-    return zipBytes;
-  }
-}
-
 export function buildGitTagArchiveUrl(
   provider: 'github' | 'codeberg' | 'gitlab' | 'bitbucket' | 'mesehub' | string,
   host: string,
@@ -2426,116 +1497,6 @@ export function buildGitTagArchiveUrl(
     return `https://${host}/${owner}/${repo}/-/archive/${encTag}/${repo}-${encTag}.zip`;
   }
   return `https://github.com/${owner}/${repo}/archive/refs/tags/${encTag}.zip`;
-}
-
-const sharedIsolateZipCache = new Map<string, { exp: number; bytes: Uint8Array; fileName: string }>();
-const MAX_SHARED_ISOLATE_ZIP_ENTRIES = 8;
-const MAX_SHARED_ISOLATE_ZIP_ITEM_BYTES = 4 * 1024 * 1024; // 4 MB per cached item
-
-export function buildSharedZipCacheKey(author: string, name: string, releaseOrTag?: string): string {
-  const encAuthor = encodeURIComponent((author || 'unknown').toLowerCase());
-  const encName = encodeURIComponent((name || 'mod').toLowerCase());
-  const encRef = encodeURIComponent((releaseOrTag || 'latest').trim().toLowerCase() || 'latest');
-  return `https://cache.luantihub.internal/__pkg_zip_v4/${encAuthor}/${encName}/${encRef}`;
-}
-
-export async function getCachedNormalizedZip(
-  cacheKey: string,
-  request?: Request
-): Promise<{ response: Response; byteLength: number; source: 'HIT-ISOLATE' | 'HIT-EDGE' } | null> {
-  const memZip = sharedIsolateZipCache.get(cacheKey);
-  if (memZip) {
-    if (Date.now() <= memZip.exp) {
-      return {
-        byteLength: memZip.bytes.byteLength,
-        source: 'HIT-ISOLATE',
-        response: new Response(memZip.bytes as unknown as BodyInit, {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/zip',
-            'Content-Disposition': `attachment; filename="${memZip.fileName}.zip"`,
-            'Content-Length': String(memZip.bytes.byteLength),
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Expose-Headers': 'Content-Length, X-LuantiHub-Cache',
-            'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400',
-            'X-LuantiHub-Cache': 'HIT-ISOLATE'
-          }
-        })
-      };
-    }
-    sharedIsolateZipCache.delete(cacheKey);
-  }
-
-  try {
-    const cache = (globalThis as any).caches?.default;
-    if (cache) {
-      const isUnversionedLatestKey = cacheKey.endsWith('/latest');
-      const isUpdateReq = Boolean(request?.url && /[?&]reason=update\b/i.test(request.url));
-      const cachedZip =
-        (await cache.match(new Request(cacheKey, { method: 'GET' }))) ||
-        (request && isUnversionedLatestKey && !isUpdateReq ? await cache.match(request) : null);
-      if (cachedZip && cachedZip.ok) {
-        const cl = Number(cachedZip.headers.get('content-length') || 0);
-        return {
-          response: cachedZip,
-          byteLength: Number.isFinite(cl) && cl > 0 ? cl : 0,
-          source: 'HIT-EDGE'
-        };
-      }
-    }
-  } catch {
-    // Proceed if Cache API unavailable in test/dev environment
-  }
-  return null;
-}
-
-export async function setCachedNormalizedZip(
-  cacheKey: string,
-  normalizedZip: Uint8Array,
-  safeFileName: string,
-  request?: Request
-): Promise<Response> {
-  if (normalizedZip.byteLength > 0 && normalizedZip.byteLength <= MAX_SHARED_ISOLATE_ZIP_ITEM_BYTES) {
-    if (sharedIsolateZipCache.size >= MAX_SHARED_ISOLATE_ZIP_ENTRIES) {
-      const oldestKey = sharedIsolateZipCache.keys().next().value;
-      if (oldestKey) sharedIsolateZipCache.delete(oldestKey);
-    }
-    sharedIsolateZipCache.set(cacheKey, {
-      exp: Date.now() + 10 * 60 * 1000,
-      bytes: normalizedZip,
-      fileName: safeFileName
-    });
-  }
-
-  const zipResponse = new Response(normalizedZip as unknown as BodyInit, {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${safeFileName}.zip"`,
-      'Content-Length': String(normalizedZip.byteLength),
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Expose-Headers': 'Content-Length, X-LuantiHub-Cache',
-      'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400',
-      'X-LuantiHub-Cache': 'MISS-WARMED'
-    }
-  });
-
-  try {
-    const cache = (globalThis as any).caches?.default;
-    if (cache) {
-      const puts: Promise<any>[] = [
-        cache.put(new Request(cacheKey, { method: 'GET' }), zipResponse.clone())
-      ];
-      if (request && (request.method || 'GET').toUpperCase() === 'GET') {
-        puts.push(cache.put(request, zipResponse.clone()));
-      }
-      await Promise.all(puts).catch(() => {});
-    }
-  } catch {
-    // Non-blocking cache store
-  }
-
-  return zipResponse;
 }
 
 export interface GitSmartHttpRefs {
@@ -3930,46 +2891,6 @@ export interface GitRepoScanResult {
   screenshotUrl?: string;
   screenshots?: string[];
   jam2026Tags?: string[];
-}
-
-export function normalizeGitRepoInputUrl(rawUrl?: string): string | undefined {
-  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
-  const trimmed = rawUrl.trim().replace(/\/+$/, '').replace(/\.git$/i, '').replace(/\/+$/, '');
-  if (isUntrustedTunnelOrPrivateHost(trimmed)) {
-    return undefined;
-  }
-  try {
-    const u = new URL(trimmed);
-    const host = u.hostname.toLowerCase();
-    const cleanedPath = u.pathname
-      .replace(/\/-\/(?:tree|blob|commits|releases|tags|archive)(?:\/.*)?$/i, '')
-      .replace(/\/(?:tree|blob|src|plain|log|commits|releases|tags|archive)(?:\/.*)?$/i, '')
-      .replace(/^\/+|\/+$/g, '');
-    const parts = cleanedPath.split('/').filter(Boolean);
-    if (parts.length === 1) {
-      return `${u.origin}/${parts[0].replace(/\.git$/i, '')}`;
-    }
-    if (parts.length >= 2) {
-      if (host.includes('notabug.org')) {
-        return `https://codeberg.org/${parts[0].toLowerCase()}/${parts[1].replace(/\.git$/i, '')}`;
-      }
-      const isStandardTwoSegmentForge =
-        host === 'github.com' ||
-        host.endsWith('.github.com') ||
-        host === 'codeberg.org' ||
-        host.endsWith('.codeberg.org') ||
-        host === 'bitbucket.org' ||
-        host.endsWith('.bitbucket.org') ||
-        host === 'git.minetest.land';
-      const repoPath = !isStandardTwoSegmentForge
-        ? parts.map((p, idx) => (idx === parts.length - 1 ? p.replace(/\.git$/i, '') : p)).join('/')
-        : `${parts[0]}/${parts[1].replace(/\.git$/i, '')}`;
-      return `${u.origin}/${repoPath}`;
-    }
-  } catch {
-    // Keep original if URL parsing fails
-  }
-  return trimmed;
 }
 
 export function extractGitBranchHint(rawUrl?: string): string | undefined {
@@ -6036,27 +4957,6 @@ export async function fetchRepoReadmeCached(repoUrl?: string): Promise<string | 
 }
 
 /**
- * Single source of truth for Cloudflare Edge Cache key versions and builders.
- * Centralizes key construction and mutation invalidation so version bumps never leave stale cache entries.
- */
-export const BOOT_CATALOG_EDGE_CACHE_KEY = '/__api_boot_catalog_bundle_v27';
-export const IN_GAME_CATALOG_CACHE_PREFIX = '/__catalog_edge_v17_';
-export const FOR_CLIENT_CACHE_PREFIX = '/__for_client_v8';
-export const PKG_DEPS_CACHE_PREFIX = '/__pkg_deps_v3';
-export const UPDATES_EDGE_CACHE_KEY = 'https://cache.luantihub.internal/__api_updates_v6';
-export const UPDATES_D1_OVERLAY_CACHE_KEY = 'https://cache.luantihub.internal/__api_updates_v6_d1_overlay';
-export const PACKAGE_DETAIL_CACHE_VERSION = 'pkg-detail-v24';
-export const AUTHOR_PROFILE_CACHE_PREFIX = '/__api_author_profile_v2';
-export const PACKAGE_REVIEWS_CACHE_PREFIX = '/__pkg_reviews_v2';
-
-export function clearIsolateCachesForTests(): void {
-  isolateJsonCache.clear();
-  isolateInFlightSwr.clear();
-  d1BackfillCooldowns.clear();
-  sharedIsolateZipCache.clear();
-}
-
-/**
  * Strips known hub/mirror author suffixes (`-hub`, `_git`, etc.) for cross-source matching.
  */
 export function normalizeLuantiBaseAuthor(raw: unknown): string {
@@ -6214,55 +5114,6 @@ export function hasUpstreamRepoMatch<T>(
 }
 
 /**
- * Reads an engine/protocol variant stored inside a single deterministic Edge Cache envelope key
- * so mutation invalidation clears all client engine variants in one delete call.
- */
-export async function readEdgeCacheVariant<T>(
-  baseCacheKey: string,
-  variantKey: string,
-  legacyFallbackMatch = false
-): Promise<T | null> {
-  const envelope = await readEdgeCacheJson<any>(baseCacheKey);
-  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
-    return legacyFallbackMatch && envelope ? (envelope as T) : null;
-  }
-  if (envelope.__lhVariants && typeof envelope.__lhVariants === 'object') {
-    const hit = envelope.__lhVariants[variantKey];
-    return hit !== undefined ? (hit as T) : null;
-  }
-  return legacyFallbackMatch ? (envelope as T) : null;
-}
-
-/**
- * Writes an engine/protocol variant into a single deterministic Edge Cache envelope key,
- * bounding total stored variants to prevent unbounded JSON growth.
- */
-export async function writeEdgeCacheVariant<T>(
-  baseCacheKey: string,
-  variantKey: string,
-  value: T,
-  ttlSeconds = 300,
-  maxVariants = 12
-): Promise<void> {
-  const existing = await readEdgeCacheJson<any>(baseCacheKey).catch(() => null);
-  const nextVariants: Record<string, any> =
-    existing && typeof existing === 'object' && !Array.isArray(existing) && existing.__lhVariants && typeof existing.__lhVariants === 'object'
-      ? { ...existing.__lhVariants }
-      : {};
-  if (!(variantKey in nextVariants)) {
-    const keys = Object.keys(nextVariants);
-    while (keys.length >= maxVariants) {
-      const oldestKey = keys.shift();
-      if (oldestKey) {
-        delete nextVariants[oldestKey];
-      }
-    }
-  }
-  nextVariants[variantKey] = value;
-  await writeEdgeCacheJson(baseCacheKey, { __lhVariants: nextVariants }, ttlSeconds);
-}
-
-/**
  * Infers a valid Git forge provider from a repository URL, guaranteeing `'contentdb'` is never emitted
  * as a provider for pure-Git or unverified rows.
  */
@@ -6323,140 +5174,6 @@ export function isCreatedIn2026OrUnknown(createdAt: unknown): boolean {
   const parsed = Date.parse(str);
   if (!Number.isFinite(parsed)) return true;
   return new Date(parsed).getUTCFullYear() >= 2026;
-}
-
-export function buildPackageDetailEdgeCacheKey(
-  author: string,
-  name: string,
-  mode: 'lite' | 'full' | 'full-readme',
-  lang = 'en'
-): string {
-  const normalizedLang = String(lang || 'en').trim().toLowerCase().replace(/[^a-z]/g, '').slice(0, 2) || 'en';
-  const langKeySegment = normalizedLang && normalizedLang !== 'en' ? `${normalizedLang}/` : '';
-  const encA = encodeURIComponent(String(author || '').trim().toLowerCase());
-  const encN = encodeURIComponent(String(name || '').trim().toLowerCase());
-  return `https://edge-cache.luantihub.local/${PACKAGE_DETAIL_CACHE_VERSION}/${mode}/${langKeySegment}${encA}/${encN}`;
-}
-
-export function buildPackageReviewsEdgeCacheKey(author: string, name: string): string {
-  const encA = encodeURIComponent(String(author || '').trim().toLowerCase());
-  const encN = encodeURIComponent(String(name || '').trim().toLowerCase());
-  return `${PACKAGE_REVIEWS_CACHE_PREFIX}/${encA}/${encN}`;
-}
-
-export function buildSsrPackageMetaEdgeCacheKey(author: string, name: string): string {
-  const encA = encodeURIComponent(String(author || '').trim().toLowerCase());
-  const encN = encodeURIComponent(String(name || '').trim().toLowerCase());
-  return `/__ssr_pkg_meta_v5/${encA}/${encN}`;
-}
-
-export function buildAuthorProfileEdgeCacheKey(username: string): string {
-  const encU = encodeURIComponent(String(username || '').trim().toLowerCase());
-  return `${AUTHOR_PROFILE_CACHE_PREFIX}/${encU}`;
-}
-
-export function buildPackageStatsEdgeCacheKey(author: string, name: string, days: number): string {
-  const encA = encodeURIComponent(String(author || '').trim().toLowerCase());
-  const encN = encodeURIComponent(String(name || '').trim().toLowerCase());
-  return `/__pkg_stats_v1/${encA}/${encN}/${Number(days) || 30}`;
-}
-
-export function buildAuthorStatsEdgeCacheKey(username: string, days: number): string {
-  const encU = encodeURIComponent(String(username || '').trim().toLowerCase());
-  return `/__author_stats_v1/${encU}/${Number(days) || 30}`;
-}
-
-export interface PackageCacheInvalidationOptions {
-  includeBootCatalog?: boolean;
-  includeAuthorProfile?: boolean;
-  includeGitRepoScan?: boolean;
-  repoUrl?: string;
-  commitSha?: string;
-  extraAuthors?: string[];
-}
-
-export function buildPackageCacheInvalidationKeys(
-  author: string,
-  name: string,
-  options?: PackageCacheInvalidationOptions
-): string[] {
-  const lowerA = String(author || '').trim().toLowerCase();
-  const lowerN = String(name || '').trim().toLowerCase();
-  const encA = encodeURIComponent(lowerA);
-  const encN = encodeURIComponent(lowerN);
-  const keys = new Set<string>([
-    buildPackageDetailEdgeCacheKey(lowerA, lowerN, 'full', 'en'),
-    buildPackageDetailEdgeCacheKey(lowerA, lowerN, 'lite', 'en'),
-    buildPackageDetailEdgeCacheKey(lowerA, lowerN, 'full-readme', 'en'),
-    buildPackageReviewsEdgeCacheKey(lowerA, lowerN),
-    `/__api_hydrate_v11_${encodeURIComponent(`${lowerA}/${lowerN}`)}`,
-    `/__api_hydrate_v12_${encodeURIComponent(`${lowerA}/${lowerN}`)}`,
-    `/__api_hydrate_v13_${encodeURIComponent(`${lowerA}/${lowerN}`)}`,
-    `https://edge-cache.luantihub.local/pkg-readme-v1/${encA}/${encN}`,
-    `https://edge-cache.luantihub.local/pkg-releases-v1/${encA}/${encN}`,
-    buildSsrPackageMetaEdgeCacheKey(lowerA, lowerN)
-  ]);
-
-  for (const lang of ['en', 'sk', 'de', 'fr', 'es', 'ru']) {
-    keys.add(`https://cache.luantihub.internal${FOR_CLIENT_CACHE_PREFIX}/${lang}/${encA}/${encN}/fsv=8`);
-  }
-  keys.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${encA}/${encN}/hard`);
-  keys.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${encA}/${encN}/all`);
-
-  for (const d of [7, 30, 90, 365]) {
-    keys.add(buildPackageStatsEdgeCacheKey(lowerA, lowerN, d));
-  }
-
-  if (options?.includeBootCatalog !== false) {
-    keys.add(BOOT_CATALOG_EDGE_CACHE_KEY);
-    keys.add(`https://cache.luantihub.internal${BOOT_CATALOG_EDGE_CACHE_KEY}`);
-    keys.add(UPDATES_EDGE_CACHE_KEY);
-    keys.add(UPDATES_D1_OVERLAY_CACHE_KEY);
-    keys.add('https://edge-cache.luantihub.local/pkg-top10-v1/today');
-    keys.add('https://edge-cache.luantihub.local/pkg-top10-v1/week');
-  }
-
-  const addAuthorKeys = (handle: string) => {
-    const clean = String(handle || '').trim().toLowerCase();
-    if (!clean) return;
-    keys.add(buildAuthorProfileEdgeCacheKey(clean));
-    keys.add(`/__author_sync_status_v1/${encodeURIComponent(clean)}`);
-    for (const d of [7, 30, 90, 365]) {
-      keys.add(buildAuthorStatsEdgeCacheKey(clean, d));
-    }
-  };
-
-  if (options?.includeAuthorProfile) {
-    addAuthorKeys(lowerA);
-  }
-
-  if (Array.isArray(options?.extraAuthors)) {
-    for (const extra of options!.extraAuthors) {
-      const cleanExtra = String(extra || '').trim().toLowerCase();
-      if (cleanExtra) {
-        keys.add(buildSsrPackageMetaEdgeCacheKey(cleanExtra, lowerN));
-      }
-      addAuthorKeys(extra);
-    }
-  }
-
-  if (options?.includeGitRepoScan) {
-    keys.add(`/__git_repo_scan_v11/${encA}/${encN}`);
-    keys.add(`/__git_repo_scan_v12/${encA}/${encN}`);
-    const normRepo = options.repoUrl ? normalizeGitRepoInputUrl(options.repoUrl) : '';
-    if (normRepo) {
-      for (const scanVer of ['v13', 'v14']) {
-        const baseScanKey = `/__git_repo_scan_${scanVer}/${encA}/${encN}/${encodeURIComponent(normRepo.toLowerCase())}`;
-        keys.add(baseScanKey);
-        const cleanSha = String(options.commitSha || '').trim().toLowerCase();
-        if (cleanSha && cleanSha !== 'head' && cleanSha !== 'latest') {
-          keys.add(`${baseScanKey}/sha=${encodeURIComponent(cleanSha.slice(0, 12))}`);
-        }
-      }
-    }
-  }
-
-  return Array.from(keys);
 }
 
 export function computeCombinedTelemetryArrays(

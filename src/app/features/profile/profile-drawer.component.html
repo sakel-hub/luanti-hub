@@ -1,0 +1,981 @@
+@if (authService.currentUser(); as user) {
+  <div
+    (click)="authService.closeProfileDrawer()"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="profile-drawer-title"
+    class="z-50 flex justify-end luanti-modal-backdrop">
+
+    <div
+      appOverlayFocus
+      (click)="$event.stopPropagation(); closePromoMenus()"
+      class="w-full max-w-2xl h-full glass-drawer flex flex-col p-5 sm:p-6 space-y-5 overflow-y-auto luanti-drawer-panel focus:outline-none">
+
+      <!-- Drawer Header -->
+      <div class="flex items-center justify-between border-b border-white/10 pb-4">
+        <div class="flex items-center gap-3.5 min-w-0">
+          <div class="relative flex-shrink-0">
+            <img [src]="user.avatar_url || 'logo.svg'" appImgFallback [alt]="user.username" class="w-12 h-12 rounded-2xl border border-white/20 shadow-lg object-cover bg-slate-900" />
+            <span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-400 ring-2 ring-slate-950"></span>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 id="profile-drawer-title" class="text-base sm:text-lg font-extrabold text-white truncate">
+                {{ user.display_name || user.username }}
+              </h2>
+              @if (authService.isAdmin()) {
+                <span class="glass-badge glass-badge-rose font-black uppercase tracking-wider">
+                  Admin
+                </span>
+              }
+            </div>
+            <span class="text-xs text-sky-400 font-mono block truncate">&#64;{{ user.username }}</span>
+            @if (user.bio) {
+              <p class="text-[11px] text-slate-300 line-clamp-1 mt-0.5">{{ user.bio }}</p>
+            }
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 flex-shrink-0">
+          <button
+            type="button"
+            (click)="onPreviewPublicProfile()"
+            class="px-2.5 py-1.5 rounded-xl glass-btn text-sky-300 hover:text-white text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer">
+            <svg lucideUser class="w-3.5 h-3.5 text-sky-400"></svg>
+            <span class="hidden sm:inline">{{ 'author.viewPublicProfile' | translate }}</span>
+          </button>
+
+          <button
+            type="button"
+            (click)="authService.closeProfileDrawer()"
+            aria-label="Close profile drawer"
+            class="p-2 rounded-xl glass-btn text-slate-200 hover:text-white flex items-center justify-center transition hover:scale-105 active:scale-95 flex-shrink-0 cursor-pointer">
+            <svg lucideX class="w-4 h-4 sm:w-5 sm:h-5"></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Adaptive Non-Truncating Navigation Tabs (My Packages, Favorites, Account, + Admin Moderation) -->
+      <div
+        role="tablist"
+        class="flex flex-wrap gap-1.5 glass-panel p-1.5 rounded-2xl text-xs font-bold">
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="activeTab() === 'packages'"
+          (click)="onSelectPackagesTab()"
+          [class]="activeTab() === 'packages' ? 'bg-sky-500/30 border border-sky-400/50 text-white shadow-sm' : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/5'"
+          class="flex-1 min-w-[130px] py-2 px-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer">
+          <svg lucideLayers class="w-3.5 h-3.5 text-sky-400 flex-shrink-0"></svg>
+          <span>{{ 'profile.tabPackages' | translate }}</span>
+          <span class="glass-badge glass-badge-sky font-mono font-bold px-1.5 py-0">
+            {{ userPackages().length }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="activeTab() === 'favorites'"
+          (click)="onSelectFavoritesTab()"
+          [class]="activeTab() === 'favorites' ? 'bg-rose-500/25 border border-rose-400/50 text-white shadow-sm' : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/5'"
+          class="flex-1 min-w-[125px] py-2 px-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer">
+          <svg lucideHeart class="w-3.5 h-3.5 text-rose-400 flex-shrink-0"></svg>
+          <span>{{ 'profile.tabFavorites' | translate }}</span>
+          <span class="glass-badge glass-badge-rose font-mono font-bold px-1.5 py-0">
+            {{ favoritePackages().length }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="activeTab() === 'account'"
+          (click)="onSelectAccountTab()"
+          [class]="activeTab() === 'account' ? 'bg-sky-500/30 border border-sky-400/50 text-white shadow-sm' : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/5'"
+          class="flex-1 min-w-[120px] py-2 px-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer">
+          <svg lucideUser class="w-3.5 h-3.5 text-sky-400 flex-shrink-0"></svg>
+          <span>{{ 'profile.tabAccount' | translate }}</span>
+        </button>
+
+        @if (authService.isAdmin()) {
+          <button
+            type="button"
+            role="tab"
+            [attr.aria-selected]="activeTab() === 'moderation'"
+            (click)="onSelectModerationTab()"
+            [class]="activeTab() === 'moderation' ? 'bg-rose-500/25 border border-rose-400/50 text-white shadow-sm' : 'border border-transparent text-rose-300/90 hover:text-rose-200 hover:bg-rose-500/10'"
+            class="flex-1 min-w-[135px] py-2 px-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer">
+            <svg lucideShieldAlert class="w-3.5 h-3.5 text-rose-400 flex-shrink-0"></svg>
+            <span>{{ 'profile.tabModeration' | translate }}</span>
+            @if (authService.openReportsCount() > 0) {
+              <span class="glass-badge glass-badge-rose font-black px-1.5 py-0">
+                {{ authService.openReportsCount() }}
+              </span>
+            }
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            [attr.aria-selected]="activeTab() === 'promotions'"
+            (click)="onSelectPromotionsTab()"
+            [class]="activeTab() === 'promotions' ? 'bg-amber-500/25 border border-amber-400/50 text-white shadow-sm' : 'border border-transparent text-amber-300/90 hover:text-amber-200 hover:bg-amber-500/10'"
+            class="flex-1 min-w-[135px] py-2 px-3 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer">
+            <svg lucideStar class="w-3.5 h-3.5 text-amber-400 flex-shrink-0"></svg>
+            <span>{{ 'profile.tabPromotions' | translate }}</span>
+            @if (packageService.activePromotions().length > 0) {
+              <span class="glass-badge glass-badge-amber font-black px-1.5 py-0">
+                {{ packageService.activePromotions().length }}
+              </span>
+            }
+          </button>
+        }
+      </div>
+
+      <!-- TAB 1: MY PACKAGES -->
+      @if (activeTab() === 'packages') {
+        <div #myPackagesSectionTop class="space-y-4 flex-1 luanti-tab-enter">
+          <!-- User's Published Packages -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                {{ 'profile.myPackages' | translate }} ({{ userPackages().length }})
+              </h3>
+              <div class="flex items-center gap-2">
+                @if (canOpenAnalyticsDashboard()) {
+                  <button
+                    type="button"
+                    (click)="onOpenAnalyticsDashboard()"
+                    class="px-2.5 py-1 rounded-lg glass-btn-sky text-white text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer">
+                    <svg lucideTrendingUp class="w-3.5 h-3.5"></svg>
+                    <span>{{ 'analytics.openDashboardBtn' | translate }}</span>
+                  </button>
+                }
+                <button
+                  type="button"
+                  (click)="onOpenSubmitModal()"
+                  class="text-xs font-semibold text-sky-400 hover:text-sky-300 flex items-center gap-1 transition cursor-pointer">
+                  <svg lucidePlus class="w-3.5 h-3.5"></svg>
+                  <span>{{ 'profile.submitGitBtn' | translate }}</span>
+                </button>
+              </div>
+            </div>
+
+            @if (authService.isSyncingAuthorGit()) {
+              <div
+                data-testid="author-git-sync-progress"
+                class="p-2.5 rounded-xl bg-sky-500/10 border border-sky-400/30 flex items-center justify-between gap-2 text-xs text-sky-200 animate-pulse">
+                <div class="flex items-center gap-2 min-w-0">
+                  <svg lucideRefreshCw class="w-3.5 h-3.5 text-sky-400 animate-spin flex-shrink-0"></svg>
+                  <span class="font-semibold truncate">{{ 'profile.verifyingGitReposProgress' | translate }}</span>
+                </div>
+                @if (authService.syncAuthorGitProgress(); as prog) {
+                  <span class="font-mono font-bold text-[11px] text-sky-300 flex-shrink-0">
+                    {{ prog.processed }} / {{ prog.total }}
+                  </span>
+                }
+              </div>
+            }
+
+            @if (userPackages().length === 0) {
+              <div class="p-6 rounded-2xl glass-panel text-center space-y-3">
+                <p class="text-xs text-slate-400">{{ 'profile.noPackages' | translate }}</p>
+                <button
+                  type="button"
+                  (click)="onOpenSubmitModal()"
+                  class="px-4 py-2 rounded-xl glass-btn-sky text-white text-xs font-bold transition cursor-pointer">
+                  {{ 'profile.submitGitBtn' | translate }}
+                </button>
+              </div>
+            } @else {
+              <!-- Category Filter Pills + Sort Controls (Matching Public Author Profile) -->
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 border-t border-white/10">
+                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                  <button
+                    type="button"
+                    (click)="selectPackageCategory('all')"
+                    [class]="selectedPackageCategory() === 'all' ? 'bg-sky-500/25 text-sky-300 border-sky-400/50' : 'glass-pill text-slate-400 hover:text-white'"
+                    class="px-2.5 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap flex-shrink-0 transition cursor-pointer">
+                    {{ 'header.filterAll' | translate }} ({{ userPackages().length }})
+                  </button>
+                  @if (userGameCount() > 0) {
+                    <button
+                      type="button"
+                      (click)="selectPackageCategory('game')"
+                      [class]="selectedPackageCategory() === 'game' ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/50' : 'glass-pill text-slate-400 hover:text-white'"
+                      class="px-2.5 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap flex-shrink-0 transition cursor-pointer">
+                      {{ 'header.filterGames' | translate }} ({{ userGameCount() }})
+                    </button>
+                  }
+                  @if (userModCount() > 0) {
+                    <button
+                      type="button"
+                      (click)="selectPackageCategory('mod')"
+                      [class]="selectedPackageCategory() === 'mod' ? 'bg-sky-500/25 text-sky-300 border-sky-400/50' : 'glass-pill text-slate-400 hover:text-white'"
+                      class="px-2.5 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap flex-shrink-0 transition cursor-pointer">
+                      {{ 'header.filterMods' | translate }} ({{ userModCount() }})
+                    </button>
+                  }
+                  @if (userTxpCount() > 0) {
+                    <button
+                      type="button"
+                      (click)="selectPackageCategory('txp')"
+                      [class]="selectedPackageCategory() === 'txp' ? 'bg-purple-500/25 text-purple-300 border-purple-400/50' : 'glass-pill text-slate-400 hover:text-white'"
+                      class="px-2.5 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap flex-shrink-0 transition cursor-pointer">
+                      {{ 'header.filterTxp' | translate }} ({{ userTxpCount() }})
+                    </button>
+                  }
+                  @if (userGitCount() > 0) {
+                    <button
+                      type="button"
+                      (click)="selectPackageCategory('git')"
+                      [class]="selectedPackageCategory() === 'git' ? 'bg-amber-500/25 text-amber-300 border-amber-400/50' : 'glass-pill text-slate-400 hover:text-white'"
+                      class="px-2.5 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap flex-shrink-0 transition cursor-pointer">
+                      {{ 'header.filterGit' | translate }} ({{ userGitCount() }})
+                    </button>
+                  }
+                </div>
+
+                <div class="flex items-center gap-1.5 glass-panel rounded-xl px-2.5 py-1 text-[11px] self-start sm:self-auto flex-shrink-0">
+                  <svg lucideSlidersHorizontal class="w-3 h-3 text-sky-400"></svg>
+                  <select
+                    [ngModel]="packagesSortBy()"
+                    (ngModelChange)="onPackagesSortChange($event)"
+                    aria-label="Sort my packages"
+                    class="bg-transparent text-white font-bold focus:outline-none cursor-pointer">
+                    <option value="downloads" class="bg-slate-900 text-white">{{ 'catalog.sortDownloads' | translate }}</option>
+                    <option value="score" class="bg-slate-900 text-white">{{ 'catalog.sortScore' | translate }}</option>
+                    <option value="updated" class="bg-slate-900 text-white">{{ 'catalog.sortUpdated' | translate }}</option>
+                    <option value="title" class="bg-slate-900 text-white">{{ 'catalog.sortTitle' | translate }}</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Inline Quick Search when user has > 5 packages -->
+              @if (userPackages().length > 5) {
+                <div>
+                  <input
+                    type="text"
+                    [ngModel]="packagesSearchTerm()"
+                    (ngModelChange)="onPackagesSearchInput($event)"
+                    [placeholder]="'author.searchAuthorPackages' | translate"
+                    class="w-full glass-input rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+              }
+
+              @if (filteredUserPackages().length === 0) {
+                <div class="p-6 rounded-2xl glass-panel text-center space-y-2">
+                  <p class="text-xs text-slate-400">{{ 'common.noResults' | translate }}</p>
+                </div>
+              } @else {
+                <div class="space-y-2">
+                  @for (pkg of pagedUserPackages(); track pkg.id) {
+                    <div class="p-3 rounded-2xl glass-panel space-y-2.5 text-xs hover:border-sky-400/40 transition">
+                      <div class="flex items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          (click)="openPackage(pkg)"
+                          class="flex items-center gap-3 text-left flex-1 min-w-0 group cursor-pointer">
+                          <img [src]="pkg.banner || pkg.thumbnail || 'logo.svg'" [fallbackThumbnail]="pkg.thumbnail || ''" appImgFallback [alt]="pkg.title" loading="lazy" decoding="async" class="w-11 h-11 rounded-xl object-cover bg-slate-900 flex-shrink-0 border border-white/10" />
+                          <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                              <h4 class="font-bold text-white group-hover:text-sky-400 transition truncate">{{ pkg.title }}</h4>
+                              @if (pkg.score > 0) {
+                                <span class="flex items-center gap-0.5 text-[10px] font-bold text-amber-400 flex-shrink-0">
+                                  <svg lucideStar class="w-2.5 h-2.5 fill-amber-400 text-amber-400" [style.fill]="'#fbbf24'" [color]="'#fbbf24'"></svg>
+                                  {{ pkg.score }}
+                                </span>
+                              }
+                            </div>
+                            <p class="text-[11px] text-slate-400 truncate mt-0.5">
+                              {{ pkg.short_desc || pkg.name }}
+                            </p>
+                            <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-1 flex-wrap">
+                              <app-package-badges
+                                [package]="pkg"
+                                [compact]="true"
+                                [showOfficial]="false"
+                                [showFeatured]="false">
+                              </app-package-badges>
+                              <span>•</span>
+                              <span class="font-mono">{{ (pkg.downloads || 0) | compactNumber }} dl</span>
+                              @if (pkg.status === 'delisted' || pkg.status === 'flagged') {
+                                <span class="glass-badge glass-badge-amber font-black uppercase tracking-wider text-[9px] px-1.5 py-0">
+                                  {{ pkg.status }}
+                                </span>
+                              }
+                              @if (getPackageSyncStatus(pkg.id); as syncStatus) {
+                                @if (syncStatus.state === 'syncing') {
+                                  <span
+                                    data-testid="pkg-sync-status-syncing"
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-300 font-bold text-[9px] animate-pulse">
+                                    <svg lucideRefreshCw class="w-2.5 h-2.5 animate-spin"></svg>
+                                    <span>{{ 'profile.pkgSyncingBadge' | translate }}</span>
+                                  </span>
+                                } @else if (syncStatus.state === 'synced') {
+                                  <span
+                                    data-testid="pkg-sync-status-synced"
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-[9px]">
+                                    <svg lucideCheck class="w-2.5 h-2.5"></svg>
+                                    <span>{{ 'profile.pkgSyncedBadge' | translate }}</span>
+                                  </span>
+                                } @else if (syncStatus.state === 'failed' || syncStatus.state === 'conflict') {
+                                  <span
+                                    role="button"
+                                    tabindex="0"
+                                    data-testid="pkg-sync-status-failed"
+                                    (click)="$event.stopPropagation(); openMyReportsFromFailedSync()"
+                                    (keydown.enter)="$event.stopPropagation(); openMyReportsFromFailedSync()"
+                                    [appTooltip]="syncStatus.message || ('profile.pkgSyncFailedBadge' | translate)"
+                                    [appTooltipTap]="true"
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-300 hover:bg-amber-500/30 hover:text-white font-bold text-[9px] transition cursor-pointer">
+                                    <svg lucideShieldAlert class="w-2.5 h-2.5 text-amber-400 flex-shrink-0"></svg>
+                                    <span>{{ 'profile.pkgSyncFailedBadge' | translate }}</span>
+                                  </span>
+                                }
+                              }
+                            </div>
+                          </div>
+                        </button>
+
+                        <div class="flex items-center gap-1.5 flex-shrink-0">
+                          @if (authService.canManagePackage(pkg)) {
+                            <button
+                              type="button"
+                              (click)="onOpenPackageAnalytics(pkg)"
+                              class="p-2 rounded-xl glass-icon-btn text-emerald-400 hover:text-white transition cursor-pointer"
+                              [appTooltip]="'modal.tabAnalytics' | translate"
+                              [attr.aria-label]="'modal.tabAnalytics' | translate">
+                              <svg lucideTrendingUp class="w-3.5 h-3.5"></svg>
+                            </button>
+                            <button
+                              type="button"
+                              (click)="openPackageAndEditTags(pkg)"
+                              class="p-2 rounded-xl glass-icon-btn text-sky-400 hover:text-white transition cursor-pointer"
+                              [appTooltip]="'profile.editTagsTooltip' | translate"
+                              [attr.aria-label]="'profile.editTagsTooltip' | translate">
+                              <svg lucideTag class="w-3.5 h-3.5"></svg>
+                            </button>
+                          }
+                          <button
+                            type="button"
+                            (click)="packageService.downloadPackage(pkg)"
+                            class="p-2 rounded-xl glass-icon-btn text-slate-200 hover:text-white transition cursor-pointer"
+                            [attr.aria-label]="'card.downloadZip' | translate">
+                            <svg lucideDownload class="w-3.5 h-3.5"></svg>
+                          </button>
+                          @if (authService.canManagePackage(pkg)) {
+                            <button
+                              type="button"
+                              (click)="toggleConfirmManagePackage(pkg.id)"
+                              class="p-2 rounded-xl glass-icon-btn text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                              [appTooltip]="'profile.delistPackageTooltip' | translate"
+                              [attr.aria-label]="'profile.delistPackageTooltip' | translate">
+                              <svg lucideTrash class="w-3.5 h-3.5"></svg>
+                            </button>
+                          }
+                        </div>
+                      </div>
+
+                      @if (confirmingPackageId() === pkg.id) {
+                        <div class="pt-2.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                          <span class="text-slate-300 font-medium">
+                            Manage <strong class="text-white font-mono">{{ pkg.id }}</strong>:
+                          </span>
+                          <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                            <button
+                              type="button"
+                              (click)="confirmingPackageId.set(null)"
+                              [disabled]="managingPackageId() === pkg.id"
+                              class="px-2.5 py-1 rounded-lg glass-btn text-slate-300 hover:text-white font-semibold cursor-pointer">
+                              {{ 'profile.cancel' | translate }}
+                            </button>
+                            @if (pkg.status === 'delisted' || pkg.status === 'flagged') {
+                              <button
+                                type="button"
+                                (click)="onAuthorManagePackage(pkg, 'restore')"
+                                [disabled]="managingPackageId() === pkg.id"
+                                class="px-2.5 py-1 rounded-lg glass-btn-emerald font-bold text-white cursor-pointer">
+                                {{ 'modal.killSwitchRestore' | translate }}
+                              </button>
+                            } @else {
+                              <button
+                                type="button"
+                                (click)="onAuthorManagePackage(pkg, 'delist')"
+                                [disabled]="managingPackageId() === pkg.id"
+                                class="px-2.5 py-1 rounded-lg glass-btn-amber font-bold cursor-pointer">
+                                {{ 'modal.killSwitchDelist' | translate }}
+                              </button>
+                            }
+                            @if (pkg.source === 'git' || (pkg.provider && pkg.provider !== 'contentdb')) {
+                              <button
+                                type="button"
+                                (click)="onAuthorManagePackage(pkg, 'remove')"
+                                [disabled]="managingPackageId() === pkg.id"
+                                class="px-2.5 py-1 rounded-lg glass-btn-rose font-black text-white cursor-pointer">
+                                Remove Permanently
+                              </button>
+                            }
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+
+                <!-- Pagination Bar (8 per page, shared with AuthorDrawerComponent) -->
+                <app-drawer-pagination
+                  [currentPage]="clampedPackagesPage()"
+                  [totalPages]="packagesTotalPages()"
+                  [totalItems]="filteredUserPackages().length"
+                  (pageChange)="setPackagesPage($event)">
+                </app-drawer-pagination>
+              }
+            }
+          </div>
+        </div>
+      }
+
+      <!-- TAB 2: FAVORITES LIST -->
+      @if (activeTab() === 'favorites') {
+        <div class="space-y-3 flex-1 luanti-tab-enter">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">
+            {{ 'profile.tabFavorites' | translate }} ({{ favoritePackages().length }})
+          </h3>
+
+          @if (favoritePackages().length === 0) {
+            <div class="p-6 rounded-2xl glass-panel text-center space-y-2.5">
+              <svg lucideHeart class="w-6 h-6 text-slate-500 mx-auto"></svg>
+              <p class="text-xs text-slate-400">{{ 'profile.noFavorites' | translate }}</p>
+            </div>
+          } @else {
+            <div class="space-y-2">
+              @for (pkg of pagedFavoritePackages(); track pkg.id) {
+                <div class="p-3 rounded-2xl glass-panel flex items-center justify-between gap-3 text-xs hover:border-sky-400/40 transition">
+                  <button
+                    type="button"
+                    (click)="openPackage(pkg)"
+                    class="flex items-center gap-3 text-left flex-1 min-w-0 group cursor-pointer">
+                    <img [src]="pkg.banner || pkg.thumbnail || 'logo.svg'" [fallbackThumbnail]="pkg.thumbnail || ''" appImgFallback [alt]="pkg.title" loading="lazy" decoding="async" class="w-10 h-10 rounded-xl object-cover bg-slate-900 flex-shrink-0 border border-white/10" />
+                    <div class="min-w-0 flex-1">
+                      <h4 class="font-bold text-white group-hover:text-sky-400 transition truncate">{{ pkg.title }}</h4>
+                      <span class="text-[11px] text-slate-400 truncate block">by {{ pkg.author }}</span>
+                    </div>
+                  </button>
+
+                  <div class="flex items-center gap-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      (click)="packageService.downloadPackage(pkg)"
+                      class="p-2 rounded-xl glass-icon-btn text-slate-200 hover:text-white transition cursor-pointer"
+                      [attr.aria-label]="'card.downloadZip' | translate">
+                      <svg lucideDownload class="w-3.5 h-3.5"></svg>
+                    </button>
+                    <button
+                      type="button"
+                      (click)="onRemoveFavorite(pkg)"
+                      class="p-2 rounded-xl glass-icon-btn text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                      aria-label="Remove from favorites">
+                      <svg lucideTrash class="w-3.5 h-3.5"></svg>
+                    </button>
+                  </div>
+                </div>
+              }
+            </div>
+
+            <!-- Pagination Bar (8 per page) -->
+            <app-drawer-pagination
+              [currentPage]="clampedFavoritesPage()"
+              [totalPages]="favoritesTotalPages()"
+              [totalItems]="favoritePackages().length"
+              (pageChange)="setFavoritesPage($event)">
+            </app-drawer-pagination>
+          }
+        </div>
+      }
+
+      <!-- TAB 3: ACCOUNT INFORMATION, NOTIFICATIONS, REPORTS & CONNECTED FORGES -->
+      @if (activeTab() === 'account') {
+        <div class="space-y-5 flex-1 text-xs luanti-tab-enter">
+          <!-- Edit Account Form -->
+          <form (ngSubmit)="onSaveAccount()" class="p-4 rounded-2xl glass-panel space-y-3">
+            <h3 class="font-bold uppercase tracking-wider text-slate-400 text-[10px]">
+              {{ 'profile.accountInfoTitle' | translate }}
+            </h3>
+
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-300 mb-1">
+                {{ 'profile.displayNameLabel' | translate }}
+              </label>
+              <input
+                type="text"
+                [(ngModel)]="editDisplayName"
+                name="editDisplayName"
+                class="w-full glass-input rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-300 mb-1">
+                {{ 'profile.bioLabel' | translate }}
+              </label>
+              <textarea
+                [(ngModel)]="editBio"
+                name="editBio"
+                rows="2"
+                class="w-full glass-input rounded-xl p-3 text-xs text-white focus:outline-none"></textarea>
+            </div>
+
+            <div class="flex justify-end pt-1">
+              <button
+                type="submit"
+                [disabled]="isSavingProfile()"
+                class="px-4 py-2 rounded-xl glass-btn-sky disabled:opacity-50 text-white font-bold text-xs transition cursor-pointer">
+                {{ 'profile.saveChanges' | translate }}
+              </button>
+            </div>
+          </form>
+
+          <!-- Native PWA Notification Preferences -->
+          <div class="p-4 rounded-2xl glass-panel space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="font-bold uppercase tracking-wider text-sky-400 text-[10px]">
+                  {{ 'profile.notificationsTitle' | translate }}
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                  {{ 'profile.notificationsDesc' | translate }}
+                </p>
+              </div>
+              @if (pwaService.notificationPermission() === 'denied') {
+                <span class="glass-badge glass-badge-rose font-bold whitespace-nowrap">
+                  {{ 'profile.permissionBlocked' | translate }}
+                </span>
+              } @else if (settingsService.notificationsEnabled() && pwaService.notificationPermission() === 'granted') {
+                <span class="glass-badge glass-badge-emerald font-bold whitespace-nowrap">
+                  {{ 'profile.permissionGranted' | translate }}
+                </span>
+              }
+            </div>
+
+            <div class="space-y-2 pt-1 border-t border-white/10">
+              <label class="flex items-center justify-between gap-3 cursor-pointer text-slate-200 font-semibold py-1">
+                <span>{{ 'profile.enableNotifications' | translate }}</span>
+                <input
+                  type="checkbox"
+                  [ngModel]="settingsService.notificationsEnabled()"
+                  (ngModelChange)="onToggleMasterNotifications($event)"
+                  class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                />
+              </label>
+
+              @if (settingsService.notificationsEnabled()) {
+                <div class="pl-3 border-l border-white/10 space-y-2 text-[11px] text-slate-300">
+                  <label class="flex items-center justify-between gap-3 cursor-pointer">
+                    <span>{{ 'profile.notifyNewGitPackagesLabel' | translate }}</span>
+                    <input
+                      type="checkbox"
+                      [ngModel]="settingsService.notifyNewGitPackages()"
+                      (ngModelChange)="settingsService.notifyNewGitPackages.set($event)"
+                      class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                    />
+                  </label>
+
+                  <label class="flex items-center justify-between gap-3 cursor-pointer">
+                    <span>{{ 'profile.notifyPromotionsLabel' | translate }}</span>
+                    <input
+                      type="checkbox"
+                      [ngModel]="settingsService.notifyPromotions()"
+                      (ngModelChange)="settingsService.notifyPromotions.set($event)"
+                      class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                    />
+                  </label>
+
+                  <label class="flex items-center justify-between gap-3 cursor-pointer">
+                    <span>{{ 'profile.notifyPackageUpdatesLabel' | translate }}</span>
+                    <input
+                      type="checkbox"
+                      [ngModel]="settingsService.notifyPackageUpdates()"
+                      (ngModelChange)="settingsService.notifyPackageUpdates.set($event)"
+                      class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                    />
+                  </label>
+
+                  <label class="flex items-center justify-between gap-3 cursor-pointer">
+                    <span>{{ 'profile.notifyNewReviewsLabel' | translate }}</span>
+                    <input
+                      type="checkbox"
+                      [ngModel]="settingsService.notifyNewReviews()"
+                      (ngModelChange)="settingsService.notifyNewReviews.set($event)"
+                      class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                    />
+                  </label>
+
+                  <label class="flex items-center justify-between gap-3 cursor-pointer">
+                    <span>{{ 'profile.notifyModerationLabel' | translate }}</span>
+                    <input
+                      type="checkbox"
+                      [ngModel]="settingsService.notifyModeration()"
+                      (ngModelChange)="settingsService.notifyModeration.set($event)"
+                      class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                    />
+                  </label>
+
+                  @if (authService.isAdmin()) {
+                    <label class="flex items-center justify-between gap-3 cursor-pointer">
+                      <span>{{ 'profile.notifyAdminQueueLabel' | translate }}</span>
+                      <input
+                        type="checkbox"
+                        [ngModel]="settingsService.notifyAdminQueue()"
+                        (ngModelChange)="settingsService.notifyAdminQueue.set($event)"
+                        class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                      />
+                    </label>
+                  }
+
+                  <label class="flex items-center justify-between gap-3 cursor-pointer">
+                    <span>{{ 'profile.notifyAppUpdatesLabel' | translate }}</span>
+                    <input
+                      type="checkbox"
+                      [ngModel]="settingsService.notifyAppUpdates()"
+                      (ngModelChange)="settingsService.notifyAppUpdates.set($event)"
+                      class="rounded border-slate-700 bg-slate-900 text-sky-500"
+                    />
+                  </label>
+                </div>
+              } @else if (pwaService.notificationPermission() === 'granted') {
+                <p class="text-[10px] text-slate-400 leading-relaxed pt-1">
+                  {{ 'profile.permissionResetHint' | translate }}
+                </p>
+              }
+            </div>
+          </div>
+
+          <!-- My Submitted Reports & Author Package Alerts (Collapsible + Paginated) -->
+          <div class="space-y-2.5">
+            <button
+              type="button"
+              (click)="toggleMyReports()"
+              [attr.aria-expanded]="isMyReportsOpen()"
+              class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl glass-panel hover:border-white/20 transition cursor-pointer text-left">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                <svg lucideMessageSquare class="w-3.5 h-3.5 text-sky-400"></svg>
+                <span>{{ 'profile.myReportsTitle' | translate }} ({{ myReportsCount() }})</span>
+              </span>
+              <svg
+                lucideChevronRight
+                class="w-4 h-4 text-slate-400 transition-transform duration-200"
+                [class.rotate-90]="isMyReportsOpen()">
+              </svg>
+            </button>
+
+            @if (isMyReportsOpen()) {
+              @if (myReportsCount() === 0) {
+                <div class="p-4 rounded-2xl glass-panel text-slate-400 text-[11px]">
+                  {{ 'profile.noMyReports' | translate }}
+                </div>
+              } @else {
+                <div class="space-y-2.5">
+                  @for (rep of paginatedMyReports(); track rep.id) {
+                    <div class="p-3.5 rounded-2xl glass-panel space-y-2.5">
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          (click)="openPackageById(rep.package_id)"
+                          class="font-bold text-white hover:text-sky-400 transition text-left truncate cursor-pointer">
+                          {{ rep.package_title || rep.package_id }}
+                          <span class="text-[10px] font-mono text-slate-400 ml-1">({{ rep.package_id }})</span>
+                        </button>
+
+                        <div class="flex items-center gap-1.5 flex-shrink-0">
+                          <span
+                            [class]="rep.reason === 'broken' ? 'glass-badge-amber' : 'glass-badge-rose'"
+                            class="glass-badge font-black uppercase">
+                            {{ rep.reason }}
+                          </span>
+                          <span
+                            [class]="rep.status === 'resolved' ? 'glass-badge-emerald' : rep.status === 'dismissed' ? 'glass-badge-sky' : 'glass-badge-rose'"
+                            class="glass-badge font-bold uppercase">
+                            {{ rep.status }}
+                          </span>
+                        </div>
+                      </div>
+
+                      @if (rep.details) {
+                        <p class="text-[11px] text-slate-300 leading-relaxed">{{ rep.details }}</p>
+                      }
+
+                      @if (rep.resolution_note) {
+                        <div class="p-2.5 rounded-xl bg-slate-950/75 border border-sky-500/25 text-[11px] text-sky-200 whitespace-pre-line leading-relaxed">
+                          {{ rep.resolution_note }}
+                        </div>
+                      }
+
+                      <!-- Author / Reporter Reply & Live 404 Re-Check -->
+                      <div class="flex flex-col sm:flex-row gap-2 pt-1">
+                        <input
+                          type="text"
+                          [ngModel]="getNoteInput(rep.id)"
+                          (ngModelChange)="setNoteInput(rep.id, $event)"
+                          [placeholder]="'profile.notePlaceholder' | translate"
+                          class="flex-1 glass-input rounded-xl px-3 py-1.5 text-[11px] text-white placeholder-slate-500 focus:outline-none"
+                        />
+                        <div class="flex items-center gap-1.5 flex-shrink-0">
+                          @if (rep.reason === 'broken' && rep.status === 'open') {
+                            <button
+                              type="button"
+                              [disabled]="isActingOnReport(rep.id)"
+                              (click)="onRecheckReport(rep)"
+                              class="px-2.5 py-1.5 rounded-xl glass-btn-amber font-bold text-[11px] flex items-center gap-1 transition cursor-pointer">
+                              <svg lucideRefreshCw class="w-3 h-3" [class.animate-spin]="isActingOnReport(rep.id)"></svg>
+                              <span>{{ 'profile.recheckUrlBtn' | translate }}</span>
+                            </button>
+                          }
+                          <button
+                            type="button"
+                            [disabled]="isActingOnReport(rep.id) || !getNoteInput(rep.id).trim()"
+                            (click)="onReplyToReport(rep)"
+                            class="px-3 py-1.5 rounded-xl glass-btn-sky disabled:opacity-50 text-white font-bold text-[11px] transition cursor-pointer">
+                            {{ 'profile.sendNoteBtn' | translate }}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  }
+
+                  <app-drawer-pagination
+                    [currentPage]="authService.myReportsPage()"
+                    [totalPages]="myReportsTotalPages()"
+                    (pageChange)="onChangeMyReportsPage($event)">
+                  </app-drawer-pagination>
+                </div>
+              }
+            }
+          </div>
+
+          <!-- Connected Accounts & Forges -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-1.5">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  {{ 'profile.connectedAccounts' | translate }}
+                </h3>
+                <button
+                  type="button"
+                  data-testid="connected-accounts-security-btn"
+                  [appTooltip]="'profile.connectedAccountsSecurityTooltip' | translate"
+                  [appTooltipTap]="true"
+                  [attr.aria-label]="'profile.connectedAccounts' | translate"
+                  class="text-emerald-400 hover:text-emerald-300 transition cursor-pointer inline-flex items-center">
+                  <svg lucideShieldCheck class="w-3.5 h-3.5"></svg>
+                </button>
+              </div>
+              <span class="text-[11px] text-slate-500">{{ 'profile.linkedCount' | translate:{ count: user.identities.length } }}</span>
+            </div>
+
+            <div class="space-y-2">
+              @for (id of user.identities; track id.provider + ':' + id.username) {
+                <div class="p-3 rounded-2xl glass-panel flex items-center justify-between text-xs">
+                  <div class="flex items-center gap-2 min-w-0">
+                    @if (id.provider === 'contentdb') {
+                      <svg lucideGlobe class="w-4 h-4 text-emerald-400 flex-shrink-0"></svg>
+                    } @else {
+                      <svg lucideGitBranch class="w-4 h-4 text-sky-400 flex-shrink-0"></svg>
+                    }
+                    <span class="capitalize font-semibold text-white">{{ id.provider }}:</span>
+                    <span class="text-slate-300 font-mono truncate">&#64;{{ id.username }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 flex-shrink-0">
+                    <span class="glass-badge glass-badge-emerald font-bold flex items-center gap-1">
+                      <svg lucideCheck class="w-3 h-3 text-emerald-400"></svg>
+                      <span>{{ 'profile.verified' | translate }}</span>
+                    </span>
+                    @if (user.identities.length > 1) {
+                      <button
+                        type="button"
+                        (click)="authService.unlinkIdentity(id.provider, id.username)"
+                        class="text-[10px] text-rose-400 hover:text-rose-300 font-semibold cursor-pointer">
+                        {{ 'profile.unlinkBtn' | translate }}
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+
+            <div class="pt-1 flex flex-wrap gap-2">
+              @if (!hasProvider('contentdb')) {
+                <button
+                  type="button"
+                  data-testid="link-contentdb-btn"
+                  (click)="authService.loginWith('contentdb', undefined, true)"
+                  class="px-3 py-1.5 rounded-xl glass-btn border border-sky-500/35 text-sky-200 hover:text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer">
+                  <svg lucidePlus class="w-3.5 h-3.5 text-sky-400"></svg>
+                  <span>{{ 'profile.linkContentdb' | translate }}</span>
+                </button>
+              }
+              @if (!hasProvider('github')) {
+                <button type="button" (click)="authService.loginWith('github', undefined, true)" class="px-3 py-1.5 rounded-xl glass-btn text-slate-200 hover:text-white text-xs transition flex items-center gap-1.5 cursor-pointer">
+                  <svg lucidePlus class="w-3.5 h-3.5 text-slate-200"></svg>
+                  <span>{{ 'profile.linkGithub' | translate }}</span>
+                </button>
+              }
+              @if (!hasProvider('codeberg')) {
+                <button type="button" (click)="authService.loginWith('codeberg', undefined, true)" class="px-3 py-1.5 rounded-xl glass-btn text-slate-200 hover:text-white text-xs transition flex items-center gap-1.5 cursor-pointer">
+                  <svg lucidePlus class="w-3.5 h-3.5 text-indigo-400"></svg>
+                  <span>{{ 'profile.linkCodeberg' | translate }}</span>
+                </button>
+              }
+              @if (!hasProvider('gitlab')) {
+                <button type="button" (click)="authService.loginWith('gitlab', undefined, true)" class="px-3 py-1.5 rounded-xl glass-btn text-slate-200 hover:text-white text-xs transition flex items-center gap-1.5 cursor-pointer">
+                  <svg lucidePlus class="w-3.5 h-3.5 text-orange-400"></svg>
+                  <span>{{ 'profile.linkGitlab' | translate }}</span>
+                </button>
+              }
+              @if (!hasProvider('mesehub')) {
+                <button type="button" (click)="authService.loginWith('mesehub', undefined, true)" class="px-3 py-1.5 rounded-xl glass-btn text-slate-200 hover:text-white text-xs transition flex items-center gap-1.5 cursor-pointer">
+                  <svg lucidePlus class="w-3.5 h-3.5 text-emerald-400"></svg>
+                  <span>{{ 'profile.linkMesehub' | translate }}</span>
+                </button>
+              }
+              <button type="button" (click)="onOpenLinkAccountModal()" class="px-3 py-1.5 rounded-xl glass-btn text-sky-300 hover:text-white text-xs transition flex items-center gap-1.5 cursor-pointer">
+                <svg lucidePlus class="w-3.5 h-3.5 text-sky-400"></svg>
+                <span>{{ 'auth.directLoginTitle' | translate }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Collapsible Account Removal Section (Neutral when collapsed, Red Danger Box when expanded) -->
+          <div
+            data-testid="delete-account-section"
+            class="p-4 rounded-2xl glass-panel space-y-3">
+            <button
+              type="button"
+              data-testid="toggle-delete-account-section-btn"
+              (click)="toggleDeleteSection()"
+              [attr.aria-expanded]="isDeleteSectionExpanded()"
+              class="w-full flex items-center justify-between gap-3 text-left group cursor-pointer">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300 group-hover:text-white flex items-center gap-2 transition">
+                <svg lucideTrash class="w-3.5 h-3.5 text-slate-400 group-hover:text-rose-400 shrink-0 transition"></svg>
+                <span>{{ 'profile.deleteAccountTitle' | translate }}</span>
+              </h3>
+              <svg
+                lucideChevronDown
+                class="w-4 h-4 text-slate-400 group-hover:text-white transition-transform duration-200 shrink-0"
+                [class.rotate-180]="isDeleteSectionExpanded()">
+              </svg>
+            </button>
+
+            @if (isDeleteSectionExpanded()) {
+              <div
+                data-testid="delete-account-danger-box"
+                class="p-4 rounded-xl bg-rose-950/20 border border-rose-500/30 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <p class="text-[11px] text-slate-300 leading-relaxed">
+                    {{ 'profile.deleteAccountDesc' | translate }}
+                  </p>
+                  @if (!isConfirmingAccountDelete()) {
+                    <button
+                      type="button"
+                      data-testid="open-delete-account-confirm-btn"
+                      (click)="onOpenDeleteAccountConfirm()"
+                      class="px-3.5 py-2 rounded-xl glass-btn-rose text-white text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 self-start">
+                      {{ 'profile.deleteAccountBtn' | translate }}
+                    </button>
+                  }
+                </div>
+
+                @if (isConfirmingAccountDelete()) {
+                  <div
+                    data-testid="delete-account-confirm-box"
+                    class="p-3.5 rounded-xl bg-slate-950/80 border border-rose-500/40 space-y-3">
+                    <div class="flex items-start gap-2 text-[11px] text-rose-200 leading-relaxed">
+                      <svg lucideShieldAlert class="w-4 h-4 text-rose-400 shrink-0 mt-0.5"></svg>
+                      <p>{{ 'profile.deleteAccountConfirmWarning' | translate }}</p>
+                    </div>
+
+                    @if (userPackages().length > 0) {
+                      <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="delete-account-include-packages-checkbox"
+                          [ngModel]="deleteAccountIncludePackages()"
+                          (ngModelChange)="deleteAccountIncludePackages.set($event)"
+                          name="deleteAccountIncludePackages"
+                          class="mt-0.5 w-3.5 h-3.5 rounded accent-rose-500 cursor-pointer shrink-0"
+                        />
+                        <span class="text-[11px] text-slate-200 leading-snug">
+                          {{ 'profile.deleteAccountIncludePackagesLabel' | translate }}
+                        </span>
+                      </label>
+                    }
+
+                    @if (deleteAccountError()) {
+                      <p class="text-[11px] font-semibold text-rose-400">
+                        {{ deleteAccountError() }}
+                      </p>
+                    }
+
+                    <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        data-testid="cancel-delete-account-btn"
+                        [disabled]="isDeletingAccount()"
+                        (click)="onCancelDeleteAccountConfirm()"
+                        class="px-3.5 py-2 rounded-xl glass-btn text-slate-300 hover:text-white text-xs font-semibold transition cursor-pointer">
+                        {{ 'common.close' | translate }}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="confirm-delete-account-btn"
+                        [disabled]="isDeletingAccount()"
+                        (click)="onConfirmDeleteAccount()"
+                        class="px-4 py-2 rounded-xl glass-btn-rose disabled:opacity-50 text-white text-xs font-black transition flex items-center gap-1.5 cursor-pointer">
+                        <svg lucideTrash class="w-3.5 h-3.5"></svg>
+                        <span>
+                          {{ (isDeletingAccount() ? 'profile.deletingAccountBtn' : 'profile.deleteAccountConfirmBtn') | translate }}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
+
+      <!-- TAB 4: ADMIN MODERATION QUEUE, COMMUNICATION, AUTO-HEAL & PAGINATION -->
+      @if (activeTab() === 'moderation' && authService.isAdmin()) {
+        <app-profile-moderation-tab
+          (openPackage)="openPackage($event)"
+          (openPackageById)="openPackageById($event)"
+          (restorePackage)="onRestorePackage($event)"
+        />
+      }
+
+      <!-- TAB 5: ADMIN HERO CAROUSEL & PROMOTIONAL PACKAGE ROW #1 CONFIGURATION -->
+      @if (activeTab() === 'promotions' && authService.isAdmin()) {
+        <app-profile-promotions-tab
+          [(showPromoForm)]="showPromoForm"
+          [(promoStartsAtLocal)]="promoStartsAtLocalSignal"
+          [(promoExpiresAtLocal)]="promoExpiresAtLocalSignal"
+        />
+      }
+
+      <!-- Footer Actions -->
+      <div class="pt-4 border-t border-white/10 flex items-center justify-between">
+        <button
+          type="button"
+          (click)="authService.logout()"
+          class="px-3.5 py-2 rounded-xl glass-btn hover:border-rose-500/40 hover:text-rose-300 text-slate-300 text-xs font-semibold transition cursor-pointer">
+          {{ 'profile.signOut' | translate }}
+        </button>
+      </div>
+
+    </div>
+
+  </div>
+}

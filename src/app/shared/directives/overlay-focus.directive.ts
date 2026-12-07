@@ -29,31 +29,27 @@ export class OverlayFocusDirective {
       panel.setAttribute('tabindex', '-1');
     }
 
-    const backdrop = panel?.parentElement;
-    const isDialogBackdrop =
-      backdrop &&
-      (backdrop.classList.contains('luanti-modal-backdrop') ||
-        backdrop.getAttribute('role') === 'dialog');
-
     const onPointerDown = (event: Event) => {
       const target = event.target as Node | null;
       this.pointerStartedInside = Boolean(target && panel.contains(target));
     };
 
-    const onBackdropClickCapture = (event: MouseEvent) => {
-      if (this.pointerStartedInside && event.target === backdrop) {
+    const onDocumentClickCapture = (event: MouseEvent) => {
+      const wasInside = this.pointerStartedInside;
+      this.pointerStartedInside = false;
+      if (!wasInside) return;
+      const target = event.target as HTMLElement | null;
+      const backdrop = panel?.closest<HTMLElement>('.luanti-modal-backdrop, [role="dialog"]');
+      if (target && backdrop && target === backdrop && !panel.contains(target)) {
         event.stopImmediatePropagation();
         event.preventDefault();
       }
-      this.pointerStartedInside = false;
     };
 
     if (typeof document !== 'undefined') {
       document.addEventListener('pointerdown', onPointerDown, true);
       document.addEventListener('mousedown', onPointerDown, true);
-    }
-    if (isDialogBackdrop && backdrop) {
-      backdrop.addEventListener('click', onBackdropClickCapture, true);
+      document.addEventListener('click', onDocumentClickCapture, true);
     }
 
     afterNextRender(() => {
@@ -77,9 +73,7 @@ export class OverlayFocusDirective {
       if (typeof document !== 'undefined') {
         document.removeEventListener('pointerdown', onPointerDown, true);
         document.removeEventListener('mousedown', onPointerDown, true);
-      }
-      if (isDialogBackdrop && backdrop) {
-        backdrop.removeEventListener('click', onBackdropClickCapture, true);
+        document.removeEventListener('click', onDocumentClickCapture, true);
       }
       if (typeof document === 'undefined') return;
       const opener = this.openerElement;

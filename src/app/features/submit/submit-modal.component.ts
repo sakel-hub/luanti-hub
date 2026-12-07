@@ -1,4 +1,4 @@
-import { Component, OnDestroy, inject, signal, computed } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, inject, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { UpperCasePipe } from '@angular/common';
 import { FormField, FormRoot, form, required } from '@angular/forms/signals';
@@ -27,6 +27,7 @@ import {
 
 @Component({
   selector: 'app-submit-modal',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     UpperCasePipe,
     FormField,
@@ -135,7 +136,7 @@ import {
                 id="git-url"
                 type="url"
                 [formField]="submitForm.repoUrl"
-                (input)="onUrlChange()"
+                (input)="onUrlChange($event)"
                 [placeholder]="'submit.repoUrlPlaceholder' | translate"
                 [appTooltip]="'submit.repoUrlTooltip' | translate"
                 class="flex-1 glass-input rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none font-mono transition"
@@ -582,10 +583,9 @@ export class SubmitModalComponent {
   readonly copiedCode = signal<string | null>(null);
   readonly selectedTags = signal<string[]>([]);
   readonly selectedBadgeTags = signal<string[]>([]);
-  private readonly repoUrlSignal = signal('');
 
   readonly parsedRepoTarget = computed<{ provider: GitProvider; owner: string; repo: string } | null>(() => {
-    const detected = detectGitProviderFromUrl(this.repoUrlSignal().trim());
+    const detected = detectGitProviderFromUrl(this.submitFormModel().repoUrl.trim());
     if (!detected?.owner || !detected?.repo) return null;
     return { provider: detected.provider as GitProvider, owner: detected.owner, repo: detected.repo };
   });
@@ -716,10 +716,13 @@ export class SubmitModalComponent {
     }
   }
 
-  onUrlChange(): void {
+  onUrlChange(event?: Event): void {
     this.auditRequestSeq++;
     this.isAuditing.set(false);
-    this.repoUrlSignal.set(this.repoUrl);
+    const inputEl = event?.target as HTMLInputElement | null;
+    if (inputEl && typeof inputEl.value === 'string' && inputEl.value !== this.repoUrl) {
+      this.repoUrl = inputEl.value;
+    }
     this.auditReport.set(null);
     this.statusMessage.set(null);
     this.statusPendingModeration.set(false);

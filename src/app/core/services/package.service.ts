@@ -1,6 +1,5 @@
-import { Injectable, computed, signal, inject, effect, untracked } from '@angular/core';
-import { Router, NavigationEnd } from '@angular/router';
-import { Title, Meta } from '@angular/platform-browser';
+import { Injectable, signal, inject, effect, untracked } from '@angular/core';
+import { NavigationEnd } from '@angular/router';
 import { filter } from 'rxjs';
 import {
   LuantiPackage,
@@ -11,7 +10,6 @@ import {
   SortOption,
   GitAuditReport,
   ContentDbTag,
-  LuantiHubBadgeTagOption,
   PublicAuthorProfile,
   UserIdentity,
   DownloadAnalyticsData,
@@ -21,13 +19,10 @@ import {
   HeroPromotion,
   PromotionLocaleOverride,
   PromotionalPackageRow,
-  PromoRowIcon,
-  PromoRowSortOption,
   LuantiBlogPost,
   parseLuantiBlogFeed,
   enrichLuantiBlogPostFromArticleHtml,
   hasComplementaryContentDbSource,
-  isRegisteredGitCommunityPackage,
   reconcilePackageDownloadCounts
 } from '../models/package.model';
 import { SettingsService } from './settings.service';
@@ -61,10 +56,7 @@ import {
   findRootScreenshotEntry,
   toProxiedGitImageIfNeeded,
   isGitRepositoryAssetUrl,
-  isDeadMirrorScreenshotUrl,
   sanitizePackageImageUrl,
-  removeContentDbPngHack,
-  toCanonicalContentDbUploadUrl,
   formatContentDbCdnUrl,
   isContentDbThumbnailUrl,
   upgradeContentDbThumbnailUrl,
@@ -75,8 +67,7 @@ import {
   isUntrustedTunnelOrPrivateHost,
   isMesehubArchiveHost,
   buildForgejoApiArchiveUrl,
-  rewriteMesehubArchiveUrlToApi,
-  GitProviderId
+  rewriteMesehubArchiveUrlToApi
 } from '../config/git-providers.config';
 import {
   parseDownloadSizeBytes as sharedParseDownloadSizeBytes,
@@ -88,124 +79,66 @@ import {
   isSafeDirectVideoUrl,
   buildSafeVideoEmbedUrl,
   buildReverseDependencyCountMap,
-  isApiOrLibraryPackage,
-  computeDependencyPrioritizationMultiplier,
-  isPrimarilyDependencyPackage,
-  LUANTIHUB_POPULAR_GAMES,
-  LUANTIHUB_DEV_STATES,
-  LUANTIHUB_CONTENT_WARNINGS,
-  LUANTIHUB_ENGINE_VERSIONS,
-  LUANTIHUB_BADGE_TAGS,
   ORGANIC_CODE_TAG,
-  ORGANIC_CODE_LABEL,
   parseBadgeTagsArray,
-  hasOrganicCodeTag,
-  parseGameSupportArray,
-  inferGameSupportFromDependencies,
   mergeLuantiHubAndContentDbGameSupport,
   parsePackageTranslations,
   resolveLocalizedPackageText,
   parseScreenshotMetaArray,
   findReverseDependenciesForPackage,
-  stripAuthorForgeSuffix,
   stripAuthorDisplaySuffix,
   detectSpdxFromLicenseText as sharedDetectSpdxFromLicenseText,
   parseLuantiConf,
   parseLuantiConfList
 } from '../config/package-utils.config';
 
-const PAGE_SIZE = 32;
-const CAROUSEL_CAP = 24;
+import {
+  CAROUSEL_CAP,
+  CatalogFilterStore,
+  DEFAULT_CONTENTDB_TAGS,
+  PAGE_SIZE,
+  formatTagDisplayTitle
+} from './catalog/catalog-filter.store';
+import { CatalogSwimlanesStore } from './catalog/catalog-swimlanes.store';
+import { OverlayNavigationService } from './catalog/overlay-navigation.service';
+import { PackageHydrationService } from './catalog/package-hydration.service';
 
-export const DEFAULT_CONTENTDB_TAGS: ContentDbTag[] = [
-  ...LUANTIHUB_BADGE_TAGS.map(b => ({ name: b.name, title: b.title })),
-  { name: 'adventure_and_rpg', title: 'Adventure / RPG' },
-  { name: 'building', title: 'Building' },
-  { name: 'chat', title: 'Chat / Commands' },
-  { name: 'combat', title: 'Combat' },
-  { name: 'Crafting', title: 'Crafting' },
-  { name: 'creative', title: 'Creative' },
-  { name: 'custom', title: 'Custom' },
-  { name: 'decorative', title: 'Decorative' },
-  { name: 'education', title: 'Education' },
-  { name: 'environment', title: 'Environment' },
-  { name: 'gamejam', title: 'Game Jam' },
-  { name: 'gui', title: 'GUI' },
-  { name: 'hud', title: 'HUD' },
-  { name: 'inventory', title: 'Inventory' },
-  { name: 'jam_combat_2022', title: 'Combat Jam 2022' },
-  { name: 'jam_game_2021', title: 'Game Jam 2021' },
-  { name: 'jam_game_2022', title: 'Game Jam 2022' },
-  { name: 'jam_game_2023', title: 'Game Jam 2023' },
-  { name: 'jam_game_2024', title: 'Game Jam 2024' },
-  { name: 'jam_game_2025', title: 'Game Jam 2025' },
-  { name: 'jam_game_2026', title: 'Game Jam 2026' },
-  { name: 'library', title: 'Library / API' },
-  { name: 'magic', title: 'Magic' },
-  { name: 'mapgen', title: 'Mapgen' },
-  { name: 'minigame', title: 'Minigame' },
-  { name: 'mobs', title: 'Mobs / Animals / NPCs' },
-  { name: 'multiplayer', title: 'Multiplayer' },
-  { name: 'plants_and_farming', title: 'Plants & Farming' },
-  { name: 'player_effects', title: 'Player Effects' },
-  { name: 'puzzle', title: 'Puzzle' },
-  { name: 'pve', title: 'PvE' },
-  { name: 'pvp', title: 'PvP' },
-  { name: 'sandbox_game', title: 'Sandbox Game' },
-  { name: 'singleplayer', title: 'Singleplayer' },
-  { name: 'sound_music', title: 'Sound / Music' },
-  { name: 'storage', title: 'Storage' },
-  { name: 'survival', title: 'Survival' },
-  { name: 'technology', title: 'Technology' },
-  { name: 'tools', title: 'Tools / Weapons' },
-  { name: 'transport', title: 'Transport' },
-  { name: 'voxel', title: 'Voxel' },
-  { name: 'world_maintenance', title: 'World Maintenance' }
-];
-
-export function formatTagDisplayTitle(tagName: string): string {
-  const clean = String(tagName || '').trim();
-  if (!clean) return '';
-  const knownBadge = LUANTIHUB_BADGE_TAGS.find(b => b.name.toLowerCase() === clean.toLowerCase());
-  if (knownBadge) return knownBadge.title;
-  const known = DEFAULT_CONTENTDB_TAGS.find(t => t.name.toLowerCase() === clean.toLowerCase());
-  if (known) return known.title;
-  const jamMatch = clean.match(/^jam_game_(\d{4})$/i);
-  if (jamMatch) return `Game Jam ${jamMatch[1]}`;
-  return clean
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
+export { DEFAULT_CONTENTDB_TAGS, formatTagDisplayTitle };
 
 @Injectable({
   providedIn: 'root'
 })
 export class PackageService {
-  private readonly router = inject(Router, { optional: true });
-  private readonly titleService = inject(Title, { optional: true });
-  private readonly metaService = inject(Meta, { optional: true });
-  private readonly seoService = inject(SeoService, { optional: true });
+  private readonly filterStore = inject(CatalogFilterStore);
+  private readonly swimlanesStore = inject(CatalogSwimlanesStore);
+  private readonly overlayNav = inject(OverlayNavigationService);
+  private readonly hydrationService = inject(PackageHydrationService);
+
+  private readonly router = this.overlayNav.router;
   private readonly settingsService = inject(SettingsService);
   private readonly pwaService = inject(PwaService);
   private readonly authService = inject(AuthService);
   private readonly i18n = inject(TranslationService);
+  private readonly seoService = inject(SeoService, { optional: true });
 
-  private readonly _packages = signal<LuantiPackage[]>([]);
-  private readonly _searchInput = signal<string>('');
-  private readonly _searchQuery = signal<string>('');
-  private readonly _selectedType = signal<string>('all');
-  private readonly _selectedSource = signal<string>('all');
-  private readonly _selectedTag = signal<string>('all');
-  private readonly _selectedGame = signal<string>('all');
-  private readonly _availableTags = signal<ContentDbTag[]>(DEFAULT_CONTENTDB_TAGS);
-  private readonly _sortBy = signal<SortOption>('downloads');
-  private readonly _showFavoritesOnly = signal<boolean>(false);
-  private readonly _visibleCount = signal<number>(PAGE_SIZE);
+  private readonly _packages = this.filterStore._packages;
+  private readonly _searchInput = this.filterStore._searchInput;
+  private readonly _searchQuery = this.filterStore._searchQuery;
+  private readonly _selectedType = this.filterStore._selectedType;
+  private readonly _selectedSource = this.filterStore._selectedSource;
+  private readonly _selectedTag = this.filterStore._selectedTag;
+  private readonly _selectedGame = this.filterStore._selectedGame;
+  private readonly _availableTags = this.filterStore._availableTags;
+  private readonly _sortBy = this.filterStore._sortBy;
+  private readonly _showFavoritesOnly = this.filterStore._showFavoritesOnly;
+  private readonly _visibleCount = this.filterStore._visibleCount;
 
   private readonly _isLoading = signal<boolean>(true);
   private readonly _isLoadingDetails = signal<boolean>(false);
   private activeDeepFetchCount = 0;
-  private authorDrawerRequestSeq = 0;
+
+  private get authorDrawerRequestSeq(): number { return this.overlayNav.authorDrawerRequestSeq; }
+  private set authorDrawerRequestSeq(v: number) { this.overlayNav.authorDrawerRequestSeq = v; }
 
   private beginLoadingDetails(): void {
     this.activeDeepFetchCount++;
@@ -221,55 +154,29 @@ export class PackageService {
     }
   }
 
-  private readonly authorBaseDisplayMap = computed<Map<string, string>>(() => {
-    const map = new Map<string, string>();
-    const officialSet = new Set<string>();
-    for (const p of this._packages()) {
-      const base = stripAuthorDisplaySuffix(p.author || '').toLowerCase();
-      if (!base) continue;
-      const isOfficial = Boolean(p.sources?.includes('official') || p.source === 'official');
-      if (p.author_display_name && p.author_display_name.trim()) {
-        if (isOfficial || !officialSet.has(base)) {
-          map.set(base, p.author_display_name.trim());
-          if (isOfficial) officialSet.add(base);
-        }
-      } else if (isOfficial && !officialSet.has(base)) {
-        map.set(base, p.author);
-        officialSet.add(base);
-      }
-    }
-    return map;
-  });
-
-  private readonly updatedTsCache = new WeakMap<LuantiPackage, { raw: string; ms: number }>();
+  private readonly authorBaseDisplayMap = this.filterStore.authorBaseDisplayMap;
 
   private getCachedUpdatedMs(pkg: LuantiPackage): number {
-    const raw = pkg.updated_at || pkg.created_at || '';
-    if (!raw) return 0;
-    const hit = this.updatedTsCache.get(pkg);
-    if (hit && hit.raw === raw) return hit.ms;
-    const ms = Date.parse(String(raw)) || 0;
-    this.updatedTsCache.set(pkg, { raw, ms });
-    return ms;
+    return this.filterStore.getCachedUpdatedMs(pkg);
   }
-  private readonly _activePackage = signal<LuantiPackage | null>(null);
-  private readonly _pendingModalFocus = signal<PackageModalFocusRequest | null>(null);
-  private readonly _isSubmitModalOpen = signal<boolean>(false);
-  private readonly _isSetupModalOpen = signal<boolean>(false);
-  private readonly _isLegalModalOpen = signal<boolean>(false);
-  private readonly _activeAuthorUsername = signal<string | null>(null);
-  private readonly _activeAuthorProfile = signal<PublicAuthorProfile | null>(null);
-  private readonly _isLoadingAuthorProfile = signal<boolean>(false);
-  private readonly _activeVideoTheater = signal<{ pkg: LuantiPackage; startSeconds: number } | null>(null);
-  private readonly _promotions = signal<HeroPromotion[]>([]);
-  private readonly _adminPromotions = signal<HeroPromotion[]>([]);
-  private readonly _latestBlogPost = signal<LuantiBlogPost | null>(null);
-  private readonly _activeBlogArticle = signal<LuantiBlogPost | null>(null);
-  private readonly _promoClockTick = signal<number>(Date.now());
+
+  private readonly _activePackage = this.overlayNav._activePackage;
+  private readonly _pendingModalFocus = this.overlayNav._pendingModalFocus;
+  private readonly _isSubmitModalOpen = this.overlayNav._isSubmitModalOpen;
+  private readonly _isSetupModalOpen = this.overlayNav._isSetupModalOpen;
+  private readonly _isLegalModalOpen = this.overlayNav._isLegalModalOpen;
+  private readonly _activeAuthorUsername = this.overlayNav._activeAuthorUsername;
+  private readonly _activeAuthorProfile = this.overlayNav._activeAuthorProfile;
+  private readonly _isLoadingAuthorProfile = this.overlayNav._isLoadingAuthorProfile;
+  private readonly _activeVideoTheater = this.overlayNav._activeVideoTheater;
+  private readonly _promotions = this.swimlanesStore._promotions;
+  private readonly _adminPromotions = this.swimlanesStore._adminPromotions;
+  private readonly _latestBlogPost = this.swimlanesStore._latestBlogPost;
+  private readonly _activeBlogArticle = this.overlayNav._activeBlogArticle;
+  private readonly _promoClockTick = this.swimlanesStore._promoClockTick;
 
   private searchDebounceTimer: any = null;
   private bootCacheSyncTimer: any = null;
-  private hydratedMetaPersistTimer: any = null;
   private backgroundRefreshTimer: any = null;
   private lastCatalogSyncAt = 0;
   private isBackgroundRefreshing = false;
@@ -277,622 +184,114 @@ export class PackageService {
   private blogFeedInFlight: Promise<void> | null = null;
   private recentReviewsInFlight: Promise<void> | null = null;
   private lastRecentReviewsCheckAt = 0;
-  private initialUrlSynced = false;
-  private wasOnAnalyticsRoute = false;
-  private inAppModalHistoryDepth = 0;
-  private pendingRoutePackage: { author: string; name: string } | null = null;
-  private pendingRouteBlogModal = false;
+  private get initialUrlSynced(): boolean { return this.overlayNav.initialUrlSynced; }
+  private set initialUrlSynced(v: boolean) { this.overlayNav.initialUrlSynced = v; }
+  private get wasOnAnalyticsRoute(): boolean { return this.overlayNav.wasOnAnalyticsRoute; }
+  private set wasOnAnalyticsRoute(v: boolean) { this.overlayNav.wasOnAnalyticsRoute = v; }
+  private get inAppModalHistoryDepth(): number { return this.overlayNav.inAppModalHistoryDepth; }
+  private set inAppModalHistoryDepth(v: number) { this.overlayNav.inAppModalHistoryDepth = v; }
+  private get pendingRoutePackage(): { author: string; name: string } | null { return this.overlayNav.pendingRoutePackage; }
+  private set pendingRoutePackage(v: { author: string; name: string } | null) { this.overlayNav.pendingRoutePackage = v; }
+  private get pendingRouteBlogModal(): boolean { return this.overlayNav.pendingRouteBlogModal; }
+  private set pendingRouteBlogModal(v: boolean) { this.overlayNav.pendingRouteBlogModal = v; }
   private readonly pendingCatalogPatches = new Map<string, Partial<LuantiPackage>>();
   private catalogPatchTimer: any = null;
-  private readonly hydratedIds = new Set<string>();
-  private readonly deepHydratedIds = new Set<string>();
-  private readonly _deepHydratedVersion = signal<number>(0);
-  private readonly hydratedMetaCache = new Map<string, Partial<LuantiPackage>>();
-  private readonly hydratedMetaStamps = new Map<string, { rev: string; exp: number }>();
-  private static readonly HYDRATED_META_STORAGE_KEY = 'lh_hydrated_meta_v17';
-  private static readonly HYDRATED_META_TTL_MS = 2 * 60 * 60 * 1000;
-  private readonly reviewsCache = new Map<string, CommunityReview[]>();
-  private readonly reviewsVerifiedEmptyKeys = new Set<string>();
-  private readonly releasesCache = new Map<string, PackageRelease[]>();
-  private readonly releasesPromiseCache = new Map<string, Promise<PackageRelease[]>>();
-  private readonly releaseNotesCache = new Map<string, ReleaseNotesPayload>();
-  private readonly readmeCache = new Map<string, string | null>();
-  private readonly readmePromiseCache = new Map<string, Promise<string | undefined>>();
-  private readonly hydrationQueue: LuantiPackage[] = [];
-  private activeHydrationWorkers = 0;
+  private readonly hydratedIds = this.hydrationService.hydratedIds;
+  private readonly deepHydratedIds = this.hydrationService.deepHydratedIds;
+  private readonly _deepHydratedVersion = this.hydrationService._deepHydratedVersion;
+  private readonly hydratedMetaCache = this.hydrationService.hydratedMetaCache;
+  private readonly hydratedMetaStamps = this.hydrationService.hydratedMetaStamps;
+  private static readonly HYDRATED_META_STORAGE_KEY = PackageHydrationService.HYDRATED_META_STORAGE_KEY;
+  private static readonly HYDRATED_META_TTL_MS = PackageHydrationService.HYDRATED_META_TTL_MS;
+  private readonly reviewsCache = this.hydrationService.reviewsCache;
+  private readonly reviewsVerifiedEmptyKeys = this.hydrationService.reviewsVerifiedEmptyKeys;
+  private readonly releasesCache = this.hydrationService.releasesCache;
+  private readonly releasesPromiseCache = this.hydrationService.releasesPromiseCache;
+  private readonly releaseNotesCache = this.hydrationService.releaseNotesCache;
+  private readonly readmeCache = this.hydrationService.readmeCache;
+  private readonly readmePromiseCache = this.hydrationService.readmePromiseCache;
+  private readonly hydrationQueue = this.hydrationService.hydrationQueue;
+  private get activeHydrationWorkers(): number { return this.hydrationService.activeHydrationWorkers; }
+  private set activeHydrationWorkers(v: number) { this.hydrationService.activeHydrationWorkers = v; }
 
   // Runtime circuit-breakers to avoid 404/503 network storms in local dev or during ContentDB outages
   private edgeApiAvailable = false;
   private contentDbOnline = true;
-  private readonly repoDirCache = new Map<string, Array<{ name: string; download_url?: string }>>();
-  private readonly repoDirPromiseCache = new Map<string, Promise<Array<{ name: string; download_url?: string }>>>();
-  private readonly repoExplicit404Cache = new Set<string>();
+  private readonly repoDirCache = this.hydrationService.repoDirCache;
+  private readonly repoDirPromiseCache = this.hydrationService.repoDirPromiseCache;
+  private readonly repoExplicit404Cache = this.hydrationService.repoExplicit404Cache;
   private readonly rawCdbCache = new Map<string, Promise<ReturnType<PackageService['parseCdbJsonText']>>>();
   private readonly discoveredReposCache = new Map<
     string,
     Promise<Array<{ forge: 'github' | 'codeberg' | 'mesehub' | 'gitlab' | 'bitbucket' | 'custom'; fullName: string; repoUrl: string; rawBase: string }>>
   >();
-  private readonly inFlightDetailsCache = new Map<string, Promise<void>>();
-  private readonly recentlyMutatedPkgKeys = new Map<string, { ts: number; seq: number }>();
-  private mutationSeq = 0;
+  private readonly inFlightDetailsCache = this.hydrationService.inFlightDetailsCache;
+  private readonly recentlyMutatedPkgKeys = this.hydrationService.recentlyMutatedPkgKeys;
+  private get mutationSeq(): number { return this.hydrationService.mutationSeq; }
+  private set mutationSeq(v: number) { this.hydrationService.mutationSeq = v; }
 
-  // Readonly Public Signals
-  readonly packages = this._packages.asReadonly();
-  readonly searchInput = this._searchInput.asReadonly();
-  readonly searchQuery = this._searchQuery.asReadonly();
-  readonly selectedType = this._selectedType.asReadonly();
-  readonly selectedSource = this._selectedSource.asReadonly();
-  readonly selectedTag = this._selectedTag.asReadonly();
-  readonly selectedGame = this._selectedGame.asReadonly();
-  readonly availableTags = this._availableTags.asReadonly();
-  readonly availableBadgeTags = signal<LuantiHubBadgeTagOption[]>([...LUANTIHUB_BADGE_TAGS]).asReadonly();
-  readonly selectableGenreTags = computed<ContentDbTag[]>(() => {
-    const badgeSet = new Set(this.availableBadgeTags().map(b => b.name.toLowerCase()));
-    return this._availableTags().filter(t => !badgeSet.has(t.name.toLowerCase()));
-  });
-  readonly availableGames = signal(LUANTIHUB_POPULAR_GAMES).asReadonly();
-  readonly availableDevStates = signal(LUANTIHUB_DEV_STATES).asReadonly();
-  readonly availableContentWarnings = signal(LUANTIHUB_CONTENT_WARNINGS).asReadonly();
-  readonly availableEngineVersions = signal(LUANTIHUB_ENGINE_VERSIONS).asReadonly();
-  readonly sortBy = this._sortBy.asReadonly();
-  readonly showFavoritesOnly = this._showFavoritesOnly.asReadonly();
-  readonly visibleCount = this._visibleCount.asReadonly();
+  // Readonly Public Signals (aliased from sub-stores)
+  readonly packages = this.filterStore.packages;
+  readonly searchInput = this.filterStore.searchInput;
+  readonly searchQuery = this.filterStore.searchQuery;
+  readonly selectedType = this.filterStore.selectedType;
+  readonly selectedSource = this.filterStore.selectedSource;
+  readonly selectedTag = this.filterStore.selectedTag;
+  readonly selectedGame = this.filterStore.selectedGame;
+  readonly availableTags = this.filterStore.availableTags;
+  readonly availableBadgeTags = this.filterStore.availableBadgeTags;
+  readonly selectableGenreTags = this.filterStore.selectableGenreTags;
+  readonly availableGames = this.filterStore.availableGames;
+  readonly availableDevStates = this.filterStore.availableDevStates;
+  readonly availableContentWarnings = this.filterStore.availableContentWarnings;
+  readonly availableEngineVersions = this.filterStore.availableEngineVersions;
+  readonly sortBy = this.filterStore.sortBy;
+  readonly showFavoritesOnly = this.filterStore.showFavoritesOnly;
+  readonly visibleCount = this.filterStore.visibleCount;
 
   readonly isLoading = this._isLoading.asReadonly();
   readonly isLoadingDetails = this._isLoadingDetails.asReadonly();
-  readonly activePackage = this._activePackage.asReadonly();
-  readonly pendingModalFocus = this._pendingModalFocus.asReadonly();
-  readonly isSubmitModalOpen = this._isSubmitModalOpen.asReadonly();
-  readonly isSetupModalOpen = this._isSetupModalOpen.asReadonly();
-  readonly isLegalModalOpen = this._isLegalModalOpen.asReadonly();
-  readonly activeAuthorUsername = this._activeAuthorUsername.asReadonly();
-  readonly activeAuthorProfile = this._activeAuthorProfile.asReadonly();
-  readonly isLoadingAuthorProfile = this._isLoadingAuthorProfile.asReadonly();
-  readonly activeVideoTheater = this._activeVideoTheater.asReadonly();
-  readonly promotions = this._promotions.asReadonly();
-  readonly adminPromotions = this._adminPromotions.asReadonly();
-  readonly latestBlogPost = this._latestBlogPost.asReadonly();
-  readonly activeBlogArticle = this._activeBlogArticle.asReadonly();
+  readonly activePackage = this.overlayNav.activePackage;
+  readonly pendingModalFocus = this.overlayNav.pendingModalFocus;
+  readonly isSubmitModalOpen = this.overlayNav.isSubmitModalOpen;
+  readonly isSetupModalOpen = this.overlayNav.isSetupModalOpen;
+  readonly isLegalModalOpen = this.overlayNav.isLegalModalOpen;
+  readonly activeAuthorUsername = this.overlayNav.activeAuthorUsername;
+  readonly activeAuthorProfile = this.overlayNav.activeAuthorProfile;
+  readonly isLoadingAuthorProfile = this.overlayNav.isLoadingAuthorProfile;
+  readonly activeVideoTheater = this.overlayNav.activeVideoTheater;
+  readonly promotions = this.swimlanesStore.promotions;
+  readonly adminPromotions = this.swimlanesStore.adminPromotions;
+  readonly latestBlogPost = this.swimlanesStore.latestBlogPost;
+  readonly activeBlogArticle = this.overlayNav.activeBlogArticle;
+  readonly activePromotions = this.swimlanesStore.activePromotions;
+  readonly activeHeroPromotions = this.swimlanesStore.activeHeroPromotions;
+  readonly activePromotionalRows = this.swimlanesStore.activePromotionalRows;
 
-  readonly activePromotions = computed<HeroPromotion[]>(() => {
-    const nowMs = this._promoClockTick();
-    return this._promotions()
-      .filter(promo => this.isValidActivePromotion(promo, nowMs))
-      .sort((a, b) => (Number(b.priority ?? 100) - Number(a.priority ?? 100)));
-  });
-
-  readonly activeHeroPromotions = computed<HeroPromotion[]>(() => {
-    // Depend on currentLocale & currentDictionary so Hero slide titles/descriptions/badges re-evaluate on lazy locale load
-    this.i18n.currentLocale();
-    this.i18n.currentDictionary();
-    return this.activePromotions()
-      .filter(promo => {
-        const showInHero =
-          promo.show_in_hero !== false &&
-          promo.show_in_hero !== 0 &&
-          (promo.show_in_hero as any) !== '0';
-        const bannerUrl = String(promo.banner_url || '').trim();
-        return showInHero && Boolean(promo.title && bannerUrl && !bannerUrl.includes('luanti-5-18-0'));
-      })
-      .map(promo => this.localizeHeroPromotion(promo));
-  });
-
-  readonly activePromotionalRows = computed<PromotionalPackageRow[]>(() => {
-    this.i18n.currentLocale();
-    this.i18n.currentDictionary();
-    const activePromos = this.activePromotions();
-    const rowPromos = activePromos.filter(promo =>
-      Boolean(
-        promo.row_enabled === true ||
-          promo.row_enabled === 1 ||
-          (promo.row_enabled as any) === '1'
-      )
-    );
-    if (rowPromos.length === 0) return [];
-
-    const allPkgs = this._packages();
-    const pkgByLowerId = new Map<string, LuantiPackage>();
-    for (const p of allPkgs) {
-      if (p.status === 'delisted' || p.status === 'flagged') continue;
-      pkgByLowerId.set(p.id.toLowerCase(), p);
-      pkgByLowerId.set(`${p.author}/${p.name}`.toLowerCase(), p);
-    }
-
-    const rows: PromotionalPackageRow[] = [];
-
-    for (const promo of rowPromos) {
-      const filterTags = this.parseStringList(promo.row_filter_tags);
-      const combinedPackages = this.getMatchingPackagesForPromotionRow(promo, allPkgs, pkgByLowerId).slice(
-        0,
-        CAROUSEL_CAP
-      );
-      const showEmptyCta =
-        promo.row_show_empty_cta !== false &&
-        promo.row_show_empty_cta !== 0 &&
-        (promo.row_show_empty_cta as any) !== '0';
-
-      if (combinedPackages.length === 0 && !showEmptyCta) {
-        continue;
-      }
-
-      const localizedTitle = this.resolveLocalizedPromoField(
-        promo,
-        'row_title',
-        promo.row_title || promo.title || this.buildDefaultPromoRowTitle(promo, filterTags)
-      );
-      const localizedSubtitle = this.resolveLocalizedPromoField(
-        promo,
-        'row_subtitle',
-        promo.row_subtitle || promo.short_desc || this.buildDefaultPromoRowSubtitle(promo, filterTags)
-      );
-      const localizedBadge = this.resolveLocalizedPromoField(
-        promo,
-        'badge_text',
-        promo.badge_text || this.i18n.t('hero.promoted')
-      );
-      const localizedCta = this.resolveLocalizedPromoField(
-        promo,
-        'cta_label',
-        promo.cta_label || this.i18n.t('hero.learnMore')
-      );
-      const localizedSecondaryCta = promo.secondary_cta_label
-        ? this.resolveLocalizedPromoField(promo, 'secondary_cta_label', promo.secondary_cta_label)
-        : null;
-
-      const iconCandidate = String(promo.row_icon || 'trophy') as PromoRowIcon;
-      const validIcon: PromoRowIcon = ['trophy', 'sparkles', 'flame', 'gamepad', 'star', 'rocket'].includes(iconCandidate)
-        ? iconCandidate
-        : 'trophy';
-
-      const defaultCtaUrl = filterTags[0] ? `/?tag=${encodeURIComponent(filterTags[0])}` : '/submit';
-
-      rows.push({
-        promotion: promo,
-        title: localizedTitle,
-        subtitle: localizedSubtitle,
-        badgeText: localizedBadge,
-        icon: validIcon,
-        packages: combinedPackages,
-        filterTags,
-        ctaLabel: localizedCta,
-        ctaUrl: promo.cta_url || defaultCtaUrl,
-        secondaryCtaLabel: localizedSecondaryCta,
-        secondaryCtaUrl: promo.secondary_cta_url || null,
-        showEmptyCta
-      });
-    }
-
-    return rows;
-  });
-
-  /**
-   * Evaluates and sorts all catalog packages matching a Promotional Package Row #1 configuration.
-   * Shared by both `activePromotionalRows` and the Admin live match counter so counts are always identical.
-   */
   getMatchingPackagesForPromotionRow(
     promo: Partial<HeroPromotion>,
     catalogInput?: LuantiPackage[],
     pkgByLowerIdInput?: Map<string, LuantiPackage>
   ): LuantiPackage[] {
-    const allPkgs = catalogInput ?? this._packages();
-    const filterTags = this.parseStringList(promo.row_filter_tags);
-    const pinnedIds = this.parseStringList(promo.row_pinned_packages);
-    const filterType = String(promo.row_filter_type || 'all').toLowerCase();
-    const filterSource = String(promo.row_filter_source || 'all').toLowerCase();
-    const filterAuthor = String(promo.row_filter_author || '').trim().toLowerCase();
-    const filterQuery = String(promo.row_filter_query || '').trim().toLowerCase();
-    const sortBy: PromoRowSortOption =
-      promo.row_sort_by === 'downloads' ||
-      promo.row_sort_by === 'rating' ||
-      promo.row_sort_by === 'trending'
-        ? promo.row_sort_by
-        : 'newest';
-
-    let pkgByLowerId = pkgByLowerIdInput;
-    if (!pkgByLowerId) {
-      pkgByLowerId = new Map<string, LuantiPackage>();
-      for (const p of allPkgs) {
-        if (p.status === 'delisted' || p.status === 'flagged') continue;
-        pkgByLowerId.set(p.id.toLowerCase(), p);
-        pkgByLowerId.set(`${p.author}/${p.name}`.toLowerCase(), p);
-      }
-    }
-
-    const pinnedPackages: LuantiPackage[] = [];
-    const seenIds = new Set<string>();
-    for (const pid of pinnedIds) {
-      const match = pkgByLowerId.get(pid.toLowerCase());
-      if (match && !seenIds.has(match.id.toLowerCase())) {
-        seenIds.add(match.id.toLowerCase());
-        pinnedPackages.push(match);
-      }
-    }
-
-    const hasDynamicFilter =
-      filterTags.length > 0 ||
-      Boolean(filterAuthor) ||
-      Boolean(filterQuery) ||
-      filterType !== 'all' ||
-      filterSource !== 'all';
-
-    let dynamicMatches: LuantiPackage[] = [];
-    if (hasDynamicFilter) {
-      const lowerFilterTags = filterTags.map(t => t.toLowerCase());
-      const queryTerms = filterQuery ? filterQuery.split(/\s+/).filter(Boolean) : [];
-
-      dynamicMatches = allPkgs.filter(pkg => {
-        if (pkg.status === 'delisted' || pkg.status === 'flagged') return false;
-        if (this.isPackageDeprecated(pkg)) return false;
-        if (seenIds.has(pkg.id.toLowerCase())) return false;
-
-        if (filterType !== 'all' && pkg.type !== filterType) return false;
-        if (filterSource === 'git') {
-          if (!isRegisteredGitCommunityPackage(pkg)) return false;
-        } else if (
-          filterSource !== 'all' &&
-          pkg.source !== filterSource &&
-          !pkg.sources?.includes(filterSource as PackageSource)
-        ) {
-          return false;
-        }
-        if (filterAuthor && pkg.author.toLowerCase() !== filterAuthor) {
-          return false;
-        }
-        if (lowerFilterTags.length > 0) {
-          const pkgLowerTags = [
-            ...(pkg.tags || []),
-            ...(pkg.badge_tags || [])
-          ].map(t => t.toLowerCase());
-          const matchesTag = lowerFilterTags.some(ft => {
-            const kw = ft.replace(/_/g, ' ');
-            return pkgLowerTags.includes(ft) || pkgLowerTags.includes(kw);
-          });
-          if (!matchesTag) return false;
-        }
-        if (queryTerms.length > 0) {
-          const blob = pkg._searchBlob || `${pkg.title} ${pkg.name} ${pkg.author} ${pkg.short_desc}`.toLowerCase();
-          for (const term of queryTerms) {
-            if (!blob.includes(term)) return false;
-          }
-        }
-        return true;
-      });
-
-      if (sortBy === 'trending') {
-        dynamicMatches = this.sortByRelevanceDesc(dynamicMatches, allPkgs.length);
-      } else {
-        dynamicMatches.sort((a, b) => {
-          if (sortBy === 'downloads') {
-            return (b.downloads || 0) - (a.downloads || 0) || (b.contentdb_score || 0) - (a.contentdb_score || 0);
-          }
-          if (sortBy === 'rating') {
-            return (b.score || 0) - (a.score || 0) || (b.contentdb_score || 0) - (a.contentdb_score || 0) || (b.downloads || 0) - (a.downloads || 0);
-          }
-          const timeA = this.getCachedUpdatedMs(a);
-          const timeB = this.getCachedUpdatedMs(b);
-          if (timeB !== timeA) return timeB - timeA;
-          const relA = Number(a.release_id || 0) || 0;
-          const relB = Number(b.release_id || 0) || 0;
-          if (relB !== relA) return relB - relA;
-          return (b.downloads || 0) - (a.downloads || 0);
-        });
-      }
-    }
-
-    return [...pinnedPackages, ...dynamicMatches];
+    return this.swimlanesStore.getMatchingPackagesForPromotionRow(promo, catalogInput, pkgByLowerIdInput);
   }
 
-  // True whenever any search or filter is active (switches Home view to Filtered Grid)
-  readonly hasActiveFilters = computed<boolean>(() => {
-    return (
-      this._searchQuery().trim().length > 0 ||
-      this._selectedType() !== 'all' ||
-      this._selectedSource() !== 'all' ||
-      this._selectedTag() !== 'all' ||
-      this._selectedGame() !== 'all' ||
-      this._sortBy() === 'created' ||
-      this._showFavoritesOnly()
-    );
-  });
-
-  // Curated Multi-Item Hero Showcase (Category-Diverse, High-Quality & Fresh, with Active Promotions & Latest Luanti Blog Article pinned first)
-  readonly heroShowcasePackages = computed<LuantiPackage[]>(() => {
-    const promoSlides = this.activeHeroPromotions().map(promo => this.toPromotionSlidePackage(promo));
-    const blogPost = this._latestBlogPost();
-    const blogSlides = blogPost && blogPost.title && blogPost.url
-      ? [this.toBlogSlidePackage(blogPost)]
-      : [];
-    const pinnedSlides = [...promoSlides, ...blogSlides];
-    const rawList = this._packages().filter(p => !this.isPackageDeprecated(p));
-    if (rawList.length === 0) return pinnedSlides;
-    const nonDepList = rawList.filter(p => !isPrimarilyDependencyPackage(p));
-    const list = nonDepList.length > 0 ? nonDepList : rawList;
-
-    const todayRanks = new Map<string, number>();
-    for (const [idx, p] of this._serverTop10Today().entries()) {
-      const k = (p?.id || `${p?.author}/${p?.name}`).toLowerCase();
-      if (k) todayRanks.set(k, idx);
-    }
-    const weekRanks = new Map<string, number>();
-    for (const [idx, p] of this._serverTop10Week().entries()) {
-      const k = (p?.id || `${p?.author}/${p?.name}`).toLowerCase();
-      if (k) weekRanks.set(k, idx);
-    }
-    const nowMs = Date.now();
-
-    const scoreItem = (pkg: LuantiPackage): number => {
-      let score = (pkg.score || 4.5) * 18;
-      score += Math.min(28, Math.log10((pkg.downloads || 1) + 1) * 5.8);
-      if (pkg.featured) score += 30;
-      const hasRealBanner = Boolean(pkg.banner && pkg.banner !== 'logo.svg' && pkg.banner !== pkg.thumbnail);
-      if (hasRealBanner) {
-        score += 22;
-      } else if (pkg.banner && pkg.banner !== 'logo.svg') {
-        score += 12;
-      }
-      if (pkg.source === 'git') score += 16;
-
-      // Real-time 7-day download & view velocity + unified Web + In-Game conversion rate
-      const weekDl = Number(pkg.weekly_downloads || 0);
-      const dayDl = Number(pkg.daily_downloads || 0);
-      if (dayDl > 0 || weekDl > 0) {
-        score += Math.min(28, Math.log10(dayDl * 3 + weekDl + 1) * 9.5);
-      }
-      const weekViews = Number(pkg.weekly_views || 0);
-      if (weekViews > 0) {
-        score += Math.min(12, Math.log10(weekViews + 1) * 4.5);
-      }
-      if (pkg.conversion_rate !== undefined && pkg.conversion_rate > 0) {
-        score += Math.min(18, pkg.conversion_rate * 28);
-      }
-      if (pkg.favorites_count && pkg.favorites_count > 0) {
-        score += Math.min(10, Math.log10(pkg.favorites_count + 1) * 5);
-      }
-
-      const key = (pkg.id || `${pkg.author}/${pkg.name}`).toLowerCase();
-      const tRank = todayRanks.get(key);
-      if (tRank !== undefined) {
-        score += Math.max(22, 50 - tRank * 3);
-      } else {
-        const wRank = weekRanks.get(key);
-        if (wRank !== undefined) {
-          score += Math.max(14, 32 - wRank * 2);
-        }
-      }
-
-      if (pkg.updated_at) {
-        const updatedMs = Date.parse(String(pkg.updated_at)) || 0;
-        if (updatedMs > 0) {
-          const ageDays = (nowMs - updatedMs) / 86400000;
-          if (ageDays <= 7) score += 18;
-          else if (ageDays <= 30) score += 10;
-        }
-      }
-
-      // Personalized Match % affinity boost
-      const matchPct = this.getMatchScore(pkg);
-      score += Math.max(0, (matchPct - 75) * 0.85);
-
-      return score * computeDependencyPrioritizationMultiplier(pkg);
-    };
-
-    const heroScores = new Map<LuantiPackage, number>();
-    for (const pkg of list) {
-      heroScores.set(pkg, scoreItem(pkg));
-    }
-    const sortByHeroScore = (items: LuantiPackage[]): LuantiPackage[] =>
-      items.toSorted((a, b) => (heroScores.get(b) || 0) - (heroScores.get(a) || 0));
-
-    const games = sortByHeroScore(list.filter(p => p.type === 'game'));
-
-    const automation = sortByHeroScore(
-      list.filter(p => p.type === 'mod' && (
-        p.tags?.some(t => ['automation', 'circuits', 'technology', 'mesecons', 'pipe'].includes(t.toLowerCase())) ||
-        p.name?.toLowerCase().includes('mesecon') ||
-        p.name?.toLowerCase().includes('pipe')
-      ))
-    );
-    const automationSet = new Set<LuantiPackage>(automation);
-
-    const gitMods = sortByHeroScore(
-      list.filter(p => isRegisteredGitCommunityPackage(p))
-    );
-
-    const textures = sortByHeroScore(list.filter(p => p.type === 'txp'));
-
-    const topMods = sortByHeroScore(
-      list.filter(p => p.type === 'mod' && !automationSet.has(p))
-    );
-
-    const showcase: LuantiPackage[] = [];
-    const seenAuthors = new Set<string>();
-    const pickFirstDiverse = (candidates: LuantiPackage[], allowDuplicateAuthor = false): void => {
-      for (const pkg of candidates) {
-        if (!pkg || showcase.some(item => item.id === pkg.id)) continue;
-        const authorKey = String(pkg.author || '').toLowerCase();
-        if (!allowDuplicateAuthor && authorKey && seenAuthors.has(authorKey)) continue;
-        showcase.push(pkg);
-        if (authorKey) seenAuthors.add(authorKey);
-        return;
-      }
-    };
-
-    pickFirstDiverse(games);
-    pickFirstDiverse(automation);
-    pickFirstDiverse(gitMods);
-    pickFirstDiverse(games.slice(1));
-    pickFirstDiverse(textures);
-    pickFirstDiverse(topMods);
-
-    if (showcase.length < 6) {
-      const remaining = sortByHeroScore(list);
-      for (const p of remaining) {
-        pickFirstDiverse([p], false);
-        if (showcase.length >= 6) break;
-      }
-      if (showcase.length < 6) {
-        for (const p of remaining) {
-          pickFirstDiverse([p], true);
-          if (showcase.length >= 6) break;
-        }
-      }
-    }
-
-    let organicSlides = showcase;
-    if (showcase.length > 1) {
-      const now = new Date();
-      const dayOfYear = Math.floor((now.getTime() - Date.UTC(now.getFullYear(), 0, 0)) / 86400000);
-      const shift = dayOfYear % showcase.length;
-      organicSlides = [...showcase.slice(shift), ...showcase.slice(0, shift)];
-    }
-
-    return [...pinnedSlides, ...organicSlides];
-  });
-
-  private toBlogSlidePackage(post: LuantiBlogPost): LuantiPackage {
-    let formattedDate = '';
-    if (post.published_at) {
-      const parsedMs = Date.parse(String(post.published_at));
-      if (Number.isFinite(parsedMs) && parsedMs > 0) {
-        try {
-          formattedDate = new Date(parsedMs).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-            timeZone: 'UTC'
-          });
-        } catch {
-          formattedDate = '';
-        }
-      }
-    }
-    const badgeText = formattedDate ? `LUANTI BLOG · ${formattedDate.toUpperCase()}` : 'LUANTI BLOG';
-    const syntheticPromo: HeroPromotion = {
-      id: `blog:${post.id || post.url}`,
-      title: post.title,
-      short_desc: post.summary || 'Read the latest official announcement and development update on the Luanti Blog.',
-      banner_url:
-        post.image_url && post.image_url !== '/promo.png' && !post.image_url.includes('luanti-5-18-0')
-          ? post.image_url
-          : '/screenshot-desktop.png',
-      cta_label: 'Read Article',
-      cta_url: post.url,
-      badge_text: badgeText,
-      starts_at: post.published_at || new Date(0).toISOString(),
-      expires_at: new Date(Date.now() + 365 * 86400000).toISOString(),
-      created_by: post.author || 'Luanti Blog'
-    };
-    return this.toPromotionSlidePackage(syntheticPromo);
-  }
-
+  readonly hasActiveFilters = this.filterStore.hasActiveFilters;
+  readonly heroShowcasePackages = this.swimlanesStore.heroShowcasePackages;
   private readonly syncedPromoTagsInSession = new Set<string>();
 
   private isValidActivePromotion(promo: HeroPromotion | null | undefined, nowMs = Date.now()): boolean {
-    if (!promo || !promo.expires_at) return false;
-    const bannerUrl = String(promo.banner_url || '').trim();
-    const isRetiredHeroBanner = bannerUrl.includes('luanti-5-18-0');
-    const showInHero =
-      !isRetiredHeroBanner &&
-      promo.show_in_hero !== false &&
-      promo.show_in_hero !== 0 &&
-      (promo.show_in_hero as any) !== '0';
-    const rowEnabled = Boolean(
-      promo.row_enabled === true ||
-        promo.row_enabled === 1 ||
-        (promo.row_enabled as any) === '1'
-    );
-    if (!showInHero && !rowEnabled) return false;
-    if (showInHero && (!promo.title || !bannerUrl)) return false;
-    if (!showInHero && rowEnabled && !promo.title && !promo.row_title) return false;
-
-    const expMs = Date.parse(String(promo.expires_at));
-    if (!Number.isFinite(expMs) || expMs <= nowMs) return false;
-    if (promo.starts_at) {
-      const startMs = Date.parse(String(promo.starts_at));
-      if (Number.isFinite(startMs) && startMs > nowMs) return false;
-    }
-    return true;
+    return this.swimlanesStore.isValidActivePromotion(promo, nowMs);
   }
 
   parseStringList(val: any): string[] {
-    if (Array.isArray(val)) return val.map(v => String(v || '').trim()).filter(Boolean);
-    if (typeof val === 'string' && val.trim()) {
-      const trimmed = val.trim();
-      if (trimmed.startsWith('[')) {
-        try {
-          const parsed = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) return parsed.map(v => String(v || '').trim()).filter(Boolean);
-        } catch {
-          // fallback below
-        }
-      }
-      return trimmed.split(',').map(v => v.trim()).filter(Boolean);
-    }
-    return [];
+    return this.swimlanesStore.parseStringList(val);
   }
 
   parsePromotionTranslations(
     raw: Record<string, PromotionLocaleOverride> | string | null | undefined
   ): Record<string, PromotionLocaleOverride> {
-    if (!raw) return {};
-    if (typeof raw === 'string' && raw.trim()) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return parsed as Record<string, PromotionLocaleOverride>;
-        }
-      } catch {
-        return {};
-      }
-      return {};
-    }
-    if (typeof raw === 'object' && !Array.isArray(raw)) {
-      return raw as Record<string, PromotionLocaleOverride>;
-    }
-    return {};
-  }
-
-  private evaluateI18nTemplateString(rawVal: string): string {
-    const trimmed = String(rawVal || '').trim();
-    if (!trimmed.startsWith('i18n:')) return trimmed;
-    const withoutPrefix = trimmed.slice(5);
-    const parts = withoutPrefix.split('|');
-    const key = parts[0].trim();
-    const params: Record<string, string> = {};
-    for (let i = 1; i < parts.length; i++) {
-      const eq = parts[i].indexOf('=');
-      if (eq !== -1) {
-        params[parts[i].slice(0, eq).trim()] = parts[i].slice(eq + 1).trim();
-      }
-    }
-    return this.i18n.t(key, params);
-  }
-
-  private buildDefaultPromoRowTitle(promo: HeroPromotion, filterTags: string[]): string {
-    const jamTag = filterTags.find(t => /^jam_game_(\d{4})$/i.test(t) || t.toLowerCase() === 'gamejam');
-    if (jamTag) {
-      const yearMatch = jamTag.match(/(\d{4})/) || String(promo.title || '').match(/(20\d{2})/);
-      const year = yearMatch ? yearMatch[1] : new Date().getFullYear().toString();
-      return this.i18n.t('carousel.promoGameJamTitle', { year });
-    }
-    if (filterTags.length > 0) {
-      const tagTitle = this.getTagDisplayTitle(filterTags[0]);
-      return this.i18n.t('carousel.promoTagShowcaseTitle', { tag: tagTitle });
-    }
-    return this.i18n.t('carousel.promoCuratedTitle');
-  }
-
-  private buildDefaultPromoRowSubtitle(promo: HeroPromotion, filterTags: string[]): string {
-    const jamTag = filterTags.find(t => /^jam_game_(\d{4})$/i.test(t) || t.toLowerCase() === 'gamejam');
-    if (jamTag) {
-      const yearMatch = jamTag.match(/(\d{4})/) || String(promo.title || '').match(/(20\d{2})/);
-      const year = yearMatch ? yearMatch[1] : new Date().getFullYear().toString();
-      return this.i18n.t('carousel.promoGameJamSubtitle', { year });
-    }
-    if (filterTags.length > 0) {
-      return this.i18n.t('carousel.promoTagShowcaseSubtitle', { tag: filterTags[0] });
-    }
-    return this.i18n.t('carousel.promoCuratedSubtitle');
+    return this.swimlanesStore.parsePromotionTranslations(raw);
   }
 
   resolveLocalizedPromoField(
@@ -900,90 +299,15 @@ export class PackageService {
     field: keyof PromotionLocaleOverride,
     fallback: string
   ): string {
-    const locale = this.i18n.currentLocale();
-    const translations = this.parsePromotionTranslations(promo.translations);
-    const localeEntry = translations[locale];
-    if (localeEntry && typeof localeEntry[field] === 'string' && localeEntry[field]!.trim()) {
-      return this.evaluateI18nTemplateString(localeEntry[field]!.trim());
-    }
-
-    const rawBase = String((promo as any)?.[field] || fallback || '').trim();
-    if (rawBase.startsWith('i18n:')) {
-      return this.evaluateI18nTemplateString(rawBase);
-    }
-
-    // Automatic built-in dictionary localization when admin used English preset defaults and user switches to SK/DE/FR/ES/RU
-    if (locale !== 'en') {
-      const filterTags = this.parseStringList(promo.row_filter_tags);
-      if (field === 'row_title') {
-        const jamMatch = rawBase.match(/^Luanti Game Jam (\d{4}) Submissions$/i);
-        if (jamMatch) {
-          return this.i18n.t('carousel.promoGameJamTitle', { year: jamMatch[1] });
-        }
-        const showcaseMatch = rawBase.match(/^Featured Showcase:\s*(.+)$/i);
-        if (showcaseMatch) {
-          return this.i18n.t('carousel.promoTagShowcaseTitle', { tag: showcaseMatch[1].trim() });
-        }
-        if (/^Community Spotlight & Featured Picks$/i.test(rawBase)) {
-          return this.i18n.t('carousel.promoCuratedTitle');
-        }
-      } else if (field === 'row_subtitle') {
-        const jamSubMatch = rawBase.match(/Luanti Game Jam (\d{4})/i);
-        if (jamSubMatch && /synced from ContentDB/i.test(rawBase)) {
-          return this.i18n.t('carousel.promoGameJamSubtitle', { year: jamSubMatch[1] });
-        }
-        if (filterTags.length > 0 && /tagged with #/i.test(rawBase)) {
-          return this.i18n.t('carousel.promoTagShowcaseSubtitle', { tag: filterTags[0] });
-        }
-      } else if (field === 'badge_text' && rawBase.toUpperCase() === 'PROMOTED') {
-        return this.i18n.t('hero.promoted');
-      } else if (field === 'cta_label' && /^Learn More$/i.test(rawBase)) {
-        return this.i18n.t('hero.learnMore');
-      }
-    }
-
-    const enEntry = translations['en'];
-    if (enEntry && typeof enEntry[field] === 'string' && enEntry[field]!.trim()) {
-      return this.evaluateI18nTemplateString(enEntry[field]!.trim());
-    }
-
-    return rawBase || fallback;
+    return this.swimlanesStore.resolveLocalizedPromoField(promo, field, fallback);
   }
 
   private localizeHeroPromotion(promo: HeroPromotion): HeroPromotion {
-    const filterTags = this.parseStringList(promo.row_filter_tags);
-    const localizedRowTitle = promo.row_title
-      ? this.resolveLocalizedPromoField(promo, 'row_title', promo.row_title)
-      : '';
-    const localizedRowSubtitle = promo.row_subtitle
-      ? this.resolveLocalizedPromoField(promo, 'row_subtitle', promo.row_subtitle)
-      : '';
-    const defaultCtaUrl = filterTags[0] ? `/?tag=${encodeURIComponent(filterTags[0])}` : '/';
-    return {
-      ...promo,
-      title: this.resolveLocalizedPromoField(promo, 'title', promo.title || localizedRowTitle),
-      short_desc: this.resolveLocalizedPromoField(promo, 'short_desc', promo.short_desc || localizedRowSubtitle),
-      badge_text: this.resolveLocalizedPromoField(promo, 'badge_text', promo.badge_text || 'PROMOTED'),
-      cta_label: this.resolveLocalizedPromoField(promo, 'cta_label', promo.cta_label || 'Learn More'),
-      cta_url: promo.cta_url || defaultCtaUrl,
-      secondary_cta_label: promo.secondary_cta_label
-        ? this.resolveLocalizedPromoField(promo, 'secondary_cta_label', promo.secondary_cta_label)
-        : promo.secondary_cta_label,
-      row_title: localizedRowTitle || promo.row_title,
-      row_subtitle: localizedRowSubtitle || promo.row_subtitle
-    };
+    return this.swimlanesStore.localizeHeroPromotion(promo);
   }
 
   getTagDisplayTitle(tagName: string): string {
-    const clean = String(tagName || '').trim();
-    if (!clean) return '';
-    if (clean.toLowerCase() === ORGANIC_CODE_TAG) {
-      return this.i18n.t('card.organicCodeLabel') || ORGANIC_CODE_LABEL;
-    }
-    const badgeMatch = this.availableBadgeTags().find(b => b.name.toLowerCase() === clean.toLowerCase());
-    if (badgeMatch) return badgeMatch.title;
-    const match = this._availableTags().find(t => t.name.toLowerCase() === clean.toLowerCase());
-    return match ? match.title : formatTagDisplayTitle(clean);
+    return this.filterStore.getTagDisplayTitle(tagName);
   }
 
   registerCustomTag(tagName: string, customTitle?: string): ContentDbTag | null {
@@ -1123,7 +447,7 @@ export class PackageService {
   private readonly pendingPromoTagResync = new Set<string>();
   private readonly lastPromoTagSyncAt = new Map<string, number>();
   private readonly lastPromoTagSyncGen = new Map<string, number>();
-  private readonly hasCatalogPackages = computed(() => this._packages().length > 0);
+  private readonly hasCatalogPackages = this.filterStore.hasCatalogPackages;
 
   private persistPromotionalTagsForPackage(
     lowerId: string,
@@ -1463,28 +787,8 @@ export class PackageService {
     }
   }
 
-  private toPromotionSlidePackage(promo: HeroPromotion): LuantiPackage {
-    return {
-      id: `promo:${promo.id}`,
-      author: promo.created_by || 'LuantiHub',
-      name: promo.id,
-      title: promo.title,
-      type: 'game',
-      short_desc: promo.short_desc,
-      thumbnail: promo.banner_url,
-      banner: promo.banner_url,
-      score: 0,
-      downloads: 0,
-      license: '',
-      source: 'official',
-      tags: [],
-      featured: true,
-      _promo: promo
-    };
-  }
-
   refreshPromoClock(customNowMs?: number): void {
-    this._promoClockTick.set(customNowMs ?? Date.now());
+    this.swimlanesStore.refreshPromoClock(customNowMs);
   }
 
   setPromotions(promotions: HeroPromotion[]): void {
@@ -1497,20 +801,7 @@ export class PackageService {
   }
 
   private persistActivePromotionsCache(promotions: HeroPromotion[]): void {
-    if (typeof localStorage === 'undefined') return;
-    try {
-      const nowMs = Date.now();
-      const activeOnly = (Array.isArray(promotions) ? promotions : []).filter(p =>
-        this.isValidActivePromotion(p, nowMs)
-      );
-      if (activeOnly.length > 0) {
-        localStorage.setItem('lh_active_promotions_v1', JSON.stringify(activeOnly));
-      } else {
-        localStorage.removeItem('lh_active_promotions_v1');
-      }
-    } catch {
-      // Ignore storage quota errors
-    }
+    this.swimlanesStore.persistActivePromotionsCache(promotions);
   }
 
   private mergeBlogPostPreservingImage(
@@ -1620,783 +911,34 @@ export class PackageService {
    * D1 `author_id`, claimed `user.packages`, primary username/display_name, or verified Git/ContentDB identities.
    */
   isOwnedByCurrentUser(pkg: Partial<LuantiPackage> | null | undefined): boolean {
-    if (!pkg) return false;
-    const currentUser = this.authService.currentUser();
-    if (!currentUser) return false;
-    if (this.authService.isPackageAuthor(pkg)) return true;
-
-    const normalizeBase = (h: string) =>
-      String(h || '')
-        .trim()
-        .toLowerCase()
-        .replace(/[-_](?:hub|git|dev|lab|mods?)$/i, '');
-
-    const rawAuthor = String(pkg.author || (pkg as any).author_name || '').trim().toLowerCase();
-    const rawDisplay = String(pkg.author_display_name || '').trim().toLowerCase();
-    const baseAuthor = normalizeBase(rawAuthor);
-
-    const ownedHandles = new Set<string>();
-    const ownedBaseHandles = new Set<string>();
-    const addHandle = (h?: string | null) => {
-      const clean = String(h || '').trim().toLowerCase();
-      if (!clean) return;
-      ownedHandles.add(clean);
-      const base = normalizeBase(clean);
-      if (base) ownedBaseHandles.add(base);
-    };
-
-    addHandle(currentUser.username);
-    addHandle(currentUser.display_name);
-    for (const id of currentUser.identities || []) {
-      if (id?.verified && id?.username) {
-        addHandle(id.username);
-      }
-    }
-
-    if (rawAuthor && ownedHandles.has(rawAuthor)) return true;
-    if (rawDisplay && ownedHandles.has(rawDisplay)) return true;
-    if (baseAuthor && ownedBaseHandles.has(baseAuthor)) return true;
-
-    return false;
+    return this.filterStore.isOwnedByCurrentUser(pkg);
   }
 
-  /**
-   * Checks whether `pkg` explicitly declares or infers support for `rawGameSlug`
-   * (without treating generic `supports_all_games` or `type === 'txp'` as an explicit target).
-   */
   doesPackageExplicitlyTargetGame(pkg: Partial<LuantiPackage> | null | undefined, rawGameSlug: string): boolean {
-    const gameSlug = String(rawGameSlug || '').trim().toLowerCase();
-    if (!pkg || !gameSlug || gameSlug === 'all') return false;
-    const pkgName = String(pkg.name || '').toLowerCase();
-    const pkgId = String(pkg.id || '').toLowerCase();
-    if (pkgName === gameSlug || pkgId === gameSlug || pkgId.endsWith('/' + gameSlug)) return true;
-
-    const supportList = Array.isArray(pkg.game_support) ? pkg.game_support : [];
-    const explicitIncompatible = supportList.some(gs => {
-      if (gs?.supports !== false) return false;
-      const gName = String(gs?.game?.name || '').toLowerCase();
-      const gId = String(gs?.game?.id || '').toLowerCase();
-      return gName === gameSlug || gId === gameSlug || gId.endsWith('/' + gameSlug);
-    });
-    if (explicitIncompatible) return false;
-
-    const explicitCompatible = supportList.some(gs => {
-      if (gs?.supports === false) return false;
-      const gName = String(gs?.game?.name || '').toLowerCase();
-      const gId = String(gs?.game?.id || '').toLowerCase();
-      return gName === gameSlug || gId === gameSlug || gId.endsWith('/' + gameSlug);
-    });
-    if (explicitCompatible) return true;
-
-    const inferred = inferGameSupportFromDependencies([
-      ...(pkg.dependencies || []),
-      ...(pkg.optional_dependencies || [])
-    ]);
-    return inferred.some(gs => gs.supports !== false && gs.game.name.toLowerCase() === gameSlug);
+    return this.filterStore.doesPackageExplicitlyTargetGame(pkg, rawGameSlug);
   }
 
   doesPackageSupportGame(pkg: Partial<LuantiPackage> | null | undefined, rawGameSlug: string): boolean {
-    const gameSlug = String(rawGameSlug || '').trim().toLowerCase();
-    if (!pkg || !gameSlug || gameSlug === 'all') return true;
-    const pkgName = String(pkg.name || '').toLowerCase();
-    const pkgId = String(pkg.id || '').toLowerCase();
-    if (pkgName === gameSlug || pkgId === gameSlug || pkgId.endsWith('/' + gameSlug)) return true;
-
-    const supportList = Array.isArray(pkg.game_support) ? pkg.game_support : [];
-    const explicitIncompatible = supportList.some(gs => {
-      if (gs?.supports !== false) return false;
-      const gName = String(gs?.game?.name || '').toLowerCase();
-      const gId = String(gs?.game?.id || '').toLowerCase();
-      return gName === gameSlug || gId === gameSlug || gId.endsWith('/' + gameSlug);
-    });
-    if (explicitIncompatible) return false;
-
-    if (pkg.supports_all_games || pkg.type === 'txp') return true;
-
-    const explicitCompatible = supportList.some(gs => {
-      if (gs?.supports === false) return false;
-      const gName = String(gs?.game?.name || '').toLowerCase();
-      const gId = String(gs?.game?.id || '').toLowerCase();
-      return gName === gameSlug || gId === gameSlug || gId.endsWith('/' + gameSlug);
-    });
-    if (explicitCompatible) return true;
-
-    const inferred = inferGameSupportFromDependencies([
-      ...(pkg.dependencies || []),
-      ...(pkg.optional_dependencies || [])
-    ]);
-    return inferred.some(gs => gs.supports !== false && gs.game.name.toLowerCase() === gameSlug);
+    return this.filterStore.doesPackageSupportGame(pkg, rawGameSlug);
   }
 
-  // High-performance O(1) per-package filtered & sorted list
-  readonly filteredPackages = computed<LuantiPackage[]>(() => {
-    const q = this._searchQuery().trim().toLowerCase();
-    const type = this._selectedType();
-    const source = this._selectedSource();
-    const tag = this._selectedTag().toLowerCase();
-    const game = this._selectedGame().toLowerCase();
-    const hideWipDeprecated = this.settingsService.hideWipDeprecated();
-    const hideWarnings = this.settingsService.hideContentWarnings();
-    const sortBy = this._sortBy();
-    const favsOnly = this._showFavoritesOnly();
-    const favSet = favsOnly
-      ? new Set(this.settingsService.favorites().map(id => id.toLowerCase()))
-      : null;
+  readonly filteredPackages = this.filterStore.filteredPackages;
+  readonly visiblePackages = this.filterStore.visiblePackages;
+  readonly hasMorePackages = this.filterStore.hasMorePackages;
 
-    const terms = q ? q.split(/\s+/).filter(Boolean) : [];
-    const tagKeyword = tag !== 'all' ? tag.replace(/_/g, ' ') : '';
+  private readonly _serverTop10Today = this.swimlanesStore._serverTop10Today;
+  private readonly _serverTop10Week = this.swimlanesStore._serverTop10Week;
+  private readonly _serverRecentlyAdded = this.filterStore._serverRecentlyAdded;
 
-    const filtered = this._packages().filter(pkg => {
-      if (pkg.status === 'delisted' || pkg.status === 'flagged') return false;
-      if (favSet && !favSet.has(pkg.id.toLowerCase()) && !favSet.has(pkg.name.toLowerCase())) {
-        return false;
-      }
-      if (hideWipDeprecated && (pkg.dev_state === 'WIP' || this.isPackageDeprecated(pkg))) {
-        return false;
-      }
-      if (hideWarnings && Array.isArray(pkg.content_warnings) && pkg.content_warnings.length > 0) {
-        return false;
-      }
-      if (type !== 'all' && pkg.type !== type) return false;
-      if (source === 'git') {
-        if (!isRegisteredGitCommunityPackage(pkg)) return false;
-      } else if (
-        source !== 'all' &&
-        pkg.source !== source &&
-        !pkg.sources?.includes(source as PackageSource)
-      ) {
-        return false;
-      }
-      if (game !== 'all' && !this.doesPackageSupportGame(pkg, game)) {
-        return false;
-      }
-
-      if (tag !== 'all') {
-        if (tag === ORGANIC_CODE_TAG) {
-          if (!hasOrganicCodeTag(pkg)) return false;
-        } else {
-          const hasExactTag =
-            pkg.tags?.some(t => t.toLowerCase() === tag || t.toLowerCase() === tagKeyword) ||
-            pkg.badge_tags?.some(bt => bt.toLowerCase() === tag || bt.toLowerCase() === tagKeyword);
-          const matchesSearchBlob = Boolean(
-            pkg._searchBlob && (pkg._searchBlob.includes(tag) || pkg._searchBlob.includes(tagKeyword))
-          );
-          if (!hasExactTag && !matchesSearchBlob) return false;
-        }
-      }
-
-      if (terms.length > 0) {
-        const blob = pkg._searchBlob || '';
-        for (let i = 0; i < terms.length; i++) {
-          if (!blob.includes(terms[i])) return false;
-        }
-      }
-      return true;
-    });
-
-    const recentCreatedMsById = new Map<string, number>();
-    const recentRankById = new Map<string, number>();
-    if (sortBy === 'created') {
-      for (const [idx, item] of this.recentlyAddedPackages().entries()) {
-        const key = item.id.toLowerCase();
-        recentRankById.set(key, idx);
-        const ms = item?.created_at ? Date.parse(String(item.created_at)) : 0;
-        if (ms > 0) {
-          recentCreatedMsById.set(key, ms);
-        }
-      }
-    }
-
-    return filtered.sort((a, b) => {
-      if (sortBy === 'score') {
-        return (b.score || 0) - (a.score || 0) || (b.contentdb_score || 0) - (a.contentdb_score || 0) || (b.downloads || 0) - (a.downloads || 0);
-      }
-      if (sortBy === 'created') {
-        const keyA = a.id.toLowerCase();
-        const keyB = b.id.toLowerCase();
-        const isPureGitA = a.source === 'git' && !a.sources?.includes('official');
-        const isPureGitB = b.source === 'git' && !b.sources?.includes('official');
-        const timeA =
-          recentCreatedMsById.get(keyA) ||
-          ((isPureGitA || !a.sources?.includes('git')) && a.created_at ? Date.parse(String(a.created_at)) : 0) ||
-          0;
-        const timeB =
-          recentCreatedMsById.get(keyB) ||
-          ((isPureGitB || !b.sources?.includes('git')) && b.created_at ? Date.parse(String(b.created_at)) : 0) ||
-          0;
-        if (timeB !== timeA) return timeB - timeA;
-        const rankA = recentRankById.get(keyA) ?? 9999;
-        const rankB = recentRankById.get(keyB) ?? 9999;
-        if (rankA !== rankB) return rankA - rankB;
-        return (b.downloads || 0) - (a.downloads || 0);
-      }
-      if (sortBy === 'updated') {
-        const timeA = this.getCachedUpdatedMs(a);
-        const timeB = this.getCachedUpdatedMs(b);
-        return timeB - timeA || (b.downloads || 0) - (a.downloads || 0);
-      }
-      if (sortBy === 'title') {
-        return (a.title || a.name).localeCompare(b.title || b.name);
-      }
-      return (b.downloads || 0) - (a.downloads || 0) || (b.contentdb_score || 0) - (a.contentdb_score || 0);
-    });
-  });
-
-  // Paginated slice of filteredPackages so the browser never renders thousands of DOM nodes at once
-  readonly visiblePackages = computed<LuantiPackage[]>(() => {
-    return this.filteredPackages().slice(0, this._visibleCount());
-  });
-
-  readonly hasMorePackages = computed<boolean>(() => {
-    return this.filteredPackages().length > this._visibleCount();
-  });
-
-  // Netflix Swimlanes (All Capped to CAROUSEL_CAP for 60fps DOM performance)
-  private readonly _serverTop10Today = signal<LuantiPackage[]>([]);
-  private readonly _serverTop10Week = signal<LuantiPackage[]>([]);
-  private readonly _serverRecentlyAdded = signal<LuantiPackage[]>([]);
-
-  private computeSwimlaneRelevance(pkg: LuantiPackage, nowMs = Date.now()): number {
-    const dayDl = Number(pkg.daily_downloads || 0);
-    const weekDl = Number(pkg.weekly_downloads || 0);
-    const weekViews = Number(pkg.weekly_views || 0);
-    const conv = Number(pkg.conversion_rate ?? 0.22);
-    const favs = Number(pkg.favorites_count || 0);
-    const allTimeDl = Number(pkg.downloads || 0);
-    const cdbScore = Number(pkg.contentdb_score || 0);
-    const stars = Number(pkg.score || 0);
-
-    // 1. Real-time 7-day download & view velocity
-    let score = Math.log10(dayDl * 3 + weekDl * 1.5 + 1) * 32;
-    if (weekViews > 0) {
-      score += Math.log10(weekViews + 1) * 8;
-    }
-
-    // 2. Unified Web + In-Game conversion rate & community favorites
-    score += conv * 36;
-    if (favs > 0) {
-      score += Math.log10(favs + 1) * 14;
-    }
-
-    // 3. All-time popularity & star rating baseline (smooth log scale so legacy packages don't crowd out rising projects)
-    score += Math.log10(allTimeDl + 1) * 14;
-    score += Math.log10(cdbScore + 1) * 10;
-    if (stars >= 1 && stars <= 5) {
-      score += stars * 7;
-    }
-    if (pkg.featured) {
-      score += 20;
-    }
-
-    // 4. Release & commit freshness bonus
-    if (pkg.updated_at) {
-      const updatedMs = this.getCachedUpdatedMs(pkg);
-      if (updatedMs > 0) {
-        const ageDays = (nowMs - updatedMs) / 86400000;
-        if (ageDays <= 7) score += 24;
-        else if (ageDays <= 30) score += 14;
-        else if (ageDays <= 90) score += 6;
-      }
-    }
-
-    // 5. Personalized Match % affinity
-    const matchPct = this.getMatchScore(pkg);
-    score += Math.max(0, (matchPct - 72) * 1.15);
-
-    return score * computeDependencyPrioritizationMultiplier(pkg);
-  }
-
-  private sortByRelevanceDesc(
-    items: LuantiPackage[],
-    limit = CAROUSEL_CAP,
-    bonusFn?: (pkg: LuantiPackage) => number
-  ): LuantiPackage[] {
-    const activeItems = items.filter(pkg => !this.isPackageDeprecated(pkg));
-    if (activeItems.length === 0) return [];
-    const nowMs = Date.now();
-    return activeItems
-      .map(pkg => ({
-        pkg,
-        score: this.computeSwimlaneRelevance(pkg, nowMs) + (bonusFn ? bonusFn(pkg) : 0)
-      }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit)
-      .map(entry => entry.pkg);
-  }
-
-  private applyTop10DiversityCap(sortedList: LuantiPackage[], maxPerAuthor = 2): LuantiPackage[] {
-    const selected: LuantiPackage[] = [];
-    const overflow: LuantiPackage[] = [];
-    const authorCounts = new Map<string, number>();
-
-    for (const pkg of sortedList) {
-      if (selected.length >= 10) break;
-      const authorKey = String(pkg.author || '').toLowerCase();
-      const count = authorCounts.get(authorKey) || 0;
-      if (authorKey && count >= maxPerAuthor) {
-        overflow.push(pkg);
-        continue;
-      }
-      selected.push(pkg);
-      if (authorKey) authorCounts.set(authorKey, count + 1);
-    }
-
-    for (const pkg of overflow) {
-      if (selected.length >= 10) break;
-      selected.push(pkg);
-    }
-    return selected;
-  }
-
-  readonly top10TodayPackages = computed<LuantiPackage[]>(() => {
-    const serverList = this._serverTop10Today();
-    const list = this._packages();
-    if (serverList.length >= 5) {
-      const byLowerId = new Map<string, LuantiPackage>();
-      for (const p of list) {
-        byLowerId.set(p.id.toLowerCase(), p);
-      }
-      const hydrated = serverList
-        .map(item => {
-          const live = byLowerId.get(item.id.toLowerCase());
-          if (!live) return item;
-          return {
-            ...item,
-            ...live,
-            downloads: Math.max(live.downloads || 0, item.downloads || 0)
-          };
-        })
-        .filter(pkg => !this.isPackageDeprecated(pkg));
-      const nonDepHydrated = hydrated.filter(pkg => !isPrimarilyDependencyPackage(pkg));
-      const seenIds = new Set(nonDepHydrated.map(p => p.id.toLowerCase()));
-      const backfillCandidates =
-        nonDepHydrated.length < 10
-          ? list
-              .filter(
-                pkg =>
-                  !this.isPackageDeprecated(pkg) &&
-                  !isPrimarilyDependencyPackage(pkg) &&
-                  !seenIds.has(pkg.id.toLowerCase())
-              )
-              .sort((a, b) => (b.daily_downloads || b.weekly_downloads || b.downloads || 0) - (a.daily_downloads || a.weekly_downloads || a.downloads || 0))
-          : [];
-      const combinedNonDep = [...nonDepHydrated, ...backfillCandidates];
-      const effectiveHydrated =
-        combinedNonDep.length >= 5
-          ? combinedNonDep
-          : [...combinedNonDep, ...hydrated.filter(pkg => isPrimarilyDependencyPackage(pkg))];
-      if (effectiveHydrated.length >= 5) {
-        return this.applyTop10DiversityCap(effectiveHydrated, 2);
-      }
-    }
-    const activeList = list.filter(pkg => !this.isPackageDeprecated(pkg));
-    if (activeList.length === 0) return [];
-    const sorted = activeList.toSorted((a, b) => {
-      const scoreA =
-        ((Number(a.daily_downloads || 0) * 180) +
-          (Number(a.weekly_downloads || 0) * 35) +
-          (Number(a.conversion_rate || 0) * 400) +
-          Number(a.contentdb_score || 0) +
-          ((a.score || 0) * 180) +
-          (a.source === 'git' ? 220 : 0)) *
-        computeDependencyPrioritizationMultiplier(a);
-      const scoreB =
-        ((Number(b.daily_downloads || 0) * 180) +
-          (Number(b.weekly_downloads || 0) * 35) +
-          (Number(b.conversion_rate || 0) * 400) +
-          Number(b.contentdb_score || 0) +
-          ((b.score || 0) * 180) +
-          (b.source === 'git' ? 220 : 0)) *
-        computeDependencyPrioritizationMultiplier(b);
-      return scoreB - scoreA;
-    });
-    const nonDepSorted = sorted.filter(pkg => !isPrimarilyDependencyPackage(pkg));
-    const depSorted = sorted.filter(pkg => isPrimarilyDependencyPackage(pkg));
-    return this.applyTop10DiversityCap([...nonDepSorted, ...depSorted], 2);
-  });
-
-  readonly top10WeekPackages = computed<LuantiPackage[]>(() => {
-    const serverList = this._serverTop10Week();
-    const list = this._packages();
-    if (serverList.length >= 5) {
-      const byLowerId = new Map<string, LuantiPackage>();
-      for (const p of list) {
-        byLowerId.set(p.id.toLowerCase(), p);
-      }
-      const hydrated = serverList
-        .map(item => {
-          const live = byLowerId.get(item.id.toLowerCase());
-          if (!live) return item;
-          return {
-            ...item,
-            ...live,
-            downloads: Math.max(live.downloads || 0, item.downloads || 0)
-          };
-        })
-        .filter(pkg => !this.isPackageDeprecated(pkg));
-      const nonDepHydrated = hydrated.filter(pkg => !isPrimarilyDependencyPackage(pkg));
-      const seenIds = new Set(nonDepHydrated.map(p => p.id.toLowerCase()));
-      const backfillCandidates =
-        nonDepHydrated.length < 10
-          ? list
-              .filter(
-                pkg =>
-                  !this.isPackageDeprecated(pkg) &&
-                  !isPrimarilyDependencyPackage(pkg) &&
-                  !seenIds.has(pkg.id.toLowerCase())
-              )
-              .sort((a, b) => (b.daily_downloads || b.weekly_downloads || b.downloads || 0) - (a.daily_downloads || a.weekly_downloads || a.downloads || 0))
-          : [];
-      const combinedNonDep = [...nonDepHydrated, ...backfillCandidates];
-      const effectiveHydrated =
-        combinedNonDep.length >= 5
-          ? combinedNonDep
-          : [...combinedNonDep, ...hydrated.filter(pkg => isPrimarilyDependencyPackage(pkg))];
-      if (effectiveHydrated.length >= 5) {
-        return this.applyTop10DiversityCap(effectiveHydrated, 2);
-      }
-    }
-    const activeList = list.filter(pkg => !this.isPackageDeprecated(pkg));
-    if (activeList.length === 0) return [];
-    const sorted = activeList.toSorted((a, b) => {
-      const scoreA =
-        ((Number(a.weekly_downloads || 0) * 120) +
-          (Number(a.conversion_rate || 0) * 600) +
-          (a.downloads || 0) +
-          Number(a.contentdb_score || 0) * 2 +
-          ((a.score || 0) * 500) +
-          (a.featured ? 2500 : 0)) *
-        computeDependencyPrioritizationMultiplier(a);
-      const scoreB =
-        ((Number(b.weekly_downloads || 0) * 120) +
-          (Number(b.conversion_rate || 0) * 600) +
-          (b.downloads || 0) +
-          Number(b.contentdb_score || 0) * 2 +
-          ((b.score || 0) * 500) +
-          (b.featured ? 2500 : 0)) *
-        computeDependencyPrioritizationMultiplier(b);
-      return scoreB - scoreA;
-    });
-    const nonDepSorted = sorted.filter(pkg => !isPrimarilyDependencyPackage(pkg));
-    const depSorted = sorted.filter(pkg => isPrimarilyDependencyPackage(pkg));
-    return this.applyTop10DiversityCap([...nonDepSorted, ...depSorted], 2);
-  });
-
-  readonly recentlyAddedPackages = computed<LuantiPackage[]>(() => {
-    const serverList = this._serverRecentlyAdded();
-    const list = this._packages();
-    const recentDiscoveries = this.pwaService.recentDiscoveredPackages();
-    const byLowerId = new Map<string, LuantiPackage>();
-    for (const p of list) {
-      byLowerId.set(p.id.toLowerCase(), p);
-    }
-
-    const pickNewerIso = (a?: string, b?: string): string | undefined => {
-      if (!a) return b;
-      if (!b) return a;
-      const msA = Date.parse(String(a));
-      const msB = Date.parse(String(b));
-      if (Number.isFinite(msA) && Number.isFinite(msB)) {
-        return msA >= msB ? a : b;
-      }
-      return a || b;
-    };
-
-    const serverRankById = new Map<string, number>();
-    const candidatesById = new Map<string, LuantiPackage>();
-    for (const [idx, item] of serverList.entries()) {
-      const key = item.id.toLowerCase();
-      serverRankById.set(key, idx);
-      const live = byLowerId.get(key);
-      const mergedItem = live
-        ? {
-            ...item,
-            ...live,
-            created_at: pickNewerIso(item.created_at, live.created_at),
-            downloads: Math.max(live.downloads || 0, item.downloads || 0)
-          }
-        : item;
-      if (!this.isPackageDeprecated(mergedItem)) {
-        candidatesById.set(key, mergedItem);
-      }
-    }
-
-    for (const pkg of list) {
-      const isPureGit = pkg.source === 'git' && !pkg.sources?.includes('official');
-      const allowCreatedAt = isPureGit || serverList.length === 0;
-      if (allowCreatedAt && pkg.created_at && !this.isPackageDeprecated(pkg)) {
-        const key = pkg.id.toLowerCase();
-        const existing = candidatesById.get(key);
-        candidatesById.set(
-          key,
-          existing
-            ? {
-                ...existing,
-                ...pkg,
-                created_at: pickNewerIso(existing.created_at, pkg.created_at)
-              }
-            : pkg
-        );
-      }
-    }
-
-    // Bridge newly notified/discovered packages (from foreground or Service Worker catalog checks)
-    // so any package that triggered a "New Package" notification is guaranteed to appear in Recently Added.
-    const nowMs = Date.now();
-    const maxDiscoveryAgeMs = 7 * 24 * 60 * 60 * 1000;
-    for (const [lowerId, discoveredAtMs] of Object.entries(recentDiscoveries || {})) {
-      if (!Number.isFinite(discoveredAtMs) || discoveredAtMs <= 0 || nowMs - discoveredAtMs > maxDiscoveryAgeMs) {
-        continue;
-      }
-      const inCandidates = candidatesById.get(lowerId);
-      if (inCandidates?.created_at) {
-        continue;
-      }
-      const existing = inCandidates || byLowerId.get(lowerId);
-      if (!existing || this.isPackageDeprecated(existing)) continue;
-      const discoveredIso = new Date(discoveredAtMs).toISOString();
-      candidatesById.set(lowerId, {
-        ...existing,
-        created_at: pickNewerIso(existing.created_at, discoveredIso)
-      });
-    }
-
-    return Array.from(candidatesById.values())
-      .sort((a, b) => {
-        const timeA = a.created_at ? Date.parse(String(a.created_at)) || 0 : 0;
-        const timeB = b.created_at ? Date.parse(String(b.created_at)) || 0 : 0;
-        if (timeB !== timeA) return timeB - timeA;
-        const rankA = serverRankById.get(a.id.toLowerCase()) ?? 9999;
-        const rankB = serverRankById.get(b.id.toLowerCase()) ?? 9999;
-        return rankA - rankB;
-      })
-      .slice(0, CAROUSEL_CAP);
-  });
-
-  readonly trendingPackages = computed(() => {
-    return this.sortByRelevanceDesc(
-      this._packages().filter(p => p.type === 'mod')
-    );
-  });
-
-  readonly standaloneGames = computed(() => {
-    return this.sortByRelevanceDesc(
-      this._packages().filter(p => p.type === 'game')
-    );
-  });
-
-  // Strictly packages submitted from decentralized Git repositories by registered Luanti Hub users
-  readonly decentralizedGitPackages = computed(() => {
-    return this.sortByRelevanceDesc(
-      this._packages().filter(p => isRegisteredGitCommunityPackage(p)),
-      CAROUSEL_CAP,
-      pkg => (pkg.latest_commit_sha ? 8 : 0) + (pkg.source === 'git' && !pkg.sources?.includes('official') ? 6 : 0)
-    );
-  });
-
-  readonly automationMods = computed(() => {
-    const coreAutomationTags = new Set(['automation', 'circuits', 'technology', 'mesecons', 'transport', 'machinery']);
-    return this.sortByRelevanceDesc(
-      this._packages().filter(p =>
-        p.type === 'mod' && (
-          p.tags?.some(t => coreAutomationTags.has(t.toLowerCase())) ||
-          p.name?.toLowerCase().includes('mesecon') ||
-          p.name?.toLowerCase().includes('pipe') ||
-          p.name?.toLowerCase().includes('tech') ||
-          p.name?.toLowerCase().includes('worldedit') ||
-          p.title?.toLowerCase().includes('automation') ||
-          p.title?.toLowerCase().includes('tech')
-        )
-      ),
-      CAROUSEL_CAP,
-      pkg => (pkg.tags || []).filter(t => coreAutomationTags.has(t.toLowerCase())).length * 10
-    );
-  });
-
-  readonly texturePacks = computed(() => {
-    return this.sortByRelevanceDesc(
-      this._packages().filter(p => p.type === 'txp')
-    );
-  });
-
-  /**
-   * LuantiHub-first personalized discovery swimlane ("Recommended From Your Favorites")
-   * computed directly from the user's favorited packages (`user_favorites` in D1 + localStorage),
-   * matching tags, authors, dependency graphs, and game ecosystems.
-   */
-  readonly recommendedFromFavorites = computed<LuantiPackage[]>(() => {
-    const rawFavs = this.settingsService.favorites();
-    if (!Array.isArray(rawFavs) || rawFavs.length === 0) return [];
-    const catalog = this._packages();
-    if (catalog.length === 0) return [];
-
-    const favLowerSet = new Set(rawFavs.map(id => String(id || '').toLowerCase().trim()).filter(Boolean));
-    if (favLowerSet.size === 0) return [];
-
-    const favPackages = catalog.filter(
-      p => favLowerSet.has(p.id.toLowerCase()) || favLowerSet.has(p.name.toLowerCase())
-    );
-    if (favPackages.length === 0) return [];
-
-    const hideWipDeprecated = this.settingsService.hideWipDeprecated();
-    const hideWarnings = this.settingsService.hideContentWarnings();
-    const prefGame = String(this.settingsService.preferredGame() || 'all').trim().toLowerCase();
-
-    const systemTagSet = new Set(['git', 'github', 'codeberg', 'gitlab', 'mesehub', 'contentdb', 'mod', 'game', 'txp', 'modpack']);
-    const favTagCounts = new Map<string, number>();
-    const favAuthors = new Set<string>();
-    const favDirectNames = new Set<string>();
-    const favDepNames = new Set<string>();
-    const explicitFavGames = new Set<string>();
-    const favModGames = new Set<string>();
-
-    for (const fp of favPackages) {
-      if (fp.author && !this.isOwnedByCurrentUser(fp)) {
-        favAuthors.add(fp.author.toLowerCase());
-      }
-      if (fp.name) {
-        favDirectNames.add(fp.name.toLowerCase());
-      }
-      for (const prov of fp.provides || []) {
-        const cleanProv = String(prov || '').toLowerCase().trim();
-        if (cleanProv && cleanProv !== 'default') {
-          favDirectNames.add(cleanProv);
-        }
-      }
-      if (fp.type === 'game' && fp.name) {
-        explicitFavGames.add(fp.name.toLowerCase());
-      }
-      for (const t of fp.tags || []) {
-        const clean = String(t || '').toLowerCase().trim();
-        if (clean && !systemTagSet.has(clean)) {
-          favTagCounts.set(clean, (favTagCounts.get(clean) || 0) + 1);
-        }
-      }
-      for (const d of [...(fp.dependencies || []), ...(fp.optional_dependencies || [])]) {
-        const clean = String(d || '').toLowerCase().trim();
-        if (clean && clean !== 'default') {
-          favDepNames.add(clean);
-        }
-      }
-      for (const gs of fp.game_support || []) {
-        if (gs?.supports !== false && gs?.game?.name) {
-          favModGames.add(gs.game.name.toLowerCase());
-        }
-      }
-    }
-
-    const totalFavCount = Math.max(1, favPackages.length);
-
-    const rankedCandidates = this.sortByRelevanceDesc(
-      catalog.filter(cand => {
-        if (!cand || cand.status === 'delisted' || cand.status === 'flagged') return false;
-        if (this.isPackageDeprecated(cand)) return false;
-        if (this.isOwnedByCurrentUser(cand)) return false;
-        if (hideWipDeprecated && cand.dev_state === 'WIP') return false;
-        if (hideWarnings && Array.isArray(cand.content_warnings) && cand.content_warnings.length > 0) return false;
-        if (prefGame !== 'all' && !this.doesPackageSupportGame(cand, prefGame)) return false;
-        if (favLowerSet.has(cand.id.toLowerCase()) || favLowerSet.has(cand.name.toLowerCase())) return false;
-
-        const candName = String(cand.name || '').toLowerCase();
-        const candProvideNames = (cand.provides || []).map(p => String(p || '').toLowerCase().trim()).filter(Boolean);
-        const candReqDeps = (cand.dependencies || []).map(d => String(d || '').toLowerCase().trim()).filter(Boolean);
-        const candOptDeps = (cand.optional_dependencies || []).map(d => String(d || '').toLowerCase().trim()).filter(Boolean);
-
-        const hasSharedTag = (cand.tags || []).some(t => favTagCounts.has(String(t || '').toLowerCase()));
-        const hasSameAuthor = favAuthors.has(String(cand.author || '').toLowerCase());
-        const hasDirectDep =
-          favDepNames.has(candName) ||
-          candProvideNames.some(p => favDepNames.has(p)) ||
-          candReqDeps.some(d => favDirectNames.has(d)) ||
-          candOptDeps.some(d => favDirectNames.has(d));
-        const hasSharedEcosystemDep =
-          candReqDeps.some(d => favDepNames.has(d)) ||
-          candOptDeps.some(d => favDepNames.has(d));
-        const hasExplicitFavGame =
-          explicitFavGames.size > 0 &&
-          Array.from(explicitFavGames).some(g => this.doesPackageExplicitlyTargetGame(cand, g));
-
-        return hasSharedTag || hasSameAuthor || hasDirectDep || hasSharedEcosystemDep || hasExplicitFavGame;
-      }),
-      CAROUSEL_CAP * 3,
-      cand => {
-        let bonus = 0;
-        let tagBonus = 0;
-        for (const t of cand.tags || []) {
-          const count = favTagCounts.get(String(t || '').toLowerCase()) || 0;
-          if (count > 0) {
-            const concentrationBoost = Math.round((count / totalFavCount) * 8);
-            tagBonus += 16 + count * 5 + concentrationBoost;
-          }
-        }
-        bonus += Math.min(72, tagBonus);
-
-        if (favAuthors.has(String(cand.author || '').toLowerCase())) {
-          bonus += 20;
-        }
-
-        const candName = String(cand.name || '').toLowerCase();
-        const candProvideNames = (cand.provides || []).map(p => String(p || '').toLowerCase().trim()).filter(Boolean);
-        const candReqDeps = (cand.dependencies || []).map(d => String(d || '').toLowerCase().trim()).filter(Boolean);
-        const candOptDeps = (cand.optional_dependencies || []).map(d => String(d || '').toLowerCase().trim()).filter(Boolean);
-
-        const isDirectReqOrRequiredBy =
-          favDepNames.has(candName) ||
-          candProvideNames.some(p => favDepNames.has(p)) ||
-          candReqDeps.some(d => favDirectNames.has(d));
-        const isDirectOptAddon = candOptDeps.some(d => favDirectNames.has(d));
-        const isSharedEcosystemDep =
-          candReqDeps.some(d => favDepNames.has(d)) ||
-          candOptDeps.some(d => favDepNames.has(d));
-
-        if (isDirectReqOrRequiredBy) {
-          bonus += 28;
-        } else if (isDirectOptAddon) {
-          bonus += 22;
-        } else if (isSharedEcosystemDep) {
-          bonus += 14;
-        }
-
-        if (
-          explicitFavGames.size > 0 &&
-          Array.from(explicitFavGames).some(g => this.doesPackageExplicitlyTargetGame(cand, g))
-        ) {
-          bonus += 20;
-        } else if (
-          favModGames.size > 0 &&
-          Array.from(favModGames).some(g => this.doesPackageExplicitlyTargetGame(cand, g))
-        ) {
-          bonus += 14;
-        }
-
-        return bonus;
-      }
-    );
-
-    const selected: LuantiPackage[] = [];
-    const overflow: LuantiPackage[] = [];
-    const authorCounts = new Map<string, number>();
-    const MAX_PER_AUTHOR = 2;
-
-    for (const pkg of rankedCandidates) {
-      if (selected.length >= CAROUSEL_CAP) break;
-      const authorKey = String(pkg.author || '').toLowerCase();
-      const count = authorCounts.get(authorKey) || 0;
-      if (authorKey && count >= MAX_PER_AUTHOR) {
-        overflow.push(pkg);
-        continue;
-      }
-      selected.push(pkg);
-      if (authorKey) authorCounts.set(authorKey, count + 1);
-    }
-
-    for (const pkg of overflow) {
-      if (selected.length >= CAROUSEL_CAP) break;
-      selected.push(pkg);
-    }
-
-    return selected;
-  });
+  readonly top10TodayPackages = this.swimlanesStore.top10TodayPackages;
+  readonly top10WeekPackages = this.swimlanesStore.top10WeekPackages;
+  readonly recentlyAddedPackages = this.filterStore.recentlyAddedPackages;
+  readonly trendingPackages = this.swimlanesStore.trendingPackages;
+  readonly standaloneGames = this.swimlanesStore.standaloneGames;
+  readonly decentralizedGitPackages = this.swimlanesStore.decentralizedGitPackages;
+  readonly automationMods = this.swimlanesStore.automationMods;
+  readonly texturePacks = this.swimlanesStore.texturePacks;
+  readonly recommendedFromFavorites = this.swimlanesStore.recommendedFromFavorites;
 
   constructor() {
     this.loadHydratedMetaCache();
@@ -2443,198 +985,12 @@ export class PackageService {
     });
   }
 
-  private hadLegacyBootCache = false;
+  private get hadLegacyBootCache(): boolean { return this.hydrationService.hadLegacyBootCache; }
+  private set hadLegacyBootCache(v: boolean) { this.hydrationService.hadLegacyBootCache = v; }
 
   private loadHydratedMetaCache(): void {
-    if (typeof localStorage === 'undefined') return;
-    try {
-      localStorage.removeItem('lh_hydrated_meta_v1');
-      localStorage.removeItem('lh_hydrated_meta_v2');
-      localStorage.removeItem('lh_hydrated_meta_v3');
-      localStorage.removeItem('lh_hydrated_meta_v4');
-      const hadLegacyMeta = Boolean(
-        localStorage.getItem('lh_hydrated_meta_v5') ||
-          localStorage.getItem('lh_hydrated_meta_v6') ||
-          localStorage.getItem('lh_hydrated_meta_v7') ||
-          localStorage.getItem('lh_hydrated_meta_v8')
-      );
-      localStorage.removeItem('lh_hydrated_meta_v5');
-      localStorage.removeItem('lh_hydrated_meta_v6');
-      localStorage.removeItem('lh_hydrated_meta_v7');
-      localStorage.removeItem('lh_hydrated_meta_v8');
-      if (hadLegacyMeta) {
-        this.hadLegacyBootCache = true;
-        if (typeof caches !== 'undefined' && typeof caches?.delete === 'function') {
-          caches.delete(BOOT_SYNC_CACHE_NAME).catch(() => {});
-        }
-      }
-      const isUnitTestEnv =
-        typeof (globalThis as any).__karma__ !== 'undefined' ||
-        typeof (globalThis as any).jasmine !== 'undefined' ||
-        typeof (globalThis as any).vi !== 'undefined' ||
-        typeof (globalThis as any).__vitest_worker__ !== 'undefined';
-      if (!isUnitTestEnv) {
-        const rawPromos = localStorage.getItem('lh_active_promotions_v1');
-        if (rawPromos) {
-          const parsedPromos = JSON.parse(rawPromos);
-          if (Array.isArray(parsedPromos) && parsedPromos.length > 0) {
-            const nowMs = Date.now();
-            const validPromos = parsedPromos.filter((p: any) => this.isValidActivePromotion(p, nowMs));
-            if (validPromos.length > 0) {
-              this._promotions.set(validPromos);
-              if (validPromos.length !== parsedPromos.length) {
-                localStorage.setItem('lh_active_promotions_v1', JSON.stringify(validPromos));
-              }
-            } else {
-              localStorage.removeItem('lh_active_promotions_v1');
-            }
-          }
-        }
-      }
-      const rawV17 = localStorage.getItem(PackageService.HYDRATED_META_STORAGE_KEY);
-      const rawV16 = localStorage.getItem('lh_hydrated_meta_v16');
-      const rawV15 = localStorage.getItem('lh_hydrated_meta_v15');
-      const rawV14 = localStorage.getItem('lh_hydrated_meta_v14');
-      const rawV13 = localStorage.getItem('lh_hydrated_meta_v13');
-      const rawV12 = localStorage.getItem('lh_hydrated_meta_v12');
-      const rawV11 = localStorage.getItem('lh_hydrated_meta_v11');
-      const rawV10 = localStorage.getItem('lh_hydrated_meta_v10');
-      const rawV9 = localStorage.getItem('lh_hydrated_meta_v9');
-      if (rawV9) {
-        localStorage.removeItem('lh_hydrated_meta_v9');
-      }
-      if (rawV10) {
-        localStorage.removeItem('lh_hydrated_meta_v10');
-      }
-      if (rawV11) {
-        localStorage.removeItem('lh_hydrated_meta_v11');
-      }
-      if (rawV12) {
-        localStorage.removeItem('lh_hydrated_meta_v12');
-      }
-      if (rawV13) {
-        localStorage.removeItem('lh_hydrated_meta_v13');
-      }
-      if (rawV14) {
-        localStorage.removeItem('lh_hydrated_meta_v14');
-      }
-      if (rawV15) {
-        localStorage.removeItem('lh_hydrated_meta_v15');
-      }
-      if (rawV16) {
-        localStorage.removeItem('lh_hydrated_meta_v16');
-      }
-      const rawLegacy = rawV16 || rawV15 || rawV14 || rawV13 || rawV12 || rawV11 || rawV10 || rawV9;
-      let useV17 = Boolean(rawV17);
-      if (rawV17 && rawLegacy) {
-        try {
-          const parsed17 = JSON.parse(rawV17);
-          const entryCount17 = parsed17?.__v === 17 && parsed17.entries && typeof parsed17.entries === 'object'
-            ? Object.keys(parsed17.entries).length
-            : 0;
-          if (entryCount17 === 0) useV17 = false;
-        } catch {
-          useV17 = false;
-        }
-      }
-      const raw = useV17 ? rawV17 : rawLegacy;
-      if (!raw) return;
-      const isMigratingLegacy =
-        !useV17 && Boolean(rawLegacy);
-      const isMigratingPreV14 =
-        !useV17 && !rawV16 && !rawV15 && !rawV14 && Boolean(rawV13 || rawV12 || rawV11 || rawV10 || rawV9);
-      if (isMigratingLegacy) {
-        this.hadLegacyBootCache = true;
-        if (typeof caches !== 'undefined' && typeof caches?.delete === 'function') {
-          caches.delete(BOOT_SYNC_CACHE_NAME).catch(() => {});
-        }
-      }
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        const nowMs = Date.now();
-        const isCurrentEnvelope =
-          (parsed.__v === 17 || parsed.__v === 16) && parsed.entries && typeof parsed.entries === 'object';
-        const rawEntries: Record<string, any> = isCurrentEnvelope ? parsed.entries : parsed;
-        for (const [k, v] of Object.entries(rawEntries)) {
-          if (!k || !v || typeof v !== 'object') continue;
-          const isWrapped = isCurrentEnvelope || (v as any).meta !== undefined;
-          const stampExp = isWrapped && typeof (v as any).exp === 'number' ? Number((v as any).exp) : nowMs + PackageService.HYDRATED_META_TTL_MS;
-          if (isWrapped && typeof (v as any).exp === 'number' && nowMs > stampExp) {
-            continue;
-          }
-          const rawEntryMeta = isWrapped ? (v as any).meta : v;
-          if (!rawEntryMeta || typeof rawEntryMeta !== 'object') continue;
-          const entry = { ...(rawEntryMeta as Partial<LuantiPackage>) };
-          if (Array.isArray(entry.screenshots)) {
-            entry.screenshots = entry.screenshots
-              .map(s => sanitizePackageImageUrl(s) || '')
-              .filter(Boolean);
-          }
-          if (typeof entry.thumbnail === 'string') {
-            const sanThumb = sanitizePackageImageUrl(entry.thumbnail);
-            const upgThumb = upgradeContentDbThumbnailUrl(sanThumb, entry.screenshots);
-            entry.thumbnail = formatContentDbCdnUrl(upgThumb, 'tile') || upgThumb || sanThumb;
-          }
-          if (typeof entry.banner === 'string' || (entry.screenshots && entry.screenshots.length > 0)) {
-            const preferredGit = this.isGitScreenshotUrl(entry.banner)
-              ? entry.banner
-              : (this.isGitScreenshotUrl(entry.thumbnail) ? entry.thumbnail : undefined);
-            entry.banner = selectSharpPackageBanner(
-              preferredGit,
-              entry.screenshots,
-              entry.banner,
-              entry.thumbnail
-            );
-          }
-          if (entry.review_thread_counts) {
-            entry.review_thread_counts = parseNonZeroReviewThreadCounts(entry.review_thread_counts);
-          }
-          if ((isMigratingPreV14 || isMigratingLegacy) && !entry.review_thread_counts) {
-            entry.score = 0;
-            entry.rating_checked = false;
-          }
-          if (isMigratingLegacy) {
-            // Heal any SSR deep-link phantom contentdb_downloads / 'official' source cached prior to v16
-            delete entry.contentdb_downloads;
-            if (typeof entry.luantihub_downloads === 'number' && entry.luantihub_downloads > 0) {
-              entry.downloads = entry.luantihub_downloads;
-            } else {
-              delete entry.downloads;
-            }
-            const lowerKeyAuthor = k.toLowerCase().split('/')[0] || '';
-            const hasCdbTag = Array.isArray(entry.tags) && entry.tags.some(t => String(t).toLowerCase() === 'contentdb');
-            if (Array.isArray(entry.sources) && !hasCdbTag && (lowerKeyAuthor.endsWith('-hub') || entry.sources.includes('git'))) {
-              const cleanedSources = entry.sources.filter(s => s !== 'official');
-              entry.sources = cleanedSources.length > 0 ? cleanedSources : ['git'];
-            }
-          }
-          const lowerKey = k.toLowerCase();
-          this.hydratedMetaCache.set(lowerKey, entry);
-          this.hydratedMetaStamps.set(lowerKey, {
-            rev: isWrapped && typeof (v as any).rev === 'string'
-              ? (v as any).rev
-              : this.buildHydratedMetaRevision(entry),
-            exp: stampExp
-          });
-        }
-        if (isMigratingLegacy) {
-          this.scheduleHydratedMetaPersist();
-        }
-      }
-    } catch {
-      // Ignore storage read errors
-    }
-  }
-
-  private buildHydratedMetaRevision(entry: any): string {
-    if (!entry || typeof entry !== 'object') return '';
-    const upd = typeof entry.updated_at === 'string' ? entry.updated_at.trim() : '';
-    const sha = typeof entry.latest_commit_sha === 'string'
-      ? entry.latest_commit_sha.trim().slice(0, 12).toLowerCase()
-      : '';
-    const rel = entry.release_id ?? entry.release;
-    const relStr = rel !== undefined && rel !== null ? String(rel).trim() : '';
-    return [upd, sha, relStr].some(Boolean) ? `${upd}|${sha}|${relStr}` : '';
+    this.hydrationService.loadHydratedMetaCache();
+    this.swimlanesStore.loadActivePromotionsCache();
   }
 
   private setHydratedMetaEntry(
@@ -2642,84 +998,19 @@ export class PackageService {
     meta: Partial<LuantiPackage>,
     revisionSource?: any
   ): void {
-    const cleanKey = String(lowerKey || '').toLowerCase();
-    if (!cleanKey) return;
-    this.hydratedMetaCache.set(cleanKey, meta);
-    this.hydratedMetaStamps.set(cleanKey, {
-      rev: this.buildHydratedMetaRevision(revisionSource || meta),
-      exp: Date.now() + PackageService.HYDRATED_META_TTL_MS
-    });
+    this.hydrationService.setHydratedMetaEntry(lowerKey, meta, revisionSource);
   }
 
   private getFreshHydratedMeta(lowerKey: string, incomingItem?: any): Partial<LuantiPackage> | undefined {
-    const entry = this.hydratedMetaCache.get(lowerKey);
-    if (!entry) return undefined;
-    const stamp = this.hydratedMetaStamps.get(lowerKey);
-    if (stamp) {
-      if (stamp.exp > 0 && Date.now() > stamp.exp) {
-        this.hydratedMetaCache.delete(lowerKey);
-        this.hydratedMetaStamps.delete(lowerKey);
-        this.scheduleHydratedMetaPersist();
-        return undefined;
-      }
-      if (incomingItem && stamp.rev) {
-        const incomingRev = this.buildHydratedMetaRevision(incomingItem);
-        if (incomingRev && incomingRev !== stamp.rev) {
-          this.hydratedMetaCache.delete(lowerKey);
-          this.hydratedMetaStamps.delete(lowerKey);
-          this.scheduleHydratedMetaPersist();
-          return undefined;
-        }
-      }
-    }
-    return entry;
+    return this.hydrationService.getFreshHydratedMeta(lowerKey, incomingItem);
   }
 
   private scheduleHydratedMetaPersist(): void {
-    if (typeof localStorage === 'undefined') return;
-    if (this.hydratedMetaPersistTimer) {
-      clearTimeout(this.hydratedMetaPersistTimer);
-    }
-    this.hydratedMetaPersistTimer = setTimeout(() => {
-      try {
-        const nowMs = Date.now();
-        const entries = Array.from(this.hydratedMetaCache.entries()).slice(-1800);
-        const packed: Record<string, { rev: string; exp: number; meta: Partial<LuantiPackage> }> = {};
-        for (const [k, v] of entries) {
-          const stamp = this.hydratedMetaStamps.get(k);
-          const exp = stamp?.exp && stamp.exp > 0 ? stamp.exp : nowMs + PackageService.HYDRATED_META_TTL_MS;
-          if (nowMs > exp) continue;
-          packed[k] = {
-            rev: stamp?.rev ?? this.buildHydratedMetaRevision(v),
-            exp,
-            meta: v
-          };
-        }
-        localStorage.setItem(
-          PackageService.HYDRATED_META_STORAGE_KEY,
-          JSON.stringify({ __v: 17, entries: packed })
-        );
-      } catch {
-        // Ignore quota errors
-      }
-    }, 400);
+    this.hydrationService.scheduleHydratedMetaPersist();
   }
 
   private buildSearchBlob(pkg: Partial<LuantiPackage>): string {
-    return [
-      pkg.title || '',
-      pkg.name || '',
-      pkg.author || '',
-      pkg.author_display_name || '',
-      pkg.short_desc || '',
-      pkg.license || '',
-      ...(pkg.tags || []),
-      ...(pkg.badge_tags || []),
-      ...(pkg.badge_tags || []).map(bt => formatTagDisplayTitle(bt)),
-      ...(hasOrganicCodeTag(pkg) ? ['100% organic code', 'organic'] : [])
-    ]
-      .join(' ')
-      .toLowerCase();
+    return this.filterStore.buildSearchBlob(pkg);
   }
 
   private computeStarRatingFromData(item: any, fallbackScore = 0): number {
@@ -3583,24 +1874,7 @@ export class PackageService {
   }
 
   private isModalUrlPath(rawPath: string): boolean {
-    const path = (rawPath || '/').split('?')[0] || '/';
-    return (
-      path === '/package' ||
-      path.startsWith('/package/') ||
-      path === '/packages' ||
-      path.startsWith('/packages/') ||
-      path === '/author' ||
-      path.startsWith('/author/') ||
-      path === '/analytics' ||
-      path.startsWith('/analytics/') ||
-      path === '/blog' ||
-      path === '/submit' ||
-      path === '/setup' ||
-      path === '/profile' ||
-      path === '/legal' ||
-      path === '/privacy' ||
-      path === '/delete-account'
-    );
+    return this.overlayNav.isModalUrlPath(rawPath);
   }
 
   /**
@@ -4082,194 +2356,45 @@ export class PackageService {
   }
 
   private updateSeoMeta(pkg: LuantiPackage): void {
-    if (this.seoService) {
-      this.seoService.updateForPackage(pkg);
-      return;
-    }
-    const title = `${pkg.title} by ${pkg.author} — Luanti Hub`;
-    this.titleService?.setTitle(title);
-    this.metaService?.updateTag({ name: 'description', content: pkg.short_desc });
+    this.overlayNav.updateSeoMeta(pkg);
   }
 
   private buildCanonicalUrlString(targetPath: string, queryParams: Record<string, string | null>): string {
-    const searchParams = new URLSearchParams();
-    for (const [key, val] of Object.entries(queryParams)) {
-      if (val !== null && val !== undefined && val !== '') {
-        searchParams.set(key, val);
-      }
-    }
-    const qs = searchParams.toString();
-    return qs ? `${targetPath}?${qs}` : targetPath;
+    return this.overlayNav.buildCanonicalUrlString(targetPath, queryParams);
   }
 
-  private readonly catalogScrollByUrl = new Map<string, number>();
-  private scrollActionSeq = 0;
-  private modalCloseScrollOverride: number | null = null;
+  private readonly catalogScrollByUrl = this.overlayNav.catalogScrollByUrl;
+  private get scrollActionSeq(): number { return this.overlayNav.scrollActionSeq; }
+  private set scrollActionSeq(v: number) { this.overlayNav.scrollActionSeq = v; }
+  private get modalCloseScrollOverride(): number | null { return this.overlayNav.modalCloseScrollOverride; }
+  private set modalCloseScrollOverride(v: number | null) { this.overlayNav.modalCloseScrollOverride = v; }
 
   clearModalCloseScrollOverride(): void {
-    this.modalCloseScrollOverride = null;
+    this.overlayNav.clearModalCloseScrollOverride();
   }
 
   consumeModalCloseScrollOverride(): number | null {
-    const val = this.modalCloseScrollOverride;
-    this.modalCloseScrollOverride = null;
-    return val;
+    return this.overlayNav.consumeModalCloseScrollOverride();
   }
 
   private saveCurrentCatalogScrollPosition(): void {
-    if (typeof window === 'undefined') return;
-    const currentUrl = this.getCurrentBrowserUrl();
-    const scrollY = Math.max(0, Math.round(window.scrollY || 0));
-    if (!this.isModalUrlPath(currentUrl)) {
-      this.catalogScrollByUrl.set(currentUrl, scrollY);
-    }
-    if (window.history && typeof window.history.replaceState === 'function') {
-      try {
-        const currentState =
-          window.history.state && typeof window.history.state === 'object'
-            ? window.history.state
-            : {};
-        window.history.replaceState({ ...currentState, __lhScrollY: scrollY }, '', currentUrl);
-      } catch {
-        // Ignore history replaceState errors in restricted environments
-      }
-    }
+    this.overlayNav.saveCurrentCatalogScrollPosition();
   }
 
   private safeWindowScrollTo(options: ScrollToOptions): void {
-    if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
-    const isUnmockedJsdom =
-      typeof navigator !== 'undefined' &&
-      /jsdom/i.test(navigator.userAgent || '') &&
-      !(window.scrollTo as any).mock &&
-      !(window.scrollTo as any).__customScrollStub;
-    if (isUnmockedJsdom) return;
-
-    const docEl = typeof document !== 'undefined' ? document.documentElement : null;
-    const bodyEl = typeof document !== 'undefined' ? document.body : null;
-    const prevDocScrollBehavior = docEl ? docEl.style.scrollBehavior : '';
-    const prevBodyScrollBehavior = bodyEl ? bodyEl.style.scrollBehavior : '';
-    const prevDocOverflowAnchor = docEl ? (docEl.style as any).overflowAnchor : '';
-    const prevBodyOverflowAnchor = bodyEl ? (bodyEl.style as any).overflowAnchor : '';
-
-    if (docEl) {
-      docEl.style.scrollBehavior = 'auto';
-      (docEl.style as any).overflowAnchor = 'none';
-    }
-    if (bodyEl) {
-      bodyEl.style.scrollBehavior = 'auto';
-      (bodyEl.style as any).overflowAnchor = 'none';
-    }
-
-    try {
-      window.scrollTo(options);
-    } finally {
-      if (docEl) {
-        docEl.style.scrollBehavior = prevDocScrollBehavior;
-        (docEl.style as any).overflowAnchor = prevDocOverflowAnchor;
-      }
-      if (bodyEl) {
-        bodyEl.style.scrollBehavior = prevBodyScrollBehavior;
-        (bodyEl.style as any).overflowAnchor = prevBodyOverflowAnchor;
-      }
-    }
+    this.overlayNav.safeWindowScrollTo(options);
   }
 
   private scrollToCatalogTop(expectedSeq?: number): number {
-    if (expectedSeq !== undefined && expectedSeq !== this.scrollActionSeq) {
-      return this.scrollActionSeq;
-    }
-    const seq = expectedSeq ?? ++this.scrollActionSeq;
-    this.modalCloseScrollOverride = 0;
-
-    if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return seq;
-
-    if (
-      typeof document !== 'undefined' &&
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body
-    ) {
-      try {
-        const rect = document.activeElement.getBoundingClientRect?.();
-        if (rect && rect.top > 180) {
-          document.activeElement.blur();
-        }
-      } catch {
-        // Ignore blur errors
-      }
-    }
-
-    this.safeWindowScrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-
-    const enforceTopIfNeeded = () => {
-      if (this.scrollActionSeq !== seq) return;
-      if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
-      const currentY =
-        window.scrollY ||
-        (typeof document !== 'undefined'
-          ? (document.documentElement?.scrollTop || 0) || (document.body?.scrollTop || 0)
-          : 0);
-      if (currentY > 0) {
-        this.safeWindowScrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-      }
-    };
-
-    queueMicrotask(enforceTopIfNeeded);
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        enforceTopIfNeeded();
-        if (this.scrollActionSeq === seq && typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(enforceTopIfNeeded);
-        }
-      });
-    }
-    setTimeout(enforceTopIfNeeded, 0);
-    return seq;
+    return this.overlayNav.scrollToCatalogTop(expectedSeq);
   }
 
   private restoreCatalogScrollPositionOnPopState(currentUrl: string): void {
-    if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
-    if (this.isModalUrlPath(currentUrl)) return;
-    const stateScrollY =
-      typeof window.history?.state?.__lhScrollY === 'number' &&
-      Number.isFinite(window.history.state.__lhScrollY)
-        ? Math.max(0, Math.round(window.history.state.__lhScrollY))
-        : undefined;
-    const mapScrollY = this.catalogScrollByUrl.get(currentUrl);
-    const targetScrollY = stateScrollY ?? mapScrollY;
-    if (typeof targetScrollY !== 'number' || targetScrollY < 0) return;
-
-    const seq = ++this.scrollActionSeq;
-    this.modalCloseScrollOverride = targetScrollY;
-    this.catalogScrollByUrl.set(currentUrl, targetScrollY);
-
-    this.safeWindowScrollTo({ top: targetScrollY, left: 0, behavior: 'instant' as ScrollBehavior });
-
-    const enforceTargetScrollIfNeeded = () => {
-      if (this.scrollActionSeq !== seq) return;
-      if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
-      if (Math.abs((window.scrollY || 0) - targetScrollY) > 1) {
-        this.safeWindowScrollTo({ top: targetScrollY, left: 0, behavior: 'instant' as ScrollBehavior });
-      }
-    };
-
-    queueMicrotask(enforceTargetScrollIfNeeded);
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        enforceTargetScrollIfNeeded();
-        if (this.scrollActionSeq === seq && typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(enforceTargetScrollIfNeeded);
-        }
-      });
-    }
-    setTimeout(enforceTargetScrollIfNeeded, 0);
+    this.overlayNav.restoreCatalogScrollPositionOnPopState(currentUrl);
   }
 
   private getCurrentBrowserUrl(): string {
-    if (typeof window !== 'undefined' && window.location) {
-      return (window.location.pathname || '/') + (window.location.search || '');
-    }
-    return this.router?.url || '/';
+    return this.overlayNav.getCurrentBrowserUrl();
   }
 
   private syncQueryParamsToUrl(replaceUrl = false, scrollToTop = false): void {
@@ -5494,44 +3619,11 @@ export class PackageService {
   }
 
   private needsGitScreenshotHydration(pkg: LuantiPackage | null | undefined, cachedMeta?: any): boolean {
-    if (!pkg) return false;
-    const isGit = Boolean(pkg.sources?.includes('git') || pkg.source === 'git');
-    if (!isGit) return false;
-    const resolvedMeta = cachedMeta ?? this.hydratedMetaCache.get(pkg.id.toLowerCase());
-    if (Boolean(resolvedMeta?.git_shot_checked)) return false;
-    return !pkg.banner || pkg.banner === 'logo.svg' || !this.isGitScreenshotUrl(pkg.banner);
+    return this.hydrationService.needsGitScreenshotHydration(pkg, cachedMeta);
   }
 
   needsTileHydration(pkg: LuantiPackage | null | undefined): boolean {
-    if (!pkg || pkg._promo || String(pkg.id || '').startsWith('promo:') || !pkg.author || !pkg.name) return false;
-    const key = pkg.id.toLowerCase();
-    const isOfficial = pkg.sources?.includes('official') || pkg.source === 'official';
-    const cachedMeta = this.hydratedMetaCache.get(key) as any;
-    const isUnitTestEnv =
-      typeof (globalThis as any).__karma__ !== 'undefined' ||
-      typeof (globalThis as any).jasmine !== 'undefined' ||
-      typeof (globalThis as any).vi !== 'undefined' ||
-      typeof (globalThis as any).__vitest_worker__ !== 'undefined';
-    const needsOfficialRatingCheck =
-      Boolean(isOfficial) &&
-      !cachedMeta?.rating_checked &&
-      !pkg.rating_checked &&
-      !pkg.review_thread_counts &&
-      !(pkg.score && pkg.score > 0) &&
-      (!this.hydratedIds.has(key) || Boolean(pkg.contentdb_score && pkg.contentdb_score > 0));
-    const needsOfficialSharpBannerCheck =
-      Boolean(isOfficial) &&
-      isContentDbThumbnailUrl(pkg.banner) &&
-      (!pkg.screenshots || pkg.screenshots.length === 0) &&
-      !cachedMeta?.screenshots_checked &&
-      !(pkg as any).screenshots_checked &&
-      (!isUnitTestEnv || !pkg.rating_checked);
-    if (this.hydratedIds.has(key) && !needsOfficialRatingCheck && !needsOfficialSharpBannerCheck) return false;
-    const hasDownloads = isOfficial ? (pkg.contentdb_downloads || 0) > 0 : (pkg.downloads || 0) > 0;
-    const needsGitScreenshot = this.needsGitScreenshotHydration(pkg, cachedMeta);
-    const missingBanner = !pkg.banner || pkg.banner === 'logo.svg';
-    const missingLicense = !pkg.license && !cachedMeta?.license && !pkg.rating_checked;
-    return !hasDownloads || missingBanner || missingLicense || needsGitScreenshot || needsOfficialRatingCheck || needsOfficialSharpBannerCheck;
+    return this.hydrationService.needsTileHydration(pkg);
   }
 
   private queueInitialVisibleHydration(): void {
@@ -6097,27 +4189,10 @@ export class PackageService {
   ensurePackageHydrated(pkg: LuantiPackage | null | undefined, highPriority = false): void {
     if (!pkg || !pkg.author || !pkg.name) return;
     const key = pkg.id.toLowerCase();
-    const cachedMeta = this.hydratedMetaCache.get(key) as any;
-    const isOfficial = pkg.sources?.includes('official') || pkg.source === 'official';
-    const isUnitTestEnv =
-      typeof (globalThis as any).__karma__ !== 'undefined' ||
-      typeof (globalThis as any).jasmine !== 'undefined' ||
-      typeof (globalThis as any).vi !== 'undefined' ||
-      typeof (globalThis as any).__vitest_worker__ !== 'undefined';
-    const needsOfficialRatingCheck =
-      Boolean(isOfficial) &&
-      !cachedMeta?.rating_checked &&
-      !pkg.rating_checked &&
-      !pkg.review_thread_counts &&
-      !(pkg.score && pkg.score > 0) &&
-      (!this.hydratedIds.has(key) || Boolean(pkg.contentdb_score && pkg.contentdb_score > 0));
-    const needsOfficialSharpBannerCheck =
-      Boolean(isOfficial) &&
-      isContentDbThumbnailUrl(pkg.banner) &&
-      (!pkg.screenshots || pkg.screenshots.length === 0) &&
-      !cachedMeta?.screenshots_checked &&
-      !(pkg as any).screenshots_checked &&
-      (!isUnitTestEnv || !pkg.rating_checked);
+    const {
+      needsRatingCheck: needsOfficialRatingCheck,
+      needsSharpBannerCheck: needsOfficialSharpBannerCheck
+    } = this.hydrationService.needsOfficialTileRecheck(pkg);
 
     if (this.hydratedIds.has(key) && !needsOfficialRatingCheck && !needsOfficialSharpBannerCheck) {
       if (highPriority) {
@@ -7195,288 +5270,8 @@ export class PackageService {
    * 3. User's Own Authored / Claimed Packages (`packages` in D1)
    * 4. Recently Viewed Packages (`user_views` in D1 + `lh_recently_viewed_v1` in localStorage)
    */
-  private readonly userTasteProfile = computed(() => {
-    const favIds = this.settingsService.favorites().map(id => id.toLowerCase());
-    const dlMap = this.settingsService.downloadedPackages();
-    const recentViews = this.settingsService.recentlyViewedPackages();
-    const userPkgs = this.authService.currentUser()?.packages || [];
-    const catalog = this._packages();
-
-    const pkgWeights = new Map<string, number>();
-    for (const favId of favIds) {
-      pkgWeights.set(favId, (pkgWeights.get(favId) || 0) + 3.0);
-    }
-    for (const [dlId, count] of Object.entries(dlMap)) {
-      if (count > 0) {
-        const dlWeight = 1.5 + Math.min(3.5, Math.log2(count + 1));
-        const key = dlId.toLowerCase();
-        pkgWeights.set(key, (pkgWeights.get(key) || 0) + dlWeight);
-      }
-    }
-    for (const up of userPkgs) {
-      if (up?.id) {
-        const key = up.id.toLowerCase();
-        pkgWeights.set(key, (pkgWeights.get(key) || 0) + 2.5);
-      }
-    }
-    // Recently viewed packages contribute recency-weighted signal (newest views have higher weight)
-    for (let i = 0; i < recentViews.length; i++) {
-      const viewedKey = String(recentViews[i] || '').toLowerCase();
-      if (!viewedKey) continue;
-      const recencyFactor = Math.max(0.45, 1.35 - i * 0.03);
-      pkgWeights.set(viewedKey, (pkgWeights.get(viewedKey) || 0) + recencyFactor);
-    }
-
-    const authorWeights = new Map<string, number>();
-    const tagWeights = new Map<string, number>();
-    const typeWeights: Record<string, number> = { mod: 0, game: 0, txp: 0, modpack: 0 };
-    const ecosystemNames = new Set<string>();
-    const preferredGames = new Set<string>();
-    const explicitPrefGame = String(this.settingsService.preferredGame() || 'all').trim().toLowerCase();
-    if (explicitPrefGame && explicitPrefGame !== 'all') {
-      preferredGames.add(explicitPrefGame);
-    }
-    let totalTypeWeight = 0;
-
-    const matchedKeys = new Set<string>();
-    if (pkgWeights.size > 0 && catalog.length > 0) {
-      for (const item of catalog) {
-        if (this.isPackageDeprecated(item)) continue;
-        const idLower = item.id.toLowerCase();
-        const nameLower = item.name.toLowerCase();
-        const weight = pkgWeights.get(idLower) || pkgWeights.get(nameLower) || 0;
-        if (weight <= 0) continue;
-
-        matchedKeys.add(idLower);
-        matchedKeys.add(nameLower);
-
-        if (!this.isOwnedByCurrentUser(item)) {
-          const authorKey = item.author.toLowerCase();
-          authorWeights.set(authorKey, (authorWeights.get(authorKey) || 0) + weight);
-        }
-
-        typeWeights[item.type] = (typeWeights[item.type] || 0) + weight;
-        totalTypeWeight += weight;
-
-        ecosystemNames.add(nameLower);
-        if (item.type === 'game') {
-          preferredGames.add(nameLower);
-        }
-        for (const dep of item.dependencies || []) {
-          if (dep) {
-            const depLower = dep.toLowerCase();
-            ecosystemNames.add(depLower);
-            if (depLower.startsWith('mcl_')) preferredGames.add('mineclonia');
-            else if (depLower === 'default') preferredGames.add('minetest_game');
-            else if (depLower.startsWith('nc_')) preferredGames.add('nodecore');
-            else if (depLower.startsWith('rp_')) preferredGames.add('repixture');
-          }
-        }
-        for (const gs of item.game_support || []) {
-          if (gs?.supports === false) continue;
-          if (gs?.game?.name) preferredGames.add(gs.game.name.toLowerCase());
-          if (gs?.game?.title) preferredGames.add(gs.game.title.toLowerCase());
-        }
-
-        for (const t of item.tags || []) {
-          const tagKey = t.toLowerCase();
-          if (tagKey === 'mod' || tagKey === 'game' || tagKey === 'txp' || tagKey === 'contentdb' || tagKey === 'git') {
-            continue;
-          }
-          tagWeights.set(tagKey, (tagWeights.get(tagKey) || 0) + weight);
-        }
-      }
-    }
-
-    for (const [pkgKey, weight] of pkgWeights.entries()) {
-      if (matchedKeys.has(pkgKey) || weight <= 0) continue;
-      if (pkgKey.includes('/')) {
-        const [authorPart, namePart] = pkgKey.split('/');
-        if (authorPart) {
-          authorWeights.set(authorPart, (authorWeights.get(authorPart) || 0) + weight);
-        }
-        if (namePart) {
-          ecosystemNames.add(namePart);
-        }
-      } else {
-        ecosystemNames.add(pkgKey);
-      }
-    }
-
-    let maxTagWeight = 1;
-    for (const w of tagWeights.values()) {
-      if (w > maxTagWeight) maxTagWeight = w;
-    }
-
-    return {
-      hasHistory: pkgWeights.size > 0 || preferredGames.size > 0,
-      pkgWeights,
-      authorWeights,
-      tagWeights,
-      maxTagWeight,
-      typeWeights,
-      totalTypeWeight,
-      ecosystemNames,
-      preferredGames
-    };
-  });
-
-  /**
-   * Computes a personalized Match % (64%–99%) combining:
-   * - LuantiHub D1 star reviews (`pkg.score`), LuantiHub downloads (`pkg.downloads`), ContentDB composite `contentdb_score`,
-   *   LuantiHub-first velocity (`pkg.score_downloads`, `pkg.luantihub_score_downloads`), community favorites (`pkg.favorites_count`),
-   *   7-day momentum (`pkg.weekly_downloads`), and unified Web + In-Game conversion rate (`pkg.conversion_rate`)
-   * - Personalized user taste profile from Favorites, Per-Package Download Counts, Recently Viewed Packages,
-   *   Game Ecosystem Compatibility (`pkg.game_support`, including `supports === false` penalty), and Engine Version Compatibility
-   */
   getMatchScore(pkg: LuantiPackage): number {
-    if (!pkg) return 85;
-
-    const profile = this.userTasteProfile();
-    const cdbScore = Number(pkg.contentdb_score || 0);
-
-    // 1. Base quality, conversion & popularity signal (64%–89% before personalization)
-    let score = 64;
-
-    if (cdbScore > 5) {
-      score += Math.min(20, Math.log10(cdbScore + 1) * 5.8);
-    } else if (pkg.score >= 1 && pkg.score <= 5) {
-      score += pkg.score * 4.2;
-    } else {
-      const idStr = `${pkg.author}/${pkg.name}`;
-      let hash = 0;
-      for (let i = 0; i < idStr.length; i++) {
-        hash = (hash * 31 + idStr.charCodeAt(i)) % 100;
-      }
-      score += 5 + (hash % 11);
-    }
-
-    if (pkg.score >= 1 && pkg.score <= 5) {
-      score += (pkg.score - 3.8) * 3.0;
-    }
-
-    if (pkg.downloads > 0) {
-      score += Math.min(3.0, Math.log10(pkg.downloads + 1) * 0.7);
-    }
-
-    // LuantiHub-first download velocity (`score_downloads` / `luantihub_score_downloads`) & community favorites
-    const velocityDl = Number(pkg.score_downloads ?? pkg.luantihub_score_downloads ?? 0);
-    if (velocityDl > 0) {
-      score += Math.min(2.5, Math.log10(velocityDl + 1) * 0.85);
-    }
-    if (pkg.favorites_count && pkg.favorites_count > 0) {
-      score += Math.min(2.0, Math.log10(pkg.favorites_count + 1) * 0.9);
-    }
-
-    // Conversion rate & 7-day momentum signal (up to +3.5%)
-    if (pkg.conversion_rate !== undefined && pkg.conversion_rate > 0) {
-      score += Math.min(2.2, pkg.conversion_rate * 3.2);
-    }
-    if (pkg.weekly_downloads && pkg.weekly_downloads > 0) {
-      score += Math.min(1.5, Math.log10(pkg.weekly_downloads + 1) * 0.6);
-    }
-
-    // Engine compatibility signal (+1% when explicitly targeting modern Luanti 5.x+)
-    const prefEngine = this.settingsService.preferredEngine();
-    if (prefEngine && pkg.min_minetest_version && String(pkg.min_minetest_version).startsWith('5.')) {
-      score += 1.0;
-    }
-
-    // 2. Personalization boost from D1 + local Favorites, Download Counts, Recent Views, Authors, Tags, Games & Dependencies
-    if (profile.hasHistory) {
-      const pkgIdLower = pkg.id.toLowerCase();
-      const pkgNameLower = pkg.name.toLowerCase();
-
-      // Direct Favorite / Repeated Download / Recent View boost (up to +7%)
-      const directWeight = profile.pkgWeights.get(pkgIdLower) || profile.pkgWeights.get(pkgNameLower) || 0;
-      if (directWeight > 0) {
-        score += Math.min(7, 2.5 + directWeight * 0.9);
-      }
-
-      // Author Affinity boost (up to +6% based on how many packages by this author you favorited/downloaded/viewed)
-      const authorWeight = profile.authorWeights.get(pkg.author.toLowerCase()) || 0;
-      if (authorWeight > 0) {
-        score += Math.min(6, 2.2 + Math.log2(authorWeight + 1) * 1.4);
-      }
-
-      // Tag Affinity boost (up to +12% weighted by tag frequency across your favorites, downloads & recent views)
-      let matchedTagScore = 0;
-      for (const t of pkg.tags || []) {
-        const w = profile.tagWeights.get(t.toLowerCase()) || 0;
-        if (w > 0) {
-          matchedTagScore += 2.2 + (w / profile.maxTagWeight) * 2.3;
-        }
-      }
-      if (matchedTagScore > 0) {
-        score += Math.min(12, matchedTagScore);
-      }
-
-      // Explicit Incompatible Game Penalty (-12% if package explicitly declares supports: false for user's preferred game)
-      const isIncompatibleWithPreferredGame =
-        profile.preferredGames.size > 0 &&
-        (pkg.game_support || []).some(
-          gs =>
-            gs?.supports === false &&
-            ((gs?.game?.name && profile.preferredGames.has(gs.game.name.toLowerCase())) ||
-              (gs?.game?.title && profile.preferredGames.has(gs.game.title.toLowerCase())))
-        );
-
-      // Dependency & Game Ecosystem Compatibility boost (+3.5%–5% if this package extends or supports a game/mod in your ecosystem)
-      const inDepEcosystem =
-        (pkg.dependencies || []).some(d => profile.ecosystemNames.has(d.toLowerCase())) ||
-        (pkg.optional_dependencies || []).some(d => profile.ecosystemNames.has(d.toLowerCase()));
-      const inGameEcosystem =
-        !isIncompatibleWithPreferredGame &&
-        profile.preferredGames.size > 0 && (
-          profile.preferredGames.has(pkgNameLower) ||
-          (pkg.game_support || []).some(gs =>
-            gs?.supports !== false && (
-              (gs?.game?.name && profile.preferredGames.has(gs.game.name.toLowerCase())) ||
-              (gs?.game?.title && profile.preferredGames.has(gs.game.title.toLowerCase()))
-            )
-          ) ||
-          (pkg.dependencies || []).some(d => {
-            const dl = d.toLowerCase();
-            return (
-              (dl.startsWith('mcl_') && (profile.preferredGames.has('mineclonia') || profile.preferredGames.has('voxelibre'))) ||
-              (dl === 'default' && profile.preferredGames.has('minetest_game')) ||
-              (dl.startsWith('nc_') && profile.preferredGames.has('nodecore'))
-            );
-          })
-        );
-      if (inDepEcosystem || inGameEcosystem) {
-        score += inDepEcosystem && inGameEcosystem ? 5 : 3.5;
-      }
-
-      // Package Type Preference boost (up to +3.5% proportional to your mod/game/txp ratio)
-      if (profile.totalTypeWeight > 0) {
-        const typeShare = (profile.typeWeights[pkg.type] || 0) / profile.totalTypeWeight;
-        score += typeShare * 3.5;
-      }
-
-      // 3. Dampen Match % for pure dependency / API / library packages unless the user explicitly favors #library / #api
-      if (isPrimarilyDependencyPackage(pkg)) {
-        const likesLibrary =
-          (profile.tagWeights.get('library') || 0) > 0 || (profile.tagWeights.get('api') || 0) > 0;
-        if (!likesLibrary) {
-          score -= isApiOrLibraryPackage(pkg) ? 14 : 10;
-        }
-      }
-
-      const clamped = Math.min(99, Math.max(64, Math.round(score)));
-      return isIncompatibleWithPreferredGame ? Math.max(64, clamped - 12) : clamped;
-    }
-
-    // 3. Dampen Match % for pure dependency / API / library packages unless the user explicitly favors #library / #api
-    if (isPrimarilyDependencyPackage(pkg)) {
-      const likesLibrary =
-        (profile.tagWeights.get('library') || 0) > 0 || (profile.tagWeights.get('api') || 0) > 0;
-      if (!likesLibrary) {
-        score -= isApiOrLibraryPackage(pkg) ? 14 : 10;
-      }
-    }
-
-    return Math.min(99, Math.max(64, Math.round(score)));
+    return this.swimlanesStore.getMatchScore(pkg);
   }
 
   /**
@@ -10382,234 +8177,18 @@ export class PackageService {
    * and diversity-capped creator affinity.
    */
   getSimilarPackages(pkg: LuantiPackage | null | undefined, limit = 4): LuantiPackage[] {
-    if (!pkg) return [];
-    const catalog = this._packages();
-    if (catalog.length === 0) return [];
-
-    const SYSTEM_TAGS = new Set([
-      'git',
-      'github',
-      'codeberg',
-      'gitlab',
-      'mesehub',
-      'contentdb',
-      'mod',
-      'game',
-      'txp',
-      'modpack'
-    ]);
-    const STOP_WORDS = new Set([
-      'mod',
-      'mods',
-      'game',
-      'games',
-      'luanti',
-      'minetest',
-      'pack',
-      'adds',
-      'with',
-      'from',
-      'that',
-      'this',
-      'your',
-      'into',
-      'more',
-      'some',
-      'very',
-      'simple',
-      'basic'
-    ]);
-
-    const selfId = (pkg.id || `${pkg.author}/${pkg.name}`).toLowerCase();
-    const selfAuthor = (pkg.author || '').toLowerCase();
-    const selfName = (pkg.name || '').toLowerCase();
-    const selfType = pkg.type || 'mod';
-
-    const selfTags = new Set(
-      (pkg.tags || [])
-        .map(t => String(t).toLowerCase().trim())
-        .filter(t => Boolean(t) && !SYSTEM_TAGS.has(t))
-    );
-
-    const selfDeps = new Set(
-      [...(pkg.dependencies || []), ...(pkg.optional_dependencies || []), ...(pkg.provides || [])]
-        .map(d => String(d).toLowerCase().trim())
-        .filter(d => Boolean(d) && d !== 'default')
-    );
-
-    const selfGames = new Set(
-      (pkg.game_support || [])
-        .map(gs => String(gs?.game?.id || gs?.game?.name || '').toLowerCase().trim())
-        .filter(Boolean)
-    );
-
-    const extractTokens = (text: string): string[] =>
-      text
-        .toLowerCase()
-        .replace(/[^a-z0-9_]+/g, ' ')
-        .split(/[_\s]+/)
-        .filter(tok => tok.length >= 4 && !STOP_WORDS.has(tok));
-
-    const selfKeywords = new Set(
-      extractTokens(`${pkg.title || ''} ${pkg.name || ''} ${pkg.short_desc || ''}`)
-    );
-
-    const hideWipDeprecated = this.settingsService.hideWipDeprecated();
-    const hideWarnings = this.settingsService.hideContentWarnings();
-    const scored: Array<{ item: LuantiPackage; score: number; sameAuthor: boolean }> = [];
-
-    for (const cand of catalog) {
-      if (!cand || cand.status === 'delisted' || cand.status === 'flagged') continue;
-      if (this.isPackageDeprecated(cand)) continue;
-      if (this.isOwnedByCurrentUser(cand)) continue;
-      if (hideWipDeprecated && cand.dev_state === 'WIP') continue;
-      if (hideWarnings && Array.isArray(cand.content_warnings) && cand.content_warnings.length > 0) continue;
-      const candId = (cand.id || `${cand.author}/${cand.name}`).toLowerCase();
-      if (candId === selfId) continue;
-      if ((cand.author || '').toLowerCase() === selfAuthor && (cand.name || '').toLowerCase() === selfName) {
-        continue;
-      }
-
-      let score = 0;
-
-      // 1. Package Type Affinity
-      if (cand.type === selfType) {
-        score += 40;
-      } else if (
-        (selfType === 'mod' && cand.type === 'modpack') ||
-        (selfType === 'modpack' && cand.type === 'mod')
-      ) {
-        score += 20;
-      }
-
-      // 2. Shared Content Tags
-      let sharedTagCount = 0;
-      if (selfTags.size > 0 && Array.isArray(cand.tags)) {
-        for (const t of cand.tags) {
-          const clean = String(t).toLowerCase().trim();
-          if (selfTags.has(clean)) {
-            sharedTagCount++;
-          }
-        }
-      }
-      if (sharedTagCount > 0) {
-        score += Math.min(85, sharedTagCount * 25);
-      }
-
-      // 3. Direct & Shared Dependency / Game Ecosystem Affinity
-      const candDeps = [
-        ...(cand.dependencies || []),
-        ...(cand.optional_dependencies || []),
-        ...(cand.provides || [])
-      ].map(d => String(d).toLowerCase().trim());
-
-      const candName = (cand.name || '').toLowerCase();
-      if (candDeps.includes(selfName) || selfDeps.has(candName)) {
-        score += 30;
-      }
-      let sharedDepCount = 0;
-      for (const d of candDeps) {
-        if (d && d !== 'default' && selfDeps.has(d)) {
-          sharedDepCount++;
-        }
-      }
-      if (sharedDepCount > 0) {
-        score += Math.min(45, sharedDepCount * 15);
-      }
-
-      if (selfGames.size > 0 && Array.isArray(cand.game_support)) {
-        for (const gs of cand.game_support) {
-          const gKey = String(gs?.game?.id || gs?.game?.name || '').toLowerCase().trim();
-          if (gKey && selfGames.has(gKey)) {
-            score += 12;
-            break;
-          }
-        }
-      }
-
-      // 4. Title / Name / Short Description Keyword Overlap
-      let sharedKeywordCount = 0;
-      if (selfKeywords.size > 0) {
-        const candTokens = extractTokens(`${cand.title || ''} ${cand.name || ''} ${cand.short_desc || ''}`);
-        const seenCandTok = new Set<string>();
-        for (const tok of candTokens) {
-          if (!seenCandTok.has(tok) && selfKeywords.has(tok)) {
-            seenCandTok.add(tok);
-            sharedKeywordCount++;
-          }
-        }
-      }
-      if (sharedKeywordCount > 0) {
-        score += Math.min(40, sharedKeywordCount * 10);
-      }
-
-      // 5. Same Author / Creator Affinity
-      const sameAuthor = Boolean(selfAuthor && (cand.author || '').toLowerCase() === selfAuthor);
-      if (sameAuthor) {
-        score += 15;
-      }
-
-      // 6. Quality & Popularity Tie-Breaker
-      score += Math.min(12, Math.log10((cand.downloads || 1) + 1) * 2.5) + (cand.score || 0);
-
-      scored.push({ item: cand, score, sameAuthor });
-    }
-
-    scored.sort((a, b) => b.score - a.score || (b.item.downloads || 0) - (a.item.downloads || 0));
-
-    // Select top `limit` packages while capping same-author entries to max 1 if other matches exist
-    const selected: LuantiPackage[] = [];
-    const deferredSameAuthor: LuantiPackage[] = [];
-    let sameAuthorCount = 0;
-
-    for (const entry of scored) {
-      if (selected.length >= limit) break;
-      if (entry.sameAuthor && sameAuthorCount >= 1) {
-        deferredSameAuthor.push(entry.item);
-        continue;
-      }
-      if (entry.sameAuthor) {
-        sameAuthorCount++;
-      }
-      selected.push(entry.item);
-    }
-
-    for (const fallback of deferredSameAuthor) {
-      if (selected.length >= limit) break;
-      selected.push(fallback);
-    }
-
-    return selected;
+    return this.swimlanesStore.getSimilarPackages(pkg, limit);
   }
 
-  private dismissedOverlayUrl: string | null = null;
-  private lastDismissedCatalogUrl: string | null = null;
-  private pendingDismissalReplace = false;
+  private get dismissedOverlayUrl(): string | null { return this.overlayNav.dismissedOverlayUrl; }
+  private set dismissedOverlayUrl(v: string | null) { this.overlayNav.dismissedOverlayUrl = v; }
+  private get lastDismissedCatalogUrl(): string | null { return this.overlayNav.lastDismissedCatalogUrl; }
+  private set lastDismissedCatalogUrl(v: string | null) { this.overlayNav.lastDismissedCatalogUrl = v; }
+  private get pendingDismissalReplace(): boolean { return this.overlayNav.pendingDismissalReplace; }
+  private set pendingDismissalReplace(v: boolean) { this.overlayNav.pendingDismissalReplace = v; }
 
-  /**
-   * Restores a previously dismissed overlay URL onto the current history entry immediately before
-   * pushing a new forward history entry (`nextUrl`). This keeps the full chronological sequence
-   * of visited dialogs/drawers intact in `window.history` when navigating forward, while avoiding
-   * pushing a duplicate catalog entry on top of an overlay when `X` / Escape is pressed.
-   */
   private restoreDismissedOverlayBeforePush(nextUrl: string): boolean {
-    const pendingOverlayUrl = this.dismissedOverlayUrl;
-    this.dismissedOverlayUrl = null;
-    this.lastDismissedCatalogUrl = null;
-    if (!pendingOverlayUrl) {
-      return false;
-    }
-    if (pendingOverlayUrl === nextUrl) {
-      return true;
-    }
-    if (typeof window !== 'undefined' && window.history && typeof window.history.replaceState === 'function') {
-      try {
-        window.history.replaceState(window.history.state, '', pendingOverlayUrl);
-      } catch {
-        // Ignore history state restoration errors
-      }
-    }
-    return false;
+    return this.overlayNav.restoreDismissedOverlayBeforePush(nextUrl);
   }
 
   /**
@@ -10695,7 +8274,7 @@ export class PackageService {
     }
   }
 
-  readonly startInEditTagsMode = signal(false);
+  readonly startInEditTagsMode = this.overlayNav.startInEditTagsMode;
 
   openPackageModal(pkg: LuantiPackage, updateUrl = true, editTags = false): void {
     const resolvedAuthor =

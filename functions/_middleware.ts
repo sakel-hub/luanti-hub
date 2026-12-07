@@ -4,6 +4,7 @@ import {
   INBOUND_TUNNEL_SUBSTRING_PATTERN
 } from '../src/app/core/config/git-providers.config';
 import { serializeSafeJsonLd } from '../src/app/core/domain/safe-json.domain';
+import { escapeHtml } from './api/lib/ssr-html';
 
 interface RateBucket {
   count: number;
@@ -247,14 +248,6 @@ const SECTION_HUB_SEO_MAP: Record<
   }
 };
 
-function escapeHtmlAttr(str: string): string {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
 const SUPPORTED_NON_EN_LOCALES: Record<
   string,
   { ogLocale: string; homeTitle: string; homeDesc: string }
@@ -299,11 +292,11 @@ function resolveNonEnLocale(searchParams: URLSearchParams): string | null {
 function buildHreflangLinksHtml(baseCanonicalUrl: string): string {
   const locales = ['en', 'sk', 'de', 'fr', 'es', 'ru'];
   const lines = [
-    `<link rel="alternate" hreflang="x-default" href="${escapeHtmlAttr(baseCanonicalUrl)}" />`
+    `<link rel="alternate" hreflang="x-default" href="${escapeHtml(baseCanonicalUrl)}" />`
   ];
   for (const loc of locales) {
     const href = loc === 'en' ? baseCanonicalUrl : `${baseCanonicalUrl}?lang=${loc}`;
-    lines.push(`<link rel="alternate" hreflang="${loc}" href="${escapeHtmlAttr(href)}" />`);
+    lines.push(`<link rel="alternate" hreflang="${loc}" href="${escapeHtml(href)}" />`);
   }
   return lines.join('\n    ');
 }
@@ -322,7 +315,7 @@ function replaceHreflangBlock(html: string, baseCanonicalUrl: string): string {
   }
   return html.replace(
     /(<link\s+rel="canonical"[^>]*?>)/i,
-    `$1\n    ${newBlock}`
+    (_match, canonicalTag: string) => `${canonicalTag}\n    ${newBlock}`
   );
 }
 
@@ -330,43 +323,43 @@ function injectHomeLocaleSeoIntoHtml(html: string, locale: string): string {
   const locMeta = SUPPORTED_NON_EN_LOCALES[locale];
   if (!locMeta) return html;
   const canonicalUrl = `https://luantihub.org/?lang=${locale}`;
-  const safeTitle = escapeHtmlAttr(locMeta.homeTitle);
-  const safeDesc = escapeHtmlAttr(locMeta.homeDesc);
+  const safeTitle = escapeHtml(locMeta.homeTitle);
+  const safeDesc = escapeHtml(locMeta.homeDesc);
 
   return html
-    .replace(/<html\s+lang="en"/i, `<html lang="${escapeHtmlAttr(locale)}"`)
-    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace(/<html\s+lang="en"/i, () => `<html lang="${escapeHtml(locale)}"`)
+    .replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${safeTitle}</title>`)
     .replace(
       /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="description" content="${safeDesc}" />`
+      () => `<meta name="description" content="${safeDesc}" />`
     )
     .replace(
       /<link\s+rel="canonical"[^>]*?>/i,
-      `<link rel="canonical" id="canonical-link" href="${canonicalUrl}" />`
+      () => `<link rel="canonical" id="canonical-link" href="${canonicalUrl}" />`
     )
     .replace(
       /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:title" content="${safeTitle}" />`
+      () => `<meta property="og:title" content="${safeTitle}" />`
     )
     .replace(
       /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:description" content="${safeDesc}" />`
+      () => `<meta property="og:description" content="${safeDesc}" />`
     )
     .replace(
       /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:url" content="${canonicalUrl}" />`
+      () => `<meta property="og:url" content="${canonicalUrl}" />`
     )
     .replace(
       /<meta\s+property="og:locale"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:locale" content="${locMeta.ogLocale}" />`
+      () => `<meta property="og:locale" content="${locMeta.ogLocale}" />`
     )
     .replace(
       /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="twitter:title" content="${safeTitle}" />`
+      () => `<meta name="twitter:title" content="${safeTitle}" />`
     )
     .replace(
       /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="twitter:description" content="${safeDesc}" />`
+      () => `<meta name="twitter:description" content="${safeDesc}" />`
     );
 }
 
@@ -379,9 +372,9 @@ function injectSectionSeoIntoHtml(
   const baseCanonicalUrl = `https://luantihub.org${sectionPath}`;
   const canonicalUrl = nonEnLocale ? `${baseCanonicalUrl}?lang=${nonEnLocale}` : baseCanonicalUrl;
   const locMeta = nonEnLocale ? SUPPORTED_NON_EN_LOCALES[nonEnLocale] : null;
-  const safeTitle = escapeHtmlAttr(meta.title);
-  const safeDesc = escapeHtmlAttr(meta.description);
-  const safeBreadcrumb = escapeHtmlAttr(meta.breadcrumbName);
+  const safeTitle = escapeHtml(meta.title);
+  const safeDesc = escapeHtml(meta.description);
+  const safeBreadcrumb = escapeHtml(meta.breadcrumbName);
   const breadcrumbJsonLd = serializeSafeJsonLd({
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
@@ -415,52 +408,52 @@ function injectSectionSeoIntoHtml(
 
   let transformed = html
     .replace(/\s*<script[^>]*id="home-faq-jsonld"[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${safeTitle}</title>`)
     .replace(
       /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="description" content="${safeDesc}" />`
+      () => `<meta name="description" content="${safeDesc}" />`
     )
     .replace(
       /<link\s+rel="canonical"[^>]*?>/i,
-      `<link rel="canonical" id="canonical-link" href="${canonicalUrl}" />`
+      () => `<link rel="canonical" id="canonical-link" href="${canonicalUrl}" />`
     )
     .replace(
       /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:title" content="${safeTitle}" />`
+      () => `<meta property="og:title" content="${safeTitle}" />`
     )
     .replace(
       /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:description" content="${safeDesc}" />`
+      () => `<meta property="og:description" content="${safeDesc}" />`
     )
     .replace(
       /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:url" content="${canonicalUrl}" />`
+      () => `<meta property="og:url" content="${canonicalUrl}" />`
     )
     .replace(
       /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="twitter:title" content="${safeTitle}" />`
+      () => `<meta name="twitter:title" content="${safeTitle}" />`
     )
     .replace(
       /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="twitter:description" content="${safeDesc}" />`
+      () => `<meta name="twitter:description" content="${safeDesc}" />`
     )
     .replace(
       /<h1>[\s\S]*?<\/h1>/i,
-      `<h1>Luanti ${safeBreadcrumb} — ${safeTitle}</h1><p>${safeDesc}</p>`
+      () => `<h1>Luanti ${safeBreadcrumb} — ${safeTitle}</h1><p>${safeDesc}</p>`
     )
     .replace(
       '</head>',
-      `<script type="application/ld+json" id="luanti-pkg-jsonld">${breadcrumbJsonLd}</script></head>`
+      () => `<script type="application/ld+json" id="luanti-pkg-jsonld">${breadcrumbJsonLd}</script></head>`
     );
 
   transformed = replaceHreflangBlock(transformed, baseCanonicalUrl);
 
   if (nonEnLocale && locMeta) {
     transformed = transformed
-      .replace(/<html\s+lang="en"/i, `<html lang="${escapeHtmlAttr(nonEnLocale)}"`)
+      .replace(/<html\s+lang="en"/i, () => `<html lang="${escapeHtml(nonEnLocale)}"`)
       .replace(
         /<meta\s+property="og:locale"\s+content="[^"]*"\s*\/?>/i,
-        `<meta property="og:locale" content="${locMeta.ogLocale}" />`
+        () => `<meta property="og:locale" content="${locMeta.ogLocale}" />`
       );
   }
 

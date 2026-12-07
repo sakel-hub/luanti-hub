@@ -1,0 +1,1730 @@
+@if (package) {
+  <div
+    (click)="onBackdropClick($event)"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-package-title"
+    class="z-50 flex items-center justify-center p-0 sm:p-4 overflow-y-auto luanti-modal-backdrop">
+
+    <div
+      appOverlayFocus
+      (click)="$event.stopPropagation()"
+      class="relative w-full max-w-5xl xl:max-w-[1120px] max-h-screen sm:max-h-[94vh] glass-modal rounded-none sm:rounded-3xl overflow-hidden flex flex-col luanti-dialog-panel my-auto focus:outline-none">
+
+      <div
+        #modalScrollContainer
+        class="overflow-y-auto flex-1 flex flex-col luanti-modal-scroll">
+
+        <!-- Admin-Only Package Moderation Bar (Delist, Restore & Safe Permanent Removal) -->
+        @if (authService.isAdmin()) {
+          <div
+            [class]="isPackageDelisted() ? 'bg-amber-950/85 border-amber-500/30 text-amber-200' : 'bg-rose-950/85 border-rose-500/30 text-rose-200'"
+            class="px-5 py-2.5 border-b flex flex-col gap-2 text-xs flex-shrink-0">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div class="flex items-center gap-2 font-bold">
+                <svg lucideShieldAlert class="w-4 h-4 flex-shrink-0" [class]="isPackageDelisted() ? 'text-amber-400' : 'text-rose-400'"></svg>
+                <span>{{ 'modal.adminModeration' | translate }}</span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                @if (isPackageDelisted()) {
+                  <button
+                    type="button"
+                    (click)="onKillSwitch('restore')"
+                    [disabled]="isModerating()"
+                    class="px-3.5 py-1.5 rounded-xl glass-btn-emerald disabled:opacity-50 font-black text-[11px] transition cursor-pointer">
+                    {{ 'modal.killSwitchRestore' | translate }}
+                  </button>
+                } @else {
+                  <button
+                    type="button"
+                    (click)="onKillSwitch('delist')"
+                    [disabled]="isModerating()"
+                    class="px-3.5 py-1.5 rounded-xl glass-btn-rose disabled:opacity-50 font-black text-[11px] transition cursor-pointer">
+                    {{ 'modal.killSwitchDelist' | translate }}
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+        }
+
+      <!-- Top Banner Hero (True 16:9 Widescreen Aspect Ratio for HD Screenshots, Netflix-Matched Proportions) -->
+      <div class="relative w-full aspect-video min-h-[260px] sm:min-h-[380px] lg:min-h-[480px] max-h-[630px] bg-slate-950 flex-shrink-0 overflow-hidden">
+        <img
+          [src]="modalHeaderBannerUrl"
+          [fallbackThumbnail]="fallbackBannerThumbnail"
+          (load)="onScreenshotLoad($event)"
+          (error)="onScreenshotError(undefined, $event)"
+          appImgFallback
+          [alt]="package.title"
+          decoding="async"
+          class="w-full h-full object-cover object-center"
+        />
+        <div class="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/30 to-transparent w-full sm:w-2/3"></div>
+        <div class="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/20 to-transparent"></div>
+
+        <!-- Floating Frosted Glass Close Button (Top Right) -->
+        <button
+          type="button"
+          (click)="packageService.closePackageModal()"
+          [attr.aria-label]="'modal.close' | translate"
+          [appTooltip]="'modal.close' | translate"
+          class="absolute top-4 right-4 p-2 rounded-xl glass-btn text-slate-200 hover:text-white flex items-center justify-center transition hover:scale-105 active:scale-95 z-30 cursor-pointer">
+          <svg lucideX class="w-4 h-4 sm:w-5 sm:h-5"></svg>
+        </button>
+
+        <!-- Foreground Hero Content & Actions -->
+        <div class="absolute bottom-5 left-5 sm:left-8 right-5 sm:right-8 flex flex-col justify-end gap-3 z-20">
+
+          <!-- Badges -->
+          <app-package-badges
+            data-testid="modal-header-badges"
+            [package]="effectivePackage"
+            [showFeatured]="true">
+          </app-package-badges>
+
+          <!-- Title -->
+          <h1 id="modal-package-title" class="text-2xl sm:text-4xl lg:text-5xl font-black text-white drop-shadow-2xl">
+            {{ packageService.getLocalizedPackageText(package).title || package.title }}
+          </h1>
+
+          <!-- Action Buttons Row -->
+          <div class="flex items-center gap-2.5 sm:gap-3 pt-1 flex-wrap">
+            <!-- Primary Direct ZIP Download Button with File Size -->
+            <button
+              type="button"
+              data-testid="modal-download-zip-btn"
+              (click)="onDownloadClick()"
+              [appTooltip]="(isGitSubmittedPackage() ? 'modal.downloadSecurityTooltipGit' : 'modal.downloadSecurityTooltipContentDb') | translate"
+              class="h-10 sm:h-11 px-5 sm:px-7 rounded-xl glass-btn-primary text-white font-black text-xs sm:text-sm flex items-center gap-2 hover:scale-[1.03] transition whitespace-nowrap cursor-pointer">
+              <svg lucideDownload class="w-4 h-4 text-sky-300 flex-shrink-0"></svg>
+              <span>{{ 'modal.downloadZip' | translate }}</span>
+              @if (package.file_size) {
+                <span class="text-slate-200 font-bold text-xs">({{ package.file_size }})</span>
+              }
+            </button>
+
+            <!-- In-Game Setup Guide Button -->
+            <button
+              type="button"
+              (click)="openSetupModal()"
+              [appTooltip]="'modal.setupGuideTooltip' | translate"
+              class="h-10 sm:h-11 px-4 sm:px-5 rounded-xl glass-btn text-slate-100 hover:text-white font-semibold text-xs sm:text-sm flex items-center gap-2 transition hover:scale-[1.03] whitespace-nowrap cursor-pointer">
+              <svg lucideTerminal class="w-4 h-4 text-sky-400 flex-shrink-0"></svg>
+              <span>{{ 'modal.setupGuide' | translate }}</span>
+            </button>
+
+            <!-- Add to Favorites / My List Button -->
+            <button
+              type="button"
+              (click)="onFavoriteClick()"
+              [appTooltip]="settingsService.isFavorite(package.id) ? ('card.unfavoriteTooltip' | translate) : ('card.favoriteTooltip' | translate)"
+              [attr.aria-label]="settingsService.isFavorite(package.id) ? ('card.unfavoriteTooltip' | translate) : ('card.favoriteTooltip' | translate)"
+              [class]="settingsService.isFavorite(package.id)
+                ? 'w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-icon-btn-rose-active text-rose-300 hover:text-rose-200 flex items-center justify-center transition hover:scale-105 cursor-pointer'
+                : 'w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-icon-btn-rose text-rose-200/90 hover:text-rose-300 flex items-center justify-center transition hover:scale-105 cursor-pointer'">
+              <svg
+                lucideHeart
+                [class]="settingsService.isFavorite(package.id) ? 'w-4 h-4 fill-rose-500 text-rose-400 transition-colors' : 'w-4 h-4 transition-colors'"
+                [style.fill]="settingsService.isFavorite(package.id) ? '#f43f5e' : 'none'"
+                [color]="settingsService.isFavorite(package.id) ? '#fb7185' : 'currentColor'">
+              </svg>
+            </button>
+
+            <!-- Share Button -->
+            <button
+              type="button"
+              (click)="pwaService.sharePackage(package.title, package.short_desc, shareUrl)"
+              [appTooltip]="'modal.shareTooltip' | translate"
+              [attr.aria-label]="'modal.shareTooltip' | translate"
+              class="w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-icon-btn-sky text-sky-200/90 hover:text-sky-300 flex items-center justify-center transition hover:scale-105 cursor-pointer">
+              <svg lucideShare2 class="w-4 h-4"></svg>
+            </button>
+
+            <!-- Report / Flag Button (Hidden for the package's own author) -->
+            @if (!isPackageAuthor()) {
+              <button
+                type="button"
+                data-testid="modal-report-package-btn"
+                (click)="toggleReportForm()"
+                [appTooltip]="'modal.reportSecurityTooltip' | translate"
+                [attr.aria-label]="'modal.reportPackage' | translate"
+                [class]="isReportOpen()
+                  ? 'w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-icon-btn-amber-active text-amber-300 flex items-center justify-center transition hover:scale-105 cursor-pointer'
+                  : 'w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-icon-btn-amber text-amber-200/90 hover:text-amber-300 flex items-center justify-center transition hover:scale-105 cursor-pointer'">
+                <svg lucideFlag class="w-4 h-4"></svg>
+              </button>
+            }
+
+            <!-- Package Analytics Button (Public, matching ContentDB) -->
+            <button
+              type="button"
+              (click)="onOpenPackageAnalytics()"
+              [appTooltip]="'modal.viewAnalyticsTooltip' | translate"
+              [attr.aria-label]="'modal.viewAnalyticsTooltip' | translate"
+              class="w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-icon-btn-sky text-sky-200/90 hover:text-sky-300 flex items-center justify-center transition hover:scale-105 cursor-pointer">
+              <svg lucideTrendingUp class="w-4 h-4"></svg>
+            </button>
+
+            <!-- Author / Admin Delete Git Package Button (With Confirmation Prompt) -->
+            @if (canModerate() && isGitSubmittedPackage()) {
+              <button
+                type="button"
+                (click)="toggleConfirmRemove()"
+                [disabled]="isModerating()"
+                appTooltip="Remove Package"
+                aria-label="Remove Package"
+                [class]="isConfirmingRemove()
+                  ? 'w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-icon-btn-rose-active text-white flex items-center justify-center transition hover:scale-105 cursor-pointer disabled:opacity-50'
+                  : 'w-10 sm:w-11 h-10 sm:h-11 rounded-full glass-btn-rose text-rose-200 hover:text-white flex items-center justify-center transition hover:scale-105 cursor-pointer disabled:opacity-50'">
+                <svg lucideTrash2 class="w-4 h-4"></svg>
+              </button>
+            }
+          </div>
+
+        </div>
+
+      </div>
+
+      <!-- Inline Package Removal Confirmation Banner (Prevent Accidental Removals) -->
+      @if (isConfirmingRemove()) {
+        <div class="mx-5 sm:mx-8 mt-5 p-4 rounded-2xl bg-rose-950/60 border border-rose-500/35 flex items-center justify-between gap-3 flex-wrap text-xs luanti-tab-enter">
+          <div class="flex items-center gap-2 text-rose-200 font-semibold">
+            <svg lucideTrash2 class="w-4 h-4 text-rose-400 flex-shrink-0"></svg>
+            <span>
+              Permanently remove <strong class="text-white font-mono">{{ package.author }}/{{ package.name }}</strong> from Luanti Hub?
+            </span>
+          </div>
+          <div class="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              (click)="isConfirmingRemove.set(false)"
+              [disabled]="isModerating()"
+              class="px-3 py-1.5 rounded-xl glass-btn text-slate-300 hover:text-white font-semibold cursor-pointer">
+              {{ 'profile.cancel' | translate }}
+            </button>
+            <button
+              type="button"
+              (click)="onKillSwitch('remove')"
+              [disabled]="isModerating()"
+              class="px-3.5 py-1.5 rounded-xl glass-btn-rose font-black text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
+              <svg lucideTrash2 class="w-3.5 h-3.5"></svg>
+              <span>Confirm Permanent Removal</span>
+            </button>
+          </div>
+        </div>
+      }
+
+      <!-- Inline Community Report Form -->
+      @if (isReportOpen() && !isPackageAuthor()) {
+        <form (ngSubmit)="onSubmitReport()" class="mx-5 sm:mx-8 mt-5 p-4 rounded-2xl bg-rose-950/55 border border-rose-500/30 space-y-3 text-xs luanti-tab-enter">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-rose-300 flex items-center gap-1.5">
+              <svg lucideFlag class="w-4 h-4 text-rose-400"></svg>
+              <span>{{ 'modal.reportPackage' | translate }}</span>
+            </h3>
+            <button type="button" (click)="isReportOpen.set(false)" class="text-slate-400 hover:text-white cursor-pointer">
+              <svg lucideX class="w-4 h-4"></svg>
+            </button>
+          </div>
+
+          <div class="p-2.5 rounded-xl bg-slate-950/60 border border-emerald-400/25 flex items-start gap-2 text-[11px] text-slate-300 leading-relaxed">
+            <svg lucideShieldCheck class="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5"></svg>
+            <span>{{ 'modal.reportConfidentialNotice' | translate }}</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-300 mb-1">{{ 'modal.reportReason' | translate }}</label>
+              <select
+                [(ngModel)]="reportReason"
+                name="reportReason"
+                class="w-full glass-input rounded-lg px-3 py-2 text-xs text-white focus:outline-none">
+                <option value="dmca" class="bg-slate-900">DMCA / Copyright Violation</option>
+                <option value="malware" class="bg-slate-900">Malicious Code / Sandbox Escape</option>
+                <option value="broken" class="bg-slate-900">Broken Archive / Missing mod.conf</option>
+                <option value="inappropriate" class="bg-slate-900">Inappropriate Content</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-300 mb-1">{{ 'modal.reportDetails' | translate }}</label>
+              <input
+                type="text"
+                [(ngModel)]="reportDetails"
+                name="reportDetails"
+                required
+                placeholder="Provide URL or evidence details..."
+                class="w-full glass-input rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-2">
+            <button
+              type="submit"
+              [disabled]="isReporting() || !reportDetails.trim()"
+              class="px-4 py-1.5 rounded-lg glass-btn-rose disabled:opacity-50 font-bold text-xs transition cursor-pointer">
+              {{ 'modal.reportSubmit' | translate }}
+            </button>
+          </div>
+        </form>
+      }
+
+      <!-- 2-Column Details Body -->
+      <div class="p-6 sm:p-8 lg:p-10 pb-16 sm:pb-20 lg:pb-20 space-y-7">
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-10">
+
+          <!-- Left Column: Screenshots, Synopsis, Dependencies, Collapsible README & 1-Click Setup -->
+          <div class="lg:col-span-2 space-y-6">
+
+            <!-- Metrics Bar -->
+            <div class="flex items-center gap-3 text-xs sm:text-sm flex-wrap">
+              <span
+                class="text-emerald-400 font-bold cursor-help"
+                [appTooltip]="'card.matchTooltip' | translate">
+                {{ packageService.getMatchScore(package) }}% {{ 'card.match' | translate }}
+              </span>
+              @if (devStateBadge(); as devBadge) {
+                <span
+                  [class]="devBadge.classes"
+                  class="px-2 py-0.5 rounded font-semibold text-xs border">
+                  {{ devBadge.label }}
+                </span>
+              }
+              @if (package.min_minetest_version || package.max_minetest_version) {
+                <span class="text-slate-300 font-mono px-2 py-0.5 rounded glass-pill text-xs">
+                  @if (package.min_minetest_version && package.max_minetest_version && package.min_minetest_version !== package.max_minetest_version) {
+                    Luanti {{ package.min_minetest_version }} – {{ package.max_minetest_version }}
+                  } @else {
+                    Luanti {{ package.min_minetest_version || package.max_minetest_version }}+
+                  }
+                </span>
+              }
+              @if (package.license || package.media_license) {
+                <span class="text-slate-300 font-mono uppercase px-2 py-0.5 rounded glass-pill text-xs">
+                  License: {{ package.license || package.media_license }}
+                </span>
+              } @else if (isHydratingDetails()) {
+                <span class="w-24 h-5 rounded glass-pill skeleton-shimmer inline-block" aria-hidden="true"></span>
+              }
+              @if (package.file_size) {
+                <span class="text-sky-300 font-mono px-2 py-0.5 rounded glass-pill text-xs">
+                  {{ package.file_size }}
+                </span>
+              }
+              @if (topRank(); as rank) {
+                <span class="text-rose-300 font-semibold bg-rose-500/20 border border-rose-400/30 px-2.5 py-0.5 rounded-full text-[11px] flex items-center gap-1">
+                  <span class="inline-block w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+                  #{{ rank }} in Top 10 ({{ packageService.getTop10TimeframeForPackage(package) === 'today' ? ('carousel.top10Today' | translate) : ('carousel.top10Week' | translate) }})
+                </span>
+              }
+            </div>
+
+            <!-- LuantiHub-First Author Metadata & Tags Editor (Placed above Screenshots & Media for wider layout) -->
+            @if (canModerate()) {
+              <div>
+                @if (!isEditingTags()) {
+                  <button
+                    type="button"
+                    (click)="openEditTags()"
+                    class="text-xs font-semibold text-sky-400 hover:text-sky-300 flex items-center gap-1.5 transition cursor-pointer">
+                    <svg lucideTag class="w-3.5 h-3.5"></svg>
+                    <span>Edit Metadata &amp; Tags</span>
+                  </button>
+                } @else {
+                  <div class="p-4 sm:p-5 rounded-2xl bg-slate-950/90 border border-sky-500/30 space-y-4 text-xs luanti-tab-enter">
+                    <div class="flex items-center justify-between border-b border-white/10 pb-2.5">
+                      <h3 class="font-bold text-sky-300 flex items-center gap-1.5 text-xs uppercase tracking-wider">
+                        <svg lucideTag class="w-3.5 h-3.5 text-sky-400"></svg>
+                        <span>Edit Metadata &amp; Tags</span>
+                      </h3>
+                      <button
+                        type="button"
+                        (click)="cancelEditTags()"
+                        class="text-slate-400 hover:text-white transition cursor-pointer">
+                        <svg lucideX class="w-4 h-4"></svg>
+                      </button>
+                    </div>
+
+                    <!-- 1. Tags (Badge Tags: 100% Organic Code) -->
+                    <div class="space-y-1.5">
+                      <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                        {{ 'modal.badgeTagsLabel' | translate }}
+                      </span>
+                      <div class="flex flex-wrap gap-1.5">
+                        @for (bt of packageService.availableBadgeTags(); track bt.name) {
+                          <button
+                            type="button"
+                            data-testid="edit-badge-tag-organic"
+                            (click)="toggleEditableBadgeTag(bt.name)"
+                            [appTooltip]="'card.organicCodeTooltip' | translate"
+                            [appTooltipTap]="true"
+                            [class]="isEditableBadgeTagSelected(bt.name)
+                              ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/60 shadow-sm'
+                              : 'glass-pill text-slate-300 hover:text-white'"
+                            class="px-3 py-1 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer">
+                            <svg lucideLeaf class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0"></svg>
+                            <span>{{ 'card.organicCodeLabel' | translate }}</span>
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    <!-- 1b. Category & Genre Tags (up to 5) -->
+                    <div class="pt-3 border-t border-white/10 space-y-1.5">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-semibold text-sky-300">
+                          Select Tags ({{ editableTags().length }}/5)
+                        </span>
+                        <button
+                          type="button"
+                          (click)="editableTags.set([])"
+                          class="text-[10px] text-slate-400 hover:text-white transition cursor-pointer">
+                          Clear
+                        </button>
+                      </div>
+                      <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
+                        @for (t of packageService.selectableGenreTags(); track t.name) {
+                          <button
+                            type="button"
+                            (click)="toggleEditableTag(t.name)"
+                            [class]="isEditableTagSelected(t.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/60' : 'glass-pill text-slate-300 hover:text-white'"
+                            class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer">
+                            #{{ t.title }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    <!-- 2. Development Status & Engine Versions -->
+                    <div class="pt-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                          Development Status
+                        </label>
+                        <select
+                          [ngModel]="editableDevState()"
+                          (ngModelChange)="editableDevState.set($event)"
+                          class="w-full glass-input rounded-lg px-2.5 py-1.5 text-[11px] text-white focus:outline-none">
+                          <option value="" class="bg-slate-900">Auto / Default</option>
+                          @for (ds of packageService.availableDevStates(); track ds.code) {
+                            <option [value]="ds.code" class="bg-slate-900">{{ ds.label }}</option>
+                          }
+                        </select>
+                      </div>
+
+                      <div>
+                        <label class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                          Min Engine
+                        </label>
+                        <select
+                          [ngModel]="editableMinEngineVersion()"
+                          (ngModelChange)="editableMinEngineVersion.set($event)"
+                          class="w-full glass-input rounded-lg px-2.5 py-1.5 text-[11px] text-white focus:outline-none">
+                          <option value="" class="bg-slate-900">Any</option>
+                          @for (ev of packageService.availableEngineVersions(); track ev.name) {
+                            <option [value]="ev.name" class="bg-slate-900">{{ ev.label }}</option>
+                          }
+                        </select>
+                      </div>
+
+                      <div>
+                        <label class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                          Max Engine
+                        </label>
+                        <select
+                          [ngModel]="editableMaxEngineVersion()"
+                          (ngModelChange)="editableMaxEngineVersion.set($event)"
+                          class="w-full glass-input rounded-lg px-2.5 py-1.5 text-[11px] text-white focus:outline-none">
+                          <option value="" class="bg-slate-900">Latest</option>
+                          @for (ev of packageService.availableEngineVersions(); track ev.name) {
+                            <option [value]="ev.name" class="bg-slate-900">{{ ev.label }}</option>
+                          }
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- 2b. Licenses (SPDX Code & Media License + Live Git Re-sync) -->
+                    <div class="pt-3 border-t border-white/10 space-y-2.5">
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            for="edit-code-license"
+                            class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                            {{ 'modal.codeLicenseLabel' | translate }}
+                          </label>
+                          <input
+                            id="edit-code-license"
+                            data-testid="edit-code-license"
+                            type="text"
+                            [ngModel]="editableLicense()"
+                            (ngModelChange)="editableLicense.set($event)"
+                            [placeholder]="'modal.licenseSpdxPlaceholder' | translate"
+                            class="w-full glass-input rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:outline-none" />
+                        </div>
+                        <div>
+                          <label
+                            for="edit-media-license"
+                            class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                            {{ 'modal.mediaLicenseLabel' | translate }}
+                          </label>
+                          <input
+                            id="edit-media-license"
+                            data-testid="edit-media-license"
+                            type="text"
+                            [ngModel]="editableMediaLicense()"
+                            (ngModelChange)="editableMediaLicense.set($event)"
+                            [placeholder]="'modal.licenseSpdxPlaceholder' | translate"
+                            class="w-full glass-input rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:outline-none" />
+                        </div>
+                      </div>
+                      @if (hasValidGitRepo) {
+                        <div class="flex items-center justify-end">
+                          <button
+                            type="button"
+                            data-testid="btn-resync-from-git"
+                            (click)="onResyncFromGit()"
+                            [disabled]="isResyncingGit() || isSavingTags()"
+                            class="px-3 py-1.5 rounded-lg glass-pill hover:border-sky-400/50 text-sky-300 hover:text-white disabled:opacity-50 font-semibold text-[11px] flex items-center gap-1.5 transition cursor-pointer">
+                            <svg
+                              lucideRefreshCw
+                              [class]="isResyncingGit() ? 'w-3 h-3 text-sky-400 animate-spin' : 'w-3 h-3 text-sky-400'">
+                            </svg>
+                            <span>{{ (isResyncingGit() ? 'modal.resyncingFromGit' : 'modal.resyncFromGit') | translate }}</span>
+                          </button>
+                        </div>
+                      }
+                    </div>
+
+                    <!-- 3. Game Support (Universal + Compatible / Incompatible Games) -->
+                    <div class="pt-3 border-t border-white/10 space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                          Game Support (Click to cycle ✓ / ✕)
+                        </span>
+                        <label class="inline-flex items-center gap-1.5 text-[10px] text-emerald-300 font-semibold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            [checked]="editableSupportsAllGames()"
+                            (change)="editableSupportsAllGames.set(!editableSupportsAllGames())"
+                            class="rounded border-white/20 bg-slate-900 text-emerald-500" />
+                          <span>All Games</span>
+                        </label>
+                      </div>
+                      <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
+                        @for (g of packageService.availableGames(); track g.name) {
+                          <button
+                            type="button"
+                            (click)="cycleEditableGameSupport(g)"
+                            [class]="getEditableGameState(g.name) === 'compatible'
+                              ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/60'
+                              : getEditableGameState(g.name) === 'incompatible'
+                                ? 'bg-rose-500/25 text-rose-300 border-rose-400/60'
+                                : 'glass-pill text-slate-400 hover:text-white'"
+                            class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer">
+                            @if (getEditableGameState(g.name) === 'compatible') { ✓ }
+                            @if (getEditableGameState(g.name) === 'incompatible') { ✕ }
+                            {{ g.title }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    <!-- 4. Content Warnings -->
+                    <div class="pt-3 border-t border-white/10 space-y-2">
+                      <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                        Content Warnings
+                      </span>
+                      <div class="flex flex-wrap gap-1.5">
+                        @for (cw of packageService.availableContentWarnings(); track cw.name) {
+                          <button
+                            type="button"
+                            (click)="toggleEditableContentWarning(cw.name)"
+                            [class]="isEditableContentWarningSelected(cw.name) ? 'bg-amber-500/25 text-amber-300 border-amber-400/60' : 'glass-pill text-slate-400 hover:text-white'"
+                            class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer">
+                            {{ cw.title }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    <!-- 5. Multi-Language Translations (Title & Short Description) -->
+                    <div class="pt-3 border-t border-white/10 space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                          Localized Text
+                        </span>
+                        <select
+                          [ngModel]="editableTranslationLang()"
+                          (ngModelChange)="onChangeEditableTranslationLang($event)"
+                          class="glass-input rounded px-2 py-1 text-[11px] text-white focus:outline-none">
+                          <option value="de" class="bg-slate-900">Deutsch (de)</option>
+                          <option value="fr" class="bg-slate-900">Français (fr)</option>
+                          <option value="es" class="bg-slate-900">Español (es)</option>
+                          <option value="it" class="bg-slate-900">Italiano (it)</option>
+                          <option value="pt" class="bg-slate-900">Português (pt)</option>
+                          <option value="pl" class="bg-slate-900">Polski (pl)</option>
+                          <option value="ru" class="bg-slate-900">Русский (ru)</option>
+                          <option value="uk" class="bg-slate-900">Українська (uk)</option>
+                          <option value="sk" class="bg-slate-900">Slovenčina (sk)</option>
+                          <option value="cs" class="bg-slate-900">Čeština (cs)</option>
+                          <option value="ja" class="bg-slate-900">日本語 (ja)</option>
+                          <option value="zh_CN" class="bg-slate-900">中文 (zh_CN)</option>
+                        </select>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="text"
+                          [ngModel]="editableTranslatedTitle()"
+                          (ngModelChange)="editableTranslatedTitle.set($event)"
+                          [placeholder]="'Localized title (' + editableTranslationLang() + ')...'"
+                          class="w-full glass-input rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:outline-none" />
+                        <input
+                          type="text"
+                          [ngModel]="editableTranslatedShortDesc()"
+                          (ngModelChange)="editableTranslatedShortDesc.set($event)"
+                          [placeholder]="'Localized summary (' + editableTranslationLang() + ')...'"
+                          class="w-full glass-input rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:outline-none" />
+                      </div>
+                    </div>
+
+                    <div class="flex items-center justify-end gap-2 pt-3 border-t border-white/10">
+                      <button
+                        type="button"
+                        (click)="cancelEditTags()"
+                        class="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-white transition cursor-pointer">
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        [disabled]="isSavingTags()"
+                        (click)="onSaveTags()"
+                        class="px-3.5 py-1.5 rounded-lg glass-btn-sky text-white font-bold text-[11px] disabled:opacity-50 transition cursor-pointer">
+                        {{ isSavingTags() ? 'Saving...' : 'Save Metadata' }}
+                      </button>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+
+            <!-- Media & Screenshots Carousel (Placed above Description, with Skeleton Preloader) -->
+            @if (mediaSlides().length > 0) {
+              <div class="space-y-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <svg lucideImage class="w-3.5 h-3.5 text-sky-400"></svg>
+                    <span>{{ 'modal.screenshots' | translate }} ({{ mediaSlides().length }})</span>
+                  </h3>
+                </div>
+
+                <div
+                  (keydown.arrowleft)="prevMediaSlide($event)"
+                  (keydown.arrowright)="nextMediaSlide($event)"
+                  (touchstart)="onMediaTouchStart($event)"
+                  (touchend)="onMediaTouchEnd($event)"
+                  tabindex="0"
+                  role="region"
+                  aria-roledescription="carousel"
+                  [attr.aria-label]="package.title + ' media gallery'"
+                  class="relative w-full aspect-video rounded-2xl overflow-hidden select-none bg-slate-950 border border-white/10 shadow-xl focus:outline-none focus:ring-2 focus:ring-sky-500/50">
+
+                  <!-- Hardware-Accelerated Horizontal Slide Track (Matching HeroBillboardComponent) -->
+                  <div
+                    class="flex w-full h-full transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+                    [style.transform]="'translate3d(-' + (mediaCarouselIndex() * 100) + '%, 0, 0)'">
+                    @for (slide of mediaSlides(); track slide.url; let idx = $index) {
+                      <div
+                        class="w-full h-full flex-shrink-0 relative overflow-hidden bg-slate-950"
+                        [attr.aria-hidden]="idx !== mediaCarouselIndex()"
+                        [attr.inert]="idx !== mediaCarouselIndex() ? '' : null">
+                        @if (slide.type === 'video') {
+                          @if (isVideoPlaying() && idx === mediaCarouselIndex()) {
+                            @if (isDirectVideoUrl(slide.url)) {
+                              <video
+                                [src]="slide.url"
+                                [poster]="slide.thumbnail"
+                                controls
+                                autoplay
+                                playsinline
+                                class="w-full h-full object-contain bg-black">
+                              </video>
+                            } @else if (safeVideoEmbedUrl(); as embedUrl) {
+                              <iframe
+                                [src]="embedUrl"
+                                [title]="package.title + ' video'"
+                                sandbox="allow-scripts allow-same-origin allow-presentation"
+                                referrerpolicy="strict-origin-when-cross-origin"
+                                class="w-full h-full border-0 bg-black"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                allowfullscreen>
+                              </iframe>
+                            }
+                          } @else {
+                            <div
+                              (click)="playModalVideo()"
+                              class="relative w-full h-full cursor-pointer group">
+                              <img
+                                [src]="slide.thumbnail"
+                                [fallbackThumbnail]="package.thumbnail"
+                                appImgFallback
+                                [alt]="package.title + ' video preview'"
+                                decoding="async"
+                                class="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                              />
+                              <div class="absolute inset-0 bg-slate-950/35 group-hover:bg-slate-950/20 transition-colors flex items-center justify-center">
+                                <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl glass-btn text-slate-100 group-hover:text-white flex items-center justify-center shadow-2xl group-hover:scale-105 active:scale-95 transition-all duration-300">
+                                  <svg lucidePlay class="w-6 h-6 sm:w-7 sm:h-7 ml-0.5 text-sky-300 group-hover:text-white fill-current transition-colors"></svg>
+                                </div>
+                              </div>
+                              <span class="absolute top-3 left-3 px-3 py-1.5 rounded-xl glass-btn text-[10px] font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5 pointer-events-none">
+                                <svg lucidePlay class="w-3 h-3 text-sky-400 fill-current"></svg>
+                                <span>{{ 'modal.videoPreview' | translate }}</span>
+                              </span>
+                              <button
+                                type="button"
+                                (click)="enlargeModalVideo($event)"
+                                [appTooltip]="'card.enlargeVideo' | translate"
+                                [attr.aria-label]="'card.enlargeVideo' | translate"
+                                class="absolute top-3 right-3 p-2 rounded-xl glass-btn text-slate-200 hover:text-white opacity-85 group-hover:opacity-100 transition cursor-pointer z-20">
+                                <svg lucideMaximize2 class="w-4 h-4"></svg>
+                              </button>
+                            </div>
+                          }
+                        } @else {
+                          <div
+                            (click)="openLightbox(slide.url)"
+                            class="relative w-full h-full cursor-zoom-in group">
+                            <img
+                              [src]="getSlideDisplayUrl(slide.url)"
+                              (load)="onScreenshotLoad($event, slide.url)"
+                              (error)="onScreenshotError(slide.url)"
+                              [alt]="package.title + ' screenshot ' + (idx + 1)"
+                              [attr.loading]="idx === mediaCarouselIndex() ? 'eager' : 'lazy'"
+                              decoding="async"
+                              class="w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-500"
+                            />
+                            <button
+                              type="button"
+                              (click)="openLightbox(slide.url, $event)"
+                              [appTooltip]="'modal.enlargeImage' | translate"
+                              [attr.aria-label]="'modal.enlargeImage' | translate"
+                              class="absolute top-3 right-3 p-2 rounded-xl glass-btn text-slate-200 hover:text-white opacity-85 group-hover:opacity-100 transition cursor-pointer z-20">
+                              <svg lucideMaximize2 class="w-4 h-4"></svg>
+                            </button>
+                            @if (slide.caption) {
+                              <div class="absolute bottom-11 left-3 right-3 sm:right-auto sm:max-w-[75%] px-3 py-1 rounded-xl bg-slate-950/80 backdrop-blur-md border border-white/10 text-[11px] font-medium text-slate-200 truncate pointer-events-none z-20">
+                                {{ slide.caption }}
+                              </div>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+
+                  @if (mediaSlides().length > 1) {
+                    <!-- Carousel Navigation Controls (Matching HeroBillboardComponent) -->
+                    <div class="absolute bottom-3 right-4 z-30 pointer-events-auto flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        (click)="prevMediaSlide($event)"
+                        [appTooltip]="'hero.prevSlide' | translate"
+                        aria-label="Previous slide"
+                        class="p-2 rounded-xl glass-btn text-slate-200 hover:text-white transition hover:scale-105 active:scale-95 cursor-pointer">
+                        <svg lucideChevronLeft class="w-4 h-4"></svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        (click)="nextMediaSlide($event)"
+                        [appTooltip]="'hero.nextSlide' | translate"
+                        aria-label="Next slide"
+                        class="p-2 rounded-xl glass-btn text-slate-200 hover:text-white transition hover:scale-105 active:scale-95 cursor-pointer">
+                        <svg lucideChevronRight class="w-4 h-4"></svg>
+                      </button>
+                    </div>
+
+                    <!-- Frosted Pill Indicator Dock (Sliding 9-Dot Window with Tapered Edge Dots for Large Galleries) -->
+                    <div class="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-full glass-pill max-w-[calc(100%-7.5rem)]">
+                      @for (dot of visibleMediaDots(); track dot.index) {
+                        <button
+                          type="button"
+                          (click)="goToMediaSlide(dot.index, $event)"
+                          [attr.aria-label]="'Go to media slide ' + (dot.index + 1)"
+                          class="rounded-full transition-all duration-300 ease-out overflow-hidden flex-shrink-0 cursor-pointer"
+                          [class.w-6]="dot.index === mediaCarouselIndex()"
+                          [class.bg-sky-400]="dot.index === mediaCarouselIndex()"
+                          [class.shadow-\[0_0_8px_rgba\(56\,189\,248\,0\.6\)\]]="dot.index === mediaCarouselIndex()"
+                          [class.w-2]="dot.index !== mediaCarouselIndex() && dot.edgeScale === 'normal'"
+                          [class.bg-white/40]="dot.index !== mediaCarouselIndex() && dot.edgeScale === 'normal'"
+                          [class.w-1.5]="dot.index !== mediaCarouselIndex() && dot.edgeScale === 'sm'"
+                          [class.bg-white/25]="dot.index !== mediaCarouselIndex() && dot.edgeScale === 'sm'"
+                          [class.w-1]="dot.index !== mediaCarouselIndex() && dot.edgeScale === 'xs'"
+                          [class.bg-white/15]="dot.index !== mediaCarouselIndex() && dot.edgeScale === 'xs'"
+                          [class.h-1.5]="dot.index === mediaCarouselIndex() || dot.edgeScale !== 'xs'"
+                          [class.h-1]="dot.index !== mediaCarouselIndex() && dot.edgeScale === 'xs'"
+                          [class.hover:bg-white/60]="dot.index !== mediaCarouselIndex()">
+                        </button>
+                      }
+                      @if (mediaSlides().length > MAX_VISIBLE_DOTS) {
+                        <span class="pl-1 ml-0.5 border-l border-white/15 text-[10px] font-mono font-semibold text-slate-300 leading-none whitespace-nowrap select-none">
+                          {{ mediaCarouselIndex() + 1 }}/{{ mediaSlides().length }}
+                        </span>
+                      }
+                    </div>
+                  }
+                </div>
+
+                @if (mediaSlides().length > 1) {
+                  <div
+                    #mediaThumbStrip
+                    class="flex items-center gap-3 overflow-x-auto no-scrollbar p-1 -mx-1 scroll-smooth">
+                    @for (slide of mediaSlides(); track slide.url; let idx = $index) {
+                      <button
+                        type="button"
+                        [attr.data-thumb-idx]="idx"
+                        (click)="goToMediaSlide(idx)"
+                        [class.ring-2]="mediaCarouselIndex() === idx"
+                        [class.ring-sky-400]="mediaCarouselIndex() === idx"
+                        [class.opacity-100]="mediaCarouselIndex() === idx"
+                        [class.opacity-65]="mediaCarouselIndex() !== idx"
+                        class="relative w-24 h-14 sm:w-28 sm:h-16 rounded-xl overflow-hidden flex-shrink-0 border border-white/10 hover:border-sky-400/60 hover:opacity-100 transition cursor-pointer">
+                        <img
+                          [src]="slide.thumbnail"
+                          [alt]="package.title"
+                          (load)="slide.type === 'image' ? onScreenshotLoad($event, slide.url) : null"
+                          (error)="slide.type === 'image' ? onScreenshotError(slide.url) : null"
+                          [attr.loading]="idx < 8 ? 'eager' : 'lazy'"
+                          decoding="async"
+                          class="w-full h-full object-cover" />
+                        @if (slide.type === 'video') {
+                          <div class="absolute inset-0 bg-slate-950/35 flex items-center justify-center">
+                            <div class="w-7 h-7 rounded-lg glass-btn flex items-center justify-center text-slate-100">
+                              <svg lucidePlay class="w-3.5 h-3.5 ml-0.5 text-sky-300 fill-current"></svg>
+                            </div>
+                          </div>
+                        }
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            } @else if (isHydratingDetails()) {
+              <!-- Screenshots Skeleton Preloader -->
+              <div class="space-y-3" aria-busy="true" aria-label="Loading screenshots">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <svg lucideImage class="w-3.5 h-3.5 text-sky-400"></svg>
+                    <span>{{ 'modal.screenshots' | translate }}</span>
+                  </h3>
+                </div>
+                <div class="w-full aspect-video rounded-2xl skeleton-shimmer border border-white/10 shadow-xl"></div>
+                <div class="flex items-center gap-3 overflow-hidden p-1 -mx-1">
+                  <div class="w-24 h-14 sm:w-28 sm:h-16 rounded-xl skeleton-shimmer flex-shrink-0 border border-white/10"></div>
+                  <div class="w-24 h-14 sm:w-28 sm:h-16 rounded-xl skeleton-shimmer flex-shrink-0 border border-white/10"></div>
+                  <div class="w-24 h-14 sm:w-28 sm:h-16 rounded-xl skeleton-shimmer flex-shrink-0 border border-white/10"></div>
+                </div>
+              </div>
+            }
+
+            <!-- Markdown Description / Synopsis (Placed below Screenshots, with Skeleton Preloader before long_description arrives) -->
+            @if (isHydratingDetails() && !package.desc) {
+              <div class="p-5 rounded-2xl glass-panel space-y-2.5" aria-busy="true" aria-label="Loading package description">
+                <div class="w-1/3 h-4 rounded skeleton-shimmer"></div>
+                <div class="w-full h-3.5 rounded skeleton-shimmer"></div>
+                <div class="w-11/12 h-3.5 rounded skeleton-shimmer"></div>
+                <div class="w-4/5 h-3.5 rounded skeleton-shimmer"></div>
+              </div>
+            } @else if (renderedDescription(); as descHtml) {
+              <div
+                (click)="onMarkdownContentClick($event)"
+                class="luanti-markdown text-slate-200 text-sm sm:text-base leading-relaxed space-y-3 break-words"
+                [innerHTML]="descHtml">
+              </div>
+            }
+
+            <app-package-dependencies-section
+              [pkg]="package"
+              [isHydratingDetails]="isHydratingDetails()"
+              [totalDependenciesCount]="getTotalDependenciesCount(package)"
+              [isDependenciesExpanded]="isDependenciesExpanded()"
+              [reverseDependencies]="reverseDependencies()"
+              [isReverseDepsExpanded]="isReverseDepsExpanded()"
+              (toggleDependencies)="toggleDependencies()"
+              (toggleReverseDependencies)="toggleReverseDependencies()"
+              (filterByTerm)="filterByTerm($event)"
+              (openRelatedPackage)="packageService.openPackageModal($event, true)"
+            />
+
+            <!-- Collapsible Repository README.md Markdown Section (Collapsed by Default, Fetched on Demand) -->
+            @if (hasValidGitRepo || renderedReadme() || isHydratingDetails()) {
+              <div class="p-4 sm:p-5 rounded-2xl glass-panel space-y-3">
+                <div class="flex items-center justify-between gap-2 min-w-0">
+                  <button
+                    type="button"
+                    (click)="toggleReadme()"
+                    [attr.aria-expanded]="isReadmeExpanded()"
+                    class="flex items-center gap-2 text-left group cursor-pointer flex-1 min-w-0">
+                    <svg lucideBookOpen class="w-4 h-4 text-sky-400 flex-shrink-0"></svg>
+                    <span class="text-xs font-bold text-sky-400 group-hover:text-sky-300 uppercase tracking-wider truncate transition">
+                      {{ 'modal.readmeTitle' | translate }}
+                    </span>
+                    <span class="hidden sm:inline-flex px-2 py-0.5 rounded-md glass-pill text-[10px] font-semibold text-slate-300 group-hover:text-white flex-shrink-0 transition">
+                      {{ isReadmeExpanded() ? 'Hide' : 'Show' }}
+                    </span>
+                    <svg
+                      lucideChevronDown
+                      class="w-4 h-4 text-slate-400 group-hover:text-sky-300 transition-transform duration-200 flex-shrink-0"
+                      [class.rotate-180]="isReadmeExpanded()">
+                    </svg>
+                  </button>
+
+                  @if (getSafeExternalHref(gitRepoUrl); as safeHeaderRepoHref) {
+                    <a
+                      [href]="safeHeaderRepoHref"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      (click)="$event.stopPropagation()"
+                      class="text-[11px] font-semibold text-slate-400 hover:text-sky-300 flex items-center gap-1 transition cursor-pointer flex-shrink-0 whitespace-nowrap">
+                      <span class="sm:hidden">{{ hasValidGitRepo ? 'Git' : 'ContentDB' }}</span>
+                      <span class="hidden sm:inline">{{ (hasValidGitRepo ? 'modal.viewGitRepo' : 'modal.viewOnContentDb') | translate }}</span>
+                      <svg lucideExternalLink class="w-3 h-3 flex-shrink-0"></svg>
+                    </a>
+                  }
+                </div>
+
+                @if (isReadmeExpanded()) {
+                  <div class="border-t border-white/10 pt-3">
+                    @if (isLoadingReadme()) {
+                      <div class="space-y-2.5 py-1" aria-busy="true" aria-label="Loading repository README">
+                        <div class="w-2/5 h-4 rounded skeleton-shimmer"></div>
+                        <div class="w-full h-3 rounded skeleton-shimmer"></div>
+                        <div class="w-11/12 h-3 rounded skeleton-shimmer"></div>
+                        <div class="w-4/5 h-3 rounded skeleton-shimmer"></div>
+                        <div class="w-3/5 h-3 rounded skeleton-shimmer"></div>
+                      </div>
+                    } @else if (renderedReadme(); as readmeHtml) {
+                      <div
+                        (click)="onMarkdownContentClick($event)"
+                        class="luanti-markdown text-slate-200 text-sm leading-relaxed max-h-[32rem] overflow-y-auto pr-1.5 break-words"
+                        [innerHTML]="readmeHtml">
+                      </div>
+                    } @else {
+                      <p class="text-xs text-slate-400 italic py-1">
+                        No README.md file found in the repository.
+                      </p>
+                    }
+                  </div>
+                }
+              </div>
+            }
+
+            <!-- 1-Click In-Game Setup Snippet Box -->
+            <div class="p-4 rounded-2xl glass-panel space-y-3">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-bold text-sky-400 uppercase tracking-wider">
+                    {{ 'modal.registryConfig' | translate }}
+                  </span>
+                  <button
+                    type="button"
+                    [appTooltip]="'setup.securityTooltip' | translate"
+                    [appTooltipTap]="true"
+                    [attr.aria-label]="'setup.securityBadge' | translate"
+                    class="text-emerald-400 hover:text-emerald-300 transition cursor-pointer inline-flex items-center">
+                    <svg lucideShieldCheck class="w-3.5 h-3.5"></svg>
+                  </button>
+                </div>
+                <div class="flex items-center gap-3">
+                  <button
+                    type="button"
+                    (click)="copyRegistryUrl()"
+                    class="text-[11px] font-semibold text-emerald-400 hover:text-white flex items-center gap-1 transition cursor-pointer">
+                    @if (copiedUrl()) {
+                      <svg lucideCheck class="w-3.5 h-3.5 text-emerald-400"></svg>
+                      <span class="text-emerald-400">{{ 'common.copiedToClipboard' | translate }}</span>
+                    } @else {
+                      <svg lucideCopy class="w-3.5 h-3.5"></svg>
+                      <span>{{ 'setup.copyUrl' | translate }}</span>
+                    }
+                  </button>
+                  <button
+                    type="button"
+                    (click)="copyRegistryConfig()"
+                    class="text-[11px] font-semibold text-sky-400 hover:text-white flex items-center gap-1 transition cursor-pointer">
+                    @if (copied()) {
+                      <svg lucideCheck class="w-3.5 h-3.5 text-emerald-400"></svg>
+                      <span class="text-emerald-400">{{ 'common.copiedToClipboard' | translate }}</span>
+                    } @else {
+                      <svg lucideCopy class="w-3.5 h-3.5"></svg>
+                      <span>{{ 'modal.copyConfig' | translate }}</span>
+                    }
+                  </button>
+                </div>
+              </div>
+
+              <!-- Option A (Preferred): In-Game Settings UI -->
+              <div class="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1.5">
+                <p class="text-[11px] text-emerald-200 font-medium leading-relaxed">
+                  {{ 'modal.optionASettingsHint' | translate }}
+                </p>
+                <code class="block text-xs font-mono text-emerald-300 bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-emerald-500/20 break-all select-all">
+                  {{ settingsService.contentDbUrl() }}
+                </code>
+              </div>
+
+              <!-- Option B: Direct luanti.conf / .zip -->
+              <div class="space-y-1.5">
+                <p class="text-[11px] text-slate-400 leading-relaxed">
+                  {{ 'modal.registryConfigDesc' | translate }}
+                </p>
+                <code class="block text-xs font-mono text-slate-200 bg-slate-950/80 p-2.5 rounded-xl border border-white/10 break-all select-all">
+                  contentdb_url = {{ settingsService.contentDbUrl() }}
+                </code>
+              </div>
+
+              <!-- Expandable (collapsed by default) luanti.conf / minetest.conf locations -->
+              <div class="pt-1 border-t border-white/10">
+                <button
+                  type="button"
+                  (click)="toggleConfLocations()"
+                  [attr.aria-expanded]="showConfLocations()"
+                  class="w-full flex items-center justify-between text-left text-[11px] font-semibold text-sky-400 hover:text-sky-300 py-1 transition cursor-pointer">
+                  <span>{{ 'setup.whereToFindConf' | translate }}</span>
+                  <svg
+                    lucideChevronDown
+                    class="w-4 h-4 flex-shrink-0 transition-transform duration-200"
+                    [class.rotate-180]="showConfLocations()"></svg>
+                </button>
+
+                @if (showConfLocations()) {
+                  <div class="mt-2 p-3 rounded-xl bg-slate-950/80 border border-white/10 space-y-2 text-[11px] text-slate-300">
+                    <p class="text-sky-300 font-medium leading-relaxed flex items-start gap-1.5">
+                      <app-theme-icon name="lightbulb" sizeClass="w-3.5 h-3.5 mt-0.5"></app-theme-icon>
+                      <span>{{ 'setup.confShortcutTip' | translate }}</span>
+                    </p>
+                    <div class="space-y-1.5">
+                      <div>
+                        <span class="font-bold text-white">{{ 'setup.confWindowsLabel' | translate }}:</span>
+                        <code class="block text-[10px] font-mono text-slate-300 bg-slate-900/90 px-2 py-1 rounded border border-white/5 mt-0.5 break-all select-all">{{ 'setup.confWindowsPath' | translate }}</code>
+                      </div>
+                      <div>
+                        <span class="font-bold text-white">{{ 'setup.confLinuxLabel' | translate }}:</span>
+                        <code class="block text-[10px] font-mono text-slate-300 bg-slate-900/90 px-2 py-1 rounded border border-white/5 mt-0.5 break-all select-all">{{ 'setup.confLinuxPath' | translate }}</code>
+                      </div>
+                      <div>
+                        <span class="font-bold text-white">{{ 'setup.confMacLabel' | translate }}:</span>
+                        <code class="block text-[10px] font-mono text-slate-300 bg-slate-900/90 px-2 py-1 rounded border border-white/5 mt-0.5 break-all select-all">{{ 'setup.confMacPath' | translate }}</code>
+                      </div>
+                      <div>
+                        <span class="font-bold text-white">{{ 'setup.confAndroidLabel' | translate }}:</span>
+                        <code class="block text-[10px] font-mono text-slate-300 bg-slate-900/90 px-2 py-1 rounded border border-white/5 mt-0.5 break-all select-all">{{ 'setup.confAndroidPath' | translate }}</code>
+                      </div>
+                      <div>
+                        <span class="font-bold text-white">{{ 'setup.confIosLabel' | translate }}:</span>
+                        <code class="block text-[10px] font-mono text-slate-300 bg-slate-900/90 px-2 py-1 rounded border border-white/5 mt-0.5 break-all select-all">{{ 'setup.confIosPath' | translate }}</code>
+                      </div>
+                    </div>
+                  </div>
+                }
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Right Column: Author, Downloads, Score, Tags, License & External Links -->
+          <div class="border-t lg:border-t-0 lg:border-l border-white/10 lg:pl-6 pt-4 lg:pt-0">
+            <div
+              data-testid="modal-sticky-sidebar"
+              class="lg:sticky lg:top-6 space-y-4 text-xs text-slate-300">
+
+            <!-- Author & Maintainers -->
+            <div class="space-y-2">
+              <div>
+                <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                  {{ 'modal.author' | translate }}
+                </span>
+                <div class="flex items-center justify-between gap-2 mt-1">
+                  <button
+                    type="button"
+                    (click)="filterByTerm(packageService.getAuthorDisplayName(package))"
+                    class="flex items-center gap-2 group text-left min-w-0 cursor-pointer">
+                    <div class="w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-500/30 flex items-center justify-center text-sky-400 font-bold text-xs flex-shrink-0">
+                      {{ packageService.getAuthorDisplayName(package).charAt(0).toUpperCase() }}
+                    </div>
+                    <span class="font-bold text-white group-hover:text-sky-400 transition text-sm truncate">{{ packageService.getAuthorDisplayName(package) }}</span>
+                  </button>
+
+                  <a
+                    [href]="getAuthorProfileUrl(packageService.getAuthorDisplayName(package))"
+                    (click)="onAuthorProfileClick($event, packageService.getAuthorDisplayName(package))"
+                    [appTooltip]="'author.viewProfile' | translate"
+                    [attr.aria-label]="'author.viewProfile' | translate"
+                    class="px-2 py-1 rounded-lg glass-btn text-sky-300 hover:text-white text-[11px] font-bold flex items-center gap-1 flex-shrink-0 transition cursor-pointer no-underline">
+                    <svg lucideUser class="w-3 h-3 text-sky-400"></svg>
+                    <span>{{ 'author.viewProfile' | translate }}</span>
+                  </a>
+                </div>
+              </div>
+
+              @if (extraMaintainers().length > 0) {
+                <div>
+                  <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                    {{ 'modal.maintainers' | translate }}
+                  </span>
+                  <div class="flex flex-wrap gap-1.5 mt-1">
+                    @for (m of extraMaintainers(); track m) {
+                      <div class="inline-flex items-center rounded-md glass-pill overflow-hidden">
+                        <button
+                          type="button"
+                          (click)="filterByTerm(m)"
+                          class="px-2 py-0.5 text-slate-300 hover:text-sky-300 font-medium text-[11px] transition cursor-pointer">
+                          @{{ m }}
+                        </button>
+                        <a
+                          [href]="getAuthorProfileUrl(m)"
+                          (click)="onAuthorProfileClick($event, m)"
+                          [appTooltip]="'author.viewProfile' | translate"
+                          [attr.aria-label]="'author.viewProfile' | translate"
+                          class="px-1.5 py-0.5 border-l border-white/10 text-sky-400 hover:text-white hover:bg-white/10 transition cursor-pointer no-underline">
+                          <svg lucideUser class="w-2.5 h-2.5"></svg>
+                        </a>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+
+            <!-- Technical ID & Published/Updated Dates -->
+            <div class="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                  {{ 'modal.technicalId' | translate }}
+                </span>
+                <button
+                  type="button"
+                  (click)="copyTechnicalId()"
+                  [appTooltip]="copiedTechId() ? ('modal.copied' | translate) : package.name"
+                  class="text-sky-300 hover:text-white bg-slate-950/80 hover:bg-slate-900 border border-white/10 hover:border-sky-400/40 px-2 py-0.5 rounded-md font-mono text-xs mt-1 inline-flex items-center gap-1.5 transition cursor-pointer group">
+                  <span>{{ package.name }}</span>
+                  @if (copiedTechId()) {
+                    <svg lucideCheck class="w-3 h-3 text-emerald-400"></svg>
+                  } @else {
+                    <svg lucideCopy class="w-3 h-3 text-slate-500 group-hover:text-sky-300 transition-colors"></svg>
+                  }
+                </button>
+              </div>
+
+              @if (package.updated_at || package.created_at) {
+                <div class="text-right">
+                  <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                    {{ (package.updated_at ? 'modal.lastUpdated' : 'modal.published') | translate }}
+                  </span>
+                  <span class="text-slate-300 font-medium text-[11px] mt-1 inline-block">
+                    {{ (package.updated_at || package.created_at) | date:'mediumDate' }}
+                  </span>
+                </div>
+              }
+            </div>
+
+            <!-- Downloads, Community Score & LuantiHub Favorites Counter -->
+            <div
+              [class.grid-cols-2]="package.score > 0 || (package.favorites_count || 0) > 0 || settingsService.isFavorite(package.id)"
+              [class.grid-cols-1]="package.score <= 0 && (package.favorites_count || 0) <= 0 && !settingsService.isFavorite(package.id)"
+              class="grid gap-2 p-3 rounded-xl glass-panel">
+              <div>
+                <span class="text-slate-400 font-semibold uppercase tracking-wider block text-[10px]">
+                  {{ 'modal.downloads' | translate }}
+                </span>
+                <span data-testid="modal-total-downloads" class="font-black text-white text-sm mt-0.5 block">
+                  {{ reconciledTotalDownloads | compactNumber }}
+                </span>
+                @if (hasComplementaryContentDb && (reconciledHubDownloads > 0 || reconciledContentDbDownloads > 0)) {
+                  <span data-testid="downloads-source-breakdown" class="text-[10px] text-slate-400 block mt-0.5 leading-tight">
+                    Hub: {{ reconciledHubDownloads | compactNumber }} • ContentDB: {{ reconciledContentDbDownloads | compactNumber }}
+                  </span>
+                } @else if (!hasComplementaryContentDb && reconciledHubDownloads > 0) {
+                  <span data-testid="downloads-source-breakdown" class="text-[10px] text-slate-400 block mt-0.5 leading-tight">
+                    Luanti Hub: {{ reconciledHubDownloads | compactNumber }}
+                  </span>
+                }
+                @if ((package.favorites_count || 0) > 0 || settingsService.isFavorite(package.id)) {
+                  <span class="text-[10px] text-rose-300 font-semibold flex items-center gap-1 mt-1 leading-tight">
+                    <svg lucideHeart class="w-2.5 h-2.5 fill-rose-400 text-rose-400"></svg>
+                    <span>{{ (package.favorites_count || 1) | compactNumber }} Favorites</span>
+                  </span>
+                }
+              </div>
+              @if (package.score > 0) {
+                <div>
+                  <span class="text-slate-400 font-semibold uppercase tracking-wider block text-[10px]">
+                    {{ 'modal.rating' | translate }}
+                  </span>
+                  <div class="flex items-center gap-1 text-amber-400 font-black text-sm mt-0.5">
+                    <svg lucideStar class="w-4 h-4 fill-amber-400 text-amber-400" [style.fill]="'#fbbf24'" [color]="'#fbbf24'"></svg>
+                    <span>{{ package.score }} / 5.0</span>
+                  </div>
+                  @if (package.review_thread_counts; as revCounts) {
+                    @if (revCounts.positive + revCounts.neutral + revCounts.negative > 0) {
+                      <div class="flex items-center gap-2 text-[10px] mt-0.5 font-semibold">
+                        <span class="text-emerald-400">+{{ revCounts.positive }}</span>
+                        @if (revCounts.neutral > 0) {
+                          <span class="text-slate-400">~{{ revCounts.neutral }}</span>
+                        }
+                        @if (revCounts.negative > 0) {
+                          <span class="text-rose-400">-{{ revCounts.negative }}</span>
+                        }
+                      </div>
+                    }
+                  }
+                </div>
+              }
+            </div>
+
+            <!-- License Information (Only shown when license or media_license is available, with skeleton while hydrating) -->
+            @if (package.license || package.media_license) {
+              <div>
+                <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                  {{ 'modal.license' | translate }}
+                </span>
+                <p class="font-mono text-xs text-slate-300 mt-1 space-y-0.5">
+                  @if (package.license) {
+                    <span class="block">{{ 'modal.codeLicense' | translate }}: <strong class="text-white">{{ package.license }}</strong></span>
+                  }
+                  @if (package.media_license) {
+                    <span class="block">{{ 'modal.mediaLicense' | translate }}: <strong class="text-white">{{ package.media_license }}</strong></span>
+                  }
+                </p>
+              </div>
+            } @else if (isHydratingDetails()) {
+              <div class="space-y-1.5" aria-busy="true">
+                <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                  {{ 'modal.license' | translate }}
+                </span>
+                <div class="w-36 h-4 rounded skeleton-shimmer"></div>
+              </div>
+            }
+
+            <!-- External Project Links & Resources -->
+            <div class="space-y-1.5">
+              <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                {{ 'modal.linksTitle' | translate }}
+              </span>
+              <div class="flex flex-col gap-1.5">
+                @if (getSafeExternalHref(package.donate_url); as safeDonateUrl) {
+                  <a
+                    [href]="safeDonateUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [appTooltip]="'modal.externalLinkSecurityTooltip' | translate:{ host: getExternalHostLabel(safeDonateUrl) }"
+                    class="px-2.5 py-2 rounded-lg bg-gradient-to-r from-rose-500/20 via-amber-500/15 to-rose-500/20 border border-rose-400/40 hover:border-rose-400/70 text-rose-200 hover:text-white flex items-center justify-between text-xs font-bold transition shadow-sm cursor-pointer">
+                    <span class="flex items-center gap-2">
+                      <svg lucideHeart class="w-3.5 h-3.5 fill-rose-400 text-rose-400" [style.fill]="'#fb7185'" [color]="'#fb7185'"></svg>
+                      <span>{{ 'modal.donate' | translate }}</span>
+                    </span>
+                    <svg lucideExternalLink class="w-3 h-3 text-rose-300"></svg>
+                  </a>
+                }
+
+                @if (getSafeExternalHref(verifiedGitRepoHref); as safeGitHref) {
+                  <a
+                    data-testid="project-link-git"
+                    [href]="safeGitHref"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [appTooltip]="'modal.externalLinkSecurityTooltip' | translate:{ host: getExternalHostLabel(safeGitHref) }"
+                    class="px-2.5 py-1.5 rounded-lg glass-btn text-slate-200 hover:text-white flex items-center justify-between text-xs transition cursor-pointer">
+                    <span class="flex items-center gap-2">
+                      <svg lucideGitBranch class="w-3.5 h-3.5 text-amber-400"></svg>
+                      <span>{{ 'modal.viewGitRepo' | translate }}</span>
+                    </span>
+                    <svg lucideExternalLink class="w-3 h-3 text-slate-400"></svg>
+                  </a>
+                }
+                @if (getSafeExternalHref(contentDbPackageHref); as safeCdbHref) {
+                  <a
+                    data-testid="project-link-contentdb"
+                    [href]="safeCdbHref"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [appTooltip]="'modal.externalLinkSecurityTooltip' | translate:{ host: getExternalHostLabel(safeCdbHref) }"
+                    class="px-2.5 py-1.5 rounded-lg glass-btn text-slate-200 hover:text-white flex items-center justify-between text-xs transition cursor-pointer">
+                    <span class="flex items-center gap-2">
+                      <svg lucideGlobe class="w-3.5 h-3.5 text-emerald-400"></svg>
+                      <span>{{ 'modal.viewOnContentDb' | translate }}</span>
+                    </span>
+                    <svg lucideExternalLink class="w-3 h-3 text-slate-400"></svg>
+                  </a>
+                }
+                @if (package.git_repo_status === 'broken_404') {
+                  <div class="px-2.5 py-1.5 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-300 text-[11px] flex items-start gap-2 leading-snug">
+                    <svg lucideAlertCircle class="w-3.5 h-3.5 text-rose-400 flex-shrink-0 mt-0.5"></svg>
+                    <span>404 Git repository detected and automatically reported to moderators.</span>
+                  </div>
+                }
+                @if (getSafeExternalHref(package.website); as safeWebsiteUrl) {
+                  <a
+                    [href]="safeWebsiteUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [appTooltip]="'modal.externalLinkSecurityTooltip' | translate:{ host: getExternalHostLabel(safeWebsiteUrl) }"
+                    class="px-2.5 py-1.5 rounded-lg glass-btn text-slate-200 hover:text-white flex items-center justify-between text-xs transition cursor-pointer">
+                    <span class="flex items-center gap-2">
+                      <svg lucideGlobe class="w-3.5 h-3.5 text-sky-400"></svg>
+                      <span>{{ 'modal.website' | translate }}</span>
+                    </span>
+                    <svg lucideExternalLink class="w-3 h-3 text-slate-400"></svg>
+                  </a>
+                }
+                @if (getSafeExternalHref(package.issue_tracker); as safeIssueUrl) {
+                  <a
+                    [href]="safeIssueUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [appTooltip]="'modal.externalLinkSecurityTooltip' | translate:{ host: getExternalHostLabel(safeIssueUrl) }"
+                    class="px-2.5 py-1.5 rounded-lg glass-btn text-slate-200 hover:text-white flex items-center justify-between text-xs transition cursor-pointer">
+                    <span class="flex items-center gap-2">
+                      <svg lucideAlertCircle class="w-3.5 h-3.5 text-rose-400"></svg>
+                      <span>{{ 'modal.issueTracker' | translate }}</span>
+                    </span>
+                    <svg lucideExternalLink class="w-3 h-3 text-slate-400"></svg>
+                  </a>
+                }
+                @if (getSafeExternalHref(package.forum_url || package.forums); as safeForumUrl) {
+                  <a
+                    [href]="safeForumUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [appTooltip]="'modal.externalLinkSecurityTooltip' | translate:{ host: getExternalHostLabel(safeForumUrl) }"
+                    class="px-2.5 py-1.5 rounded-lg glass-btn text-slate-200 hover:text-white flex items-center justify-between text-xs transition cursor-pointer">
+                    <span class="flex items-center gap-2">
+                      <svg lucideMessageSquare class="w-3.5 h-3.5 text-emerald-400"></svg>
+                      <span>{{ 'modal.forums' | translate }}</span>
+                    </span>
+                    <svg lucideExternalLink class="w-3 h-3 text-slate-400"></svg>
+                  </a>
+                }
+                @if (getSafeExternalHref(package.translation_url); as safeTranslationUrl) {
+                  <a
+                    [href]="safeTranslationUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [appTooltip]="'modal.externalLinkSecurityTooltip' | translate:{ host: getExternalHostLabel(safeTranslationUrl) }"
+                    class="px-2.5 py-1.5 rounded-lg glass-btn text-slate-200 hover:text-white flex items-center justify-between text-xs transition cursor-pointer">
+                    <span class="flex items-center gap-2">
+                      <svg lucideGlobe class="w-3.5 h-3.5 text-purple-400"></svg>
+                      <span>{{ 'modal.translations' | translate }}</span>
+                    </span>
+                    <svg lucideExternalLink class="w-3 h-3 text-slate-400"></svg>
+                  </a>
+                }
+              </div>
+            </div>
+
+            <!-- Supported & Incompatible Games (LuantiHub-First + ContentDB Game Support) -->
+            @if (package.supports_all_games || compatibleGames().length > 0 || incompatibleGames().length > 0) {
+              <div class="space-y-2">
+                <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                  Supported Games
+                </span>
+                <div class="flex flex-wrap gap-1.5">
+                  @if (package.supports_all_games) {
+                    <span class="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-semibold flex items-center gap-1">
+                      <span>Universal (All Games)</span>
+                    </span>
+                  }
+                  @for (gs of compatibleGames().slice(0, 6); track gs.game.id) {
+                    <button
+                      type="button"
+                      (click)="gs.game.author ? packageService.openPackageModalById(gs.game.author, gs.game.name, true) : packageService.filterByGameFromModal(gs.game.name)"
+                      class="px-2 py-1 rounded-lg glass-pill hover:border-sky-400/50 text-slate-200 hover:text-white text-[10px] font-semibold flex items-center gap-1.5 transition cursor-pointer">
+                      @if (gs.game.thumbnail) {
+                        <img [src]="gs.game.thumbnail" appImgFallback [alt]="gs.game.title" class="w-3.5 h-3.5 rounded object-cover" />
+                      }
+                      <span class="truncate max-w-[130px]">{{ gs.game.title }}</span>
+                    </button>
+                  }
+                </div>
+                @if (incompatibleGames().length > 0) {
+                  <div class="pt-1 space-y-1">
+                    <span class="text-rose-400 font-semibold uppercase tracking-wider block text-[9px]">
+                      Incompatible With
+                    </span>
+                    <div class="flex flex-wrap gap-1.5">
+                      @for (gs of incompatibleGames(); track gs.game.id) {
+                        <span
+                          class="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[10px] font-semibold flex items-center gap-1">
+                          <span>✕ {{ gs.game.title }}</span>
+                        </span>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+
+            <!-- Content Warnings (When present on LuantiHub D1 / ContentDB) -->
+            @if (package.content_warnings && package.content_warnings.length > 0) {
+              <div class="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 space-y-2 text-[11px]">
+                <div>
+                  <span class="text-amber-300 font-bold uppercase tracking-wider block text-[10px]">
+                    {{ 'modal.contentWarnings' | translate }}
+                  </span>
+                  <div class="flex flex-wrap gap-1 mt-1">
+                    @for (w of package.content_warnings; track w) {
+                      <span class="glass-badge glass-badge-amber font-medium">
+                        {{ w }}
+                      </span>
+                    }
+                  </div>
+                </div>
+              </div>
+            }
+
+            <!-- Tags -->
+            @if ((package.tags && package.tags.length > 0) || hasOrganicCode(package) || isHydratingDetails()) {
+              <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-slate-500 font-semibold uppercase tracking-wider block text-[10px]">
+                    {{ 'modal.tags' | translate }}
+                  </span>
+                </div>
+
+                @if (isHydratingDetails() && (!package.tags || package.tags.length <= 1) && !hasOrganicCode(package)) {
+                  <div class="flex flex-wrap gap-1.5" aria-busy="true">
+                    <div class="w-14 h-5 rounded-full skeleton-shimmer"></div>
+                    <div class="w-20 h-5 rounded-full skeleton-shimmer"></div>
+                    <div class="w-16 h-5 rounded-full skeleton-shimmer"></div>
+                  </div>
+                } @else if ((package.tags && package.tags.length > 0) || hasOrganicCode(package)) {
+                  <div class="flex flex-wrap gap-1.5">
+                    @if (hasOrganicCode(package)) {
+                      <button
+                        type="button"
+                        data-testid="sidebar-organic-code-tag"
+                        (click)="filterByTag('organic_code')"
+                        [appTooltip]="'card.organicCodeTooltip' | translate"
+                        [appTooltipTap]="true"
+                        class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 hover:border-emerald-400 text-emerald-300 hover:text-white text-[10px] font-semibold inline-flex items-center gap-1 transition cursor-pointer">
+                        <svg lucideLeaf class="w-3 h-3 text-emerald-400 flex-shrink-0"></svg>
+                        <span>{{ 'card.organicCodeLabel' | translate }}</span>
+                      </button>
+                    }
+                    @for (tag of package.tags; track tag) {
+                      <button
+                        type="button"
+                        (click)="filterByTag(tag)"
+                        [appTooltip]="(('modal.filterByTagTooltip' | translate) || 'Filter catalog by #{tag}').replace('{tag}', tag)"
+                        [appTooltipTap]="true"
+                        class="px-2.5 py-0.5 rounded-full glass-pill hover:border-sky-400/50 text-slate-200 hover:text-white text-[10px] font-medium transition cursor-pointer">
+                        #{{ tag }}
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            }
+
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Lazy-Loaded "Similar Packages" Recommendation Row (Hydrated & Rendered When Close to Viewport) -->
+        <section
+          #similarSectionSentinel
+          aria-labelledby="modal-similar-packages-heading"
+          class="pt-6 border-t border-white/10 space-y-4">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h3 id="modal-similar-packages-heading" class="text-sm sm:text-base font-black text-white tracking-tight">
+                {{ 'modal.similarPackagesTitle' | translate }}
+              </h3>
+              <p class="text-[11px] text-slate-400">
+                {{ 'modal.similarPackagesSubtitle' | translate }}
+              </p>
+            </div>
+          </div>
+
+          @if (isSimilarNearViewport()) {
+            @if (similarPackages().length > 0) {
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 luanti-tab-enter">
+                @for (simPkg of similarPackages(); track simPkg.id; let first = $first; let last = $last) {
+                  <app-package-card
+                    [package]="simPkg"
+                    [isFirst]="first"
+                    [isLast]="last">
+                  </app-package-card>
+                }
+              </div>
+            }
+          } @else {
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-hidden="true">
+              @for (placeholder of [1, 2, 3, 4]; track placeholder) {
+                <div class="h-64 rounded-2xl glass-panel p-3.5 flex flex-col justify-between">
+                  <div class="w-full aspect-video rounded-xl skeleton-shimmer"></div>
+                  <div class="space-y-2 mt-3">
+                    <div class="w-3/4 h-3.5 rounded skeleton-shimmer"></div>
+                    <div class="w-full h-2.5 rounded skeleton-shimmer"></div>
+                    <div class="w-2/3 h-2.5 rounded skeleton-shimmer"></div>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </section>
+
+        <!-- Tabbed Navigation: Reviews, Releases & Legal License -->
+        <div #reviewsSectionSentinel class="pt-4 border-t border-white/10">
+          <div class="flex items-center gap-5 border-b border-white/10 text-xs font-semibold overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              (click)="onSelectReviewsTab()"
+              [class]="activeTab() === 'reviews' ? 'text-sky-400 border-b-2 border-sky-400 py-2.5 font-bold whitespace-nowrap' : 'text-slate-400 hover:text-white py-2.5 whitespace-nowrap'"
+              class="cursor-pointer">
+              {{ 'modal.tabReviews' | translate }}@if (!isLoadingReviews() || totalReviewCount() > 0) { ({{ totalReviewCount() }}) }
+            </button>
+            <button
+              type="button"
+              (click)="activeTab.set('releases')"
+              [class]="activeTab() === 'releases' ? 'text-sky-400 border-b-2 border-sky-400 py-2.5 font-bold whitespace-nowrap' : 'text-slate-400 hover:text-white py-2.5 whitespace-nowrap'"
+              class="cursor-pointer">
+              {{ 'modal.tabReleases' | translate }}@if (!isLoadingReleases() || cappedReleases().length > 0) { ({{ cappedReleases().length }}) }
+            </button>
+            <button
+              type="button"
+              (click)="activeTab.set('compliance')"
+              [class]="activeTab() === 'compliance' ? 'text-sky-400 border-b-2 border-sky-400 py-2.5 font-bold whitespace-nowrap' : 'text-slate-400 hover:text-white py-2.5 whitespace-nowrap'"
+              class="cursor-pointer">
+              {{ 'modal.tabCompliance' | translate }}
+            </button>
+            <button
+              type="button"
+              (click)="activeTab.set('analytics')"
+              [class]="activeTab() === 'analytics' ? 'text-sky-400 border-b-2 border-sky-400 py-2.5 font-bold whitespace-nowrap flex items-center gap-1.5' : 'text-slate-400 hover:text-white py-2.5 whitespace-nowrap flex items-center gap-1.5'"
+              class="cursor-pointer">
+              <svg lucideTrendingUp class="w-3.5 h-3.5 text-sky-400"></svg>
+              <span>{{ 'modal.tabAnalytics' | translate }}</span>
+            </button>
+          </div>
+
+          <!-- Reviews Content (Always shows interactive Rate & Review box!) -->
+          @if (activeTab() === 'reviews') {
+            <app-package-reviews-section
+              [pkg]="package"
+              [reviews]="reviews()"
+              [paginatedReviews]="paginatedReviews()"
+              [isLoadingReviews]="isLoadingReviews()"
+              [isPackageAuthor]="isPackageAuthor()"
+              [hasComplementaryContentDb]="hasComplementaryContentDb"
+              [userRating]="userRating()"
+              (userRatingChange)="userRating.set($event)"
+              [reviewTitle]="_reviewTitle()"
+              (reviewTitleChange)="_reviewTitle.set($event)"
+              [reviewComment]="_reviewComment()"
+              (reviewCommentChange)="_reviewComment.set($event)"
+              [isSubmittingReview]="isSubmittingReview()"
+              [reviewsPage]="reviewsPage()"
+              [totalReviewPages]="totalReviewPages()"
+              [reviewsRangeStart]="reviewsRangeStart()"
+              [reviewsRangeEnd]="reviewsRangeEnd()"
+              [luantiHubReviewsCount]="luantiHubReviewsCount()"
+              [contentDbReviewsCount]="contentDbReviewsCount()"
+              [highlightedReviewId]="highlightedReviewId()"
+              [flaggedReviewIds]="flaggedReviewIds()"
+              [flaggingReviewId]="flaggingReviewId()"
+              (flaggingReviewIdChange)="flaggingReviewId.set($event)"
+              [flagReviewReason]="_flagReviewReason()"
+              (flagReviewReasonChange)="_flagReviewReason.set($event)"
+              [isSubmittingReviewFlag]="isSubmittingReviewFlag()"
+              [deletingReviewId]="deletingReviewId()"
+              (submitReview)="onSubmitReview()"
+              (openSignInForReview)="openSignInForReview()"
+              (openAuthorProfile)="openAuthorProfile($event)"
+              (toggleFlagReviewPrompt)="toggleFlagReviewPrompt($event)"
+              (confirmFlagReview)="onConfirmFlagReview($event)"
+              (deleteReview)="onDeleteReview($event)"
+              (prevReviewsPage)="prevReviewsPage()"
+              (nextReviewsPage)="nextReviewsPage()"
+            />
+          }
+
+          <!-- Releases Content (Sorted Newest-First, Capped at 10, Paginated 5 per Page) -->
+          @if (activeTab() === 'releases') {
+            <app-package-releases-section
+              [pkg]="package"
+              [hasValidGitRepo]="hasValidGitRepo"
+              [isSyncingReleases]="isSyncingReleases()"
+              [isLoadingReleases]="isLoadingReleases()"
+              [cappedReleases]="cappedReleases()"
+              [paginatedReleases]="paginatedReleases()"
+              [releasesPage]="releasesPage()"
+              [totalReleasePages]="totalReleasePages()"
+              [loadingReleaseNotesKey]="loadingReleaseNotesKey()"
+              [expandedReleaseKeys]="expandedReleaseKeys()"
+              [releaseNotesByKey]="releaseNotesByKey()"
+              (syncGitReleases)="onSyncGitReleases()"
+              (toggleBranchFallbackNotes)="toggleBranchFallbackNotes()"
+              (toggleReleaseNotes)="toggleReleaseNotes($event.rel, $event.pageIdx)"
+              (downloadDefaultArchive)="onDownloadClick()"
+              (downloadRelease)="onDownloadRelease($event)"
+              (prevReleasesPage)="prevReleasesPage()"
+              (nextReleasesPage)="nextReleasesPage()"
+            />
+          }
+
+          <!-- Compliance Content -->
+          @if (activeTab() === 'compliance') {
+            <div class="pt-4 space-y-3 text-xs text-slate-300 leading-relaxed luanti-tab-enter">
+              @if (package.content_warnings && package.content_warnings.length > 0) {
+                <div class="p-3.5 rounded-2xl bg-amber-950/35 border border-amber-500/30 space-y-2">
+                  <div>
+                    <span class="font-bold text-amber-300 block mb-1">{{ 'modal.contentWarnings' | translate }}</span>
+                    <div class="flex flex-wrap gap-1.5">
+                      @for (w of package.content_warnings; track w) {
+                        <span class="px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-200 border border-amber-400/30 text-[11px] font-medium">
+                          {{ w }}
+                        </span>
+                      }
+                    </div>
+                  </div>
+                </div>
+              }
+              <div class="flex items-start gap-2.5 p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 text-emerald-300">
+                <svg lucideShieldCheck class="w-5 h-5 flex-shrink-0 mt-0.5 text-emerald-400"></svg>
+                <span>{{ 'modal.spdxNotice' | translate }}</span>
+              </div>
+              <p class="text-slate-400 text-[11px]">
+                {{ 'modal.safeHarborNotice' | translate }}
+              </p>
+            </div>
+          }
+
+          <!-- Package Download Analytics Tab -->
+          @if (activeTab() === 'analytics') {
+            <div class="pt-4 luanti-tab-enter">
+              @defer (on immediate) {
+                <app-download-analytics-chart
+                  [package]="package"
+                  [showExpandButton]="true">
+                </app-download-analytics-chart>
+              }
+            </div>
+          }
+        </div>
+
+      </div>
+
+      </div>
+
+      <!-- Unobtrusive Frosted-Glass Back-to-Top Button inside Package Detail Dialog (Visible past 100vh) -->
+      <app-back-to-top
+        position="absolute"
+        testId="modal-back-to-top-btn"
+        [visible]="showModalBackToTop()"
+        (scrollToTop)="scrollModalToTop()">
+      </app-back-to-top>
+
+    </div>
+
+    <!-- Fullscreen Screenshot Zoom Lightbox (z-[70]) -->
+    @if (lightboxImageUrl(); as zoomImg) {
+      <div
+        (click)="closeLightbox($event)"
+        (keydown.escape)="closeLightbox($event)"
+        (keydown.arrowleft)="prevLightboxImage($event)"
+        (keydown.arrowright)="nextLightboxImage($event)"
+        (touchstart)="onLightboxTouchStart($event)"
+        (touchend)="onLightboxTouchEnd($event)"
+        tabindex="0"
+        role="dialog"
+        aria-modal="true"
+        [attr.aria-label]="package.title + ' enlarged screenshot'"
+        [class]="isLightboxZoomed() ? 'fixed inset-0 z-[70] w-screen h-screen bg-black/95 backdrop-blur-xl flex flex-col items-center justify-center p-0 select-none' : 'fixed inset-0 z-[70] w-screen h-screen bg-black/95 backdrop-blur-xl flex flex-col items-center justify-center p-2 sm:p-4 select-none'">
+
+        <!-- Lightbox Top Controls -->
+        <div
+          (click)="$event.stopPropagation()"
+          style="top: max(3.5rem, calc(env(titlebar-area-height, 0px) + env(safe-area-inset-top, 0px) + 1rem))"
+          class="absolute top-14 sm:top-16 right-4 sm:right-6 z-30 flex items-center gap-2 luanti-wco-no-drag">
+          <button
+            type="button"
+            (click)="toggleLightboxZoom($event)"
+            class="px-3.5 py-2 rounded-xl glass-btn text-slate-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer">
+            @if (isLightboxZoomed()) {
+              <svg lucideZoomOut class="w-4 h-4"></svg>
+            } @else {
+              <svg lucideZoomIn class="w-4 h-4"></svg>
+            }
+            <span>{{ isLightboxZoomed() ? '1x' : '2x' }}</span>
+          </button>
+
+          <button
+            type="button"
+            (click)="closeLightbox($event)"
+            [attr.aria-label]="'modal.close' | translate"
+            class="p-2 rounded-xl glass-btn text-slate-200 hover:text-white flex items-center justify-center transition hover:scale-105 active:scale-95 cursor-pointer">
+            <svg lucideX class="w-4 h-4 sm:w-5 sm:h-5"></svg>
+          </button>
+        </div>
+
+        <!-- Lightbox Image Viewport -->
+        <div
+          #lightboxViewport
+          (mousedown)="onLightboxMouseDown($event)"
+          (mousemove)="onLightboxMouseMove($event)"
+          (mouseup)="onLightboxMouseUp()"
+          (mouseleave)="onLightboxMouseUp()"
+          (touchmove)="onLightboxTouchMove($event)"
+          (click)="onLightboxViewportClick($event)"
+          [class]="isLightboxZoomed() ? 'relative w-full h-full flex overflow-auto touch-pan-x touch-pan-y ' + (isLightboxDragging() ? 'cursor-grabbing' : 'cursor-grab') : 'relative w-full h-full flex overflow-auto'">
+          <img
+            [src]="getLightboxDisplayUrl(zoomImg)"
+            [alt]="package.title + ' full resolution screenshot'"
+            draggable="false"
+            (click)="toggleLightboxZoom($event)"
+            [style.width]="isLightboxZoomed() ? 'max(200vw, 1600px)' : null"
+            [style.minWidth]="isLightboxZoomed() ? 'max(200vw, 1600px)' : null"
+            [style.maxWidth]="isLightboxZoomed() ? 'none' : null"
+            [style.maxHeight]="isLightboxZoomed() ? 'none' : null"
+            [class]="isLightboxZoomed() ? 'm-auto shrink-0 max-w-none w-[180vw] sm:w-[160vw] h-auto select-none ' + (isLightboxDragging() ? 'cursor-grabbing' : 'cursor-grab') : 'm-auto max-w-[96vw] max-h-[92vh] w-auto h-auto object-contain rounded-xl shadow-2xl cursor-zoom-in select-none transition-transform duration-300'"
+          />
+        </div>
+
+        @if (getScreenshotCaption(zoomImg); as lbCaption) {
+          <div
+            (click)="$event.stopPropagation()"
+            class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 text-xs font-medium text-slate-200 max-w-[85%] truncate pointer-events-none">
+            {{ lbCaption }}
+          </div>
+        }
+
+        @if (activeScreenshots().length > 1) {
+          <!-- Lightbox Prev / Next Navigation Controls -->
+          <div
+            (click)="$event.stopPropagation()"
+            class="absolute bottom-5 right-6 z-30 flex items-center gap-2">
+            <button
+              type="button"
+              (click)="prevLightboxImage($event)"
+              aria-label="Previous screenshot"
+              class="p-2.5 rounded-xl glass-btn text-slate-200 hover:text-white transition hover:scale-105 cursor-pointer">
+              <svg lucideChevronLeft class="w-5 h-5"></svg>
+            </button>
+            <button
+              type="button"
+              (click)="nextLightboxImage($event)"
+              aria-label="Next screenshot"
+              class="p-2.5 rounded-xl glass-btn text-slate-200 hover:text-white transition hover:scale-105 cursor-pointer">
+              <svg lucideChevronRight class="w-5 h-5"></svg>
+            </button>
+          </div>
+        }
+      </div>
+    }
+
+  </div>
+}
