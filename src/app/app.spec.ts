@@ -1,4 +1,5 @@
 import { ElementRef } from '@angular/core';
+import { DomSanitizer } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, RouteReuseStrategy } from '@angular/router';
 import { App } from './app';
@@ -12,14 +13,23 @@ import { AuthService, formatFriendlyAuthError, sanitizeUserFacingError } from '.
 import { TranslationService, preloadAllTranslationLocales } from './core/i18n/translation.service';
 import { Top10RowComponent } from './features/top10/top10-row.component';
 import { CatalogComponent } from './features/catalog/catalog.component';
-import { PackageCardComponent } from './features/card/package-card.component';
+import { PackageCardComponent, buildTrustedPreviewVideoEmbed } from './features/card/package-card.component';
 import { SubmitModalComponent } from './features/submit/submit-modal.component';
 import { AuthModalComponent } from './features/auth/auth-modal.component';
 import { PackageDetailModalComponent } from './features/modal/package-detail-modal.component';
 import { ProfileDrawerComponent } from './features/profile/profile-drawer.component';
 import { AuthorDrawerComponent } from './features/author/author-drawer.component';
 import { HeaderComponent } from './features/header/header.component';
-import { HeroBillboardComponent } from './features/hero/hero-billboard.component';
+import {
+  HeroBillboardComponent,
+  HERO_INITIAL_VIDEO_DELAY_MS,
+  HERO_MAX_WARM_PLAYERS,
+  HERO_SLIDE_DURATION_MS,
+  HERO_SLIDE_SETTLE_DELAY_MS,
+  HERO_VIDEO_SLIDE_DURATION_MS
+} from './features/hero/hero-billboard.component';
+import { getVideoEmbedProvider, buildSafeVideoEmbedUrl } from './core/config/package-utils.config';
+import { PreviewVideoPlayerComponent } from './shared/components/preview-video-player.component';
 import { DownloadAnalyticsChartComponent } from './shared/components/download-analytics-chart.component';
 import { filterAndSortDrawerPackages } from './shared/components/drawer-pagination.component';
 import { PwaService, PERIODIC_SYNC_TAG, ONE_OFF_CATALOG_SYNC_TAG } from './core/services/pwa.service';
@@ -18021,6 +18031,844 @@ core.register_node(modname .. ":panel", {
       expect(viewAllGitIds).not.toContain('exevirus/back_tracks');
       expect(viewAllGitIds).not.toContain('MisterE/world_folder_media');
       expect(viewAllGitIds).not.toContain('TenPlus1/cdb_only_mod');
+    } finally {
+      globalThis.fetch = origFetch;
+      clearIsolateCachesForTests();
+    }
+  });
+
+  it('should classify video embed providers and append loop=1 to minimal Vimeo and PeerTube URLs', () => {
+    expect(getVideoEmbedProvider('https://cdn.example.com/demo.mp4')).toBe('direct');
+    expect(getVideoEmbedProvider('https://www.youtube.com/watch?v=628mesecons')).toBe('youtube');
+    expect(getVideoEmbedProvider('https://youtu.be/628mesecons')).toBe('youtube');
+    expect(getVideoEmbedProvider('https://vimeo.com/123456789')).toBe('vimeo');
+    expect(getVideoEmbedProvider('https://peertube.social/w/abcdef123456')).toBe('other');
+    expect(getVideoEmbedProvider('https://dailymotion.com/video/x8abcde')).toBe('other');
+    expect(getVideoEmbedProvider('http://127.0.0.1/bad.mp4')).toBeNull();
+    expect(getVideoEmbedProvider(undefined)).toBeNull();
+
+    const minimalVimeo = buildSafeVideoEmbedUrl('https://vimeo.com/123456789', {
+      autoplay: true,
+      mute: true,
+      minimalControls: true
+    });
+    expect(minimalVimeo).toContain('player.vimeo.com/video/123456789');
+    expect(minimalVimeo).toContain('loop=1');
+    expect(minimalVimeo).toContain('background=1');
+
+    const minimalPeerTube = buildSafeVideoEmbedUrl('https://peertube.social/w/abcdef123456', {
+      autoplay: true,
+      mute: true,
+      minimalControls: true,
+      startSeconds: 18
+    });
+    expect(minimalPeerTube).toContain('https://peertube.social/videos/embed/abcdef123456');
+    expect(minimalPeerTube).toContain('loop=1');
+    expect(minimalPeerTube).toContain('start=18s');
+  });
+
+  it('should auto-play hero video slides on desktop/tablet, pause/resume Tier-1 LRU pool, unmount Tier-2, loop on end, and pause on unmute or overlays', async () => {
+    const origMatchMedia = window.matchMedia;
+    let mockDesktop = true;
+    let mockReducedMotion = false;
+    (window as any).matchMedia = (q: string) => ({
+      matches: q.includes('min-width: 768px')
+        ? mockDesktop
+        : q.includes('prefers-reduced-motion')
+          ? mockReducedMotion
+          : false,
+      media: q,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pkgService = TestBed.inject(PackageService);
+      const makeHeroPkg = (idx: number, author: string, name: string, type: 'game' | 'mod' | 'txp', videoUrl: string, tags: string[] = []): LuantiPackage =>
+        (pkgService as any).normalizePackage({
+          id: `${author}/${name}`,
+          author,
+          name,
+          title: `Hero Slide ${idx}`,
+          type,
+          short_desc: `Showcase ${idx}`,
+          thumbnail: `https://content.luanti.org/uploads/hero_${idx}.png`,
+          banner: `https://content.luanti.org/uploads/hero_${idx}.png`,
+          downloads: 100000 - idx * 1000,
+          score: 4.9,
+          featured: true,
+          tags,
+          license: 'MIT',
+          video_url: videoUrl,
+          video_thumbnail_url: `https://content.luanti.org/uploads/hero_${idx}_vid.jpg`
+        });
+
+      const slidePkgs: LuantiPackage[] = [
+        makeHeroPkg(0, 'author0', 'game_yt0', 'game', 'https://www.youtube.com/watch?v=heroSlide00'),
+        makeHeroPkg(1, 'author1', 'auto_yt1', 'mod', 'https://www.youtube.com/watch?v=heroSlide01', ['automation', 'mesecons']),
+        makeHeroPkg(2, 'author2', 'game_vimeo2', 'game', 'https://vimeo.com/234567890'),
+        makeHeroPkg(3, 'author3', 'txp_pt3', 'txp', 'https://peertube.social/w/peertube333'),
+        makeHeroPkg(4, 'author4', 'mod_mp4_4', 'mod', 'https://cdn.example.com/hero4.mp4'),
+        makeHeroPkg(5, 'author5', 'mod_yt5', 'mod', 'https://www.youtube.com/watch?v=heroSlide05')
+      ];
+      (pkgService as any)._packages.set(slidePkgs);
+
+      // 1. Mobile viewport (< 768px) suppresses inline hero video autoplay, but still offers Enlarge button
+      mockDesktop = false;
+      const mobileFixture = TestBed.createComponent(HeroBillboardComponent);
+      const mobileComp = mobileFixture.componentInstance;
+      mobileFixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(HERO_INITIAL_VIDEO_DELAY_MS + 100);
+      mobileFixture.detectChanges();
+      expect(mobileComp.isHeroVideoEnvironmentAllowed()).toBe(false);
+      expect(mobileComp.mountedSlideIds().length).toBe(0);
+      expect(mobileFixture.nativeElement.querySelector('[data-testid="hero-video-enlarge"]')).not.toBeNull();
+      expect(mobileFixture.nativeElement.querySelector('[data-testid="hero-video-play-pause"]')).toBeNull();
+      mobileFixture.destroy();
+
+      // 2. Reduced motion suppresses inline hero video autoplay
+      mockDesktop = true;
+      mockReducedMotion = true;
+      const rmFixture = TestBed.createComponent(HeroBillboardComponent);
+      const rmComp = rmFixture.componentInstance;
+      rmFixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(HERO_INITIAL_VIDEO_DELAY_MS + 100);
+      rmFixture.detectChanges();
+      expect(rmComp.isHeroVideoEnvironmentAllowed()).toBe(false);
+      expect(rmComp.mountedSlideIds().length).toBe(0);
+      rmFixture.destroy();
+
+      // 3. Desktop/tablet viewport activates Slide 0 after HERO_INITIAL_VIDEO_DELAY_MS
+      mockReducedMotion = false;
+      const heroFixture = TestBed.createComponent(HeroBillboardComponent);
+      const heroComp = heroFixture.componentInstance;
+      heroFixture.detectChanges();
+      await Promise.resolve();
+
+      expect(heroComp.isHeroVideoEnvironmentAllowed()).toBe(true);
+      expect(heroComp.mountedSlideIds()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(HERO_INITIAL_VIDEO_DELAY_MS + 20);
+      heroFixture.detectChanges();
+
+      const slide0 = heroComp.showcase()[0];
+      expect(heroComp.activatedSlideId()).toBe(slide0.id);
+      expect(heroComp.mountedSlideIds()).toEqual([slide0.id]);
+      expect(heroComp.isSlideVideoPlaying(slide0, 0)).toBe(true);
+
+      // Controls are present with WCAG aria-pressed states
+      const playPauseBtn = heroFixture.nativeElement.querySelector('[data-testid="hero-video-play-pause"]') as HTMLButtonElement;
+      const muteBtn = heroFixture.nativeElement.querySelector('[data-testid="hero-video-mute"]') as HTMLButtonElement;
+      expect(playPauseBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(muteBtn.getAttribute('aria-pressed')).toBe('false');
+
+      // Record playback progress and verify YouTube onStateChange=0 resets & loops from 0:00
+      const players0 = heroComp.heroVideoPlayers();
+      expect(players0.length).toBe(1);
+      const iframe0 = heroFixture.nativeElement.querySelector('iframe') as HTMLIFrameElement;
+      const postMessages0: Array<{ payload: any; origin: string }> = [];
+      Object.defineProperty(iframe0, 'contentWindow', {
+        configurable: true,
+        value: {
+          postMessage: (msg: string, origin: string) => {
+            postMessages0.push({ payload: JSON.parse(msg), origin });
+          }
+        }
+      });
+
+      players0[0].handleWindowMessage(
+        new MessageEvent('message', {
+          origin: 'https://www.youtube-nocookie.com',
+          data: JSON.stringify({ event: 'infoDelivery', info: { playerState: 1, currentTime: 19.4, duration: 45 } })
+        })
+      );
+      expect(heroComp.getSlideStartSeconds(slide0.id)).toBe(19);
+
+      players0[0].handleWindowMessage(
+        new MessageEvent('message', {
+          origin: 'https://www.youtube-nocookie.com',
+          data: JSON.stringify({ event: 'onStateChange', info: 0 })
+        })
+      );
+      expect(heroComp.getSlideStartSeconds(slide0.id)).toBe(0);
+      expect(postMessages0.some(m => m.payload.func === 'seekTo' && m.payload.args?.[0] === 0)).toBe(true);
+      expect(postMessages0.some(m => m.payload.func === 'playVideo')).toBe(true);
+
+      // Advance playback to 12.6s again, then test Unmute pausing 12s auto-slide
+      players0[0].handleWindowMessage(
+        new MessageEvent('message', {
+          origin: 'https://www.youtube-nocookie.com',
+          data: JSON.stringify({ event: 'infoDelivery', info: { playerState: 1, currentTime: 12.6, duration: 45 } })
+        })
+      );
+
+      heroComp.toggleHeroVideoMute(new MouseEvent('click'));
+      heroFixture.detectChanges();
+      expect(heroComp.isHeroVideoMuted()).toBe(false);
+      expect(heroComp.isAutoSlidePausedByUnmutedVideo()).toBe(true);
+      expect(muteBtn.getAttribute('aria-pressed')).toBe('true');
+
+      // 12s interval must NOT advance slide while video is unmuted
+      await vi.advanceTimersByTimeAsync(12500);
+      heroFixture.detectChanges();
+      expect(heroComp.currentIndex()).toBe(0);
+
+      // Pause/resume via Play/Pause button
+      heroComp.toggleHeroVideoPlayPause(new MouseEvent('click'));
+      heroFixture.detectChanges();
+      expect(heroComp.isHeroVideoUserPaused()).toBe(true);
+      expect(heroComp.isSlideVideoPlaying(slide0, 0)).toBe(false);
+      expect(playPauseBtn.getAttribute('aria-pressed')).toBe('false');
+
+      // Switching to Slide 1 resets mute=true and userPaused=false, pauses Slide 0 in place, and activates Slide 1
+      heroComp.next(new MouseEvent('click'));
+      heroFixture.detectChanges();
+      expect(heroComp.currentIndex()).toBe(1);
+      expect(heroComp.isHeroVideoMuted()).toBe(true);
+      expect(heroComp.isHeroVideoUserPaused()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(HERO_SLIDE_SETTLE_DELAY_MS + 20);
+      heroFixture.detectChanges();
+      const slide1 = heroComp.showcase()[1];
+      expect(heroComp.activatedSlideId()).toBe(slide1.id);
+      expect(heroComp.mountedSlideIds()).toEqual([slide0.id, slide1.id]);
+      expect(heroComp.isSlideVideoPlaying(slide0, 0)).toBe(false);
+      expect(heroComp.isSlideVideoPlaying(slide1, 1)).toBe(true);
+
+      // Cycle across remaining slides to test Tier-2 immediate unmount and Tier-1 LRU cap (HERO_MAX_WARM_PLAYERS = 3)
+      for (let step = 2; step < heroComp.showcase().length; step++) {
+        const leavingPkg = heroComp.currentPkg()!;
+        const leavingIsTier2 = !heroComp.isTier1Provider(leavingPkg.video_url);
+        heroComp.next(new MouseEvent('click'));
+        heroFixture.detectChanges();
+        if (leavingIsTier2) {
+          expect(heroComp.mountedSlideIds()).not.toContain(leavingPkg.id);
+        }
+        await vi.advanceTimersByTimeAsync(HERO_SLIDE_SETTLE_DELAY_MS + 20);
+        heroFixture.detectChanges();
+        expect(heroComp.mountedSlideIds().length).toBeLessThanOrEqual(HERO_MAX_WARM_PLAYERS);
+      }
+
+      // Slide 0 was evicted after cycling > 3 Tier-1 slides, but its 12s timestamp is preserved for remount
+      if (!heroComp.mountedSlideIds().includes(slide0.id)) {
+        expect(heroComp.getSlideStartSeconds(slide0.id)).toBe(12);
+      }
+
+      // Navigate back to Slide 0 -> remounts at &start=12
+      heroComp.goTo(0, new MouseEvent('click'));
+      heroFixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(HERO_SLIDE_SETTLE_DELAY_MS + 20);
+      heroFixture.detectChanges();
+      expect(heroComp.activatedSlideId()).toBe(slide0.id);
+      const remountedUrl = heroComp.getSlideSafeEmbedUrl(slide0);
+      expect(remountedUrl).toBeTruthy();
+      expect(heroComp.getSlideMountStartSeconds(slide0.id)).toBe(12);
+
+      // Hovering a package card pauses active hero video via activeHoverVideoPackageId
+      pkgService.setActiveHoverVideoPackageId('some/hovered_pkg');
+      heroFixture.detectChanges();
+      expect(heroComp.isSlideVideoPlaying(slide0, 0)).toBe(false);
+      pkgService.clearActiveHoverVideoPackageId('some/hovered_pkg');
+      heroFixture.detectChanges();
+      expect(heroComp.isSlideVideoPlaying(slide0, 0)).toBe(true);
+
+      // Enlarge hands off current seconds to Video Theater and pauses hero video via hasBlockingOverlay
+      heroComp.onHeroVideoTimeChange(slide0.id, 27.4);
+      heroComp.enlargeHeroVideo(new MouseEvent('click'));
+      heroFixture.detectChanges();
+      expect(pkgService.activeVideoTheater()?.pkg.id).toBe(slide0.id);
+      expect(pkgService.activeVideoTheater()?.startSeconds).toBe(27);
+      expect(heroComp.isSlideVideoPlaying(slide0, 0)).toBe(false);
+
+      pkgService.closeVideoTheater();
+      heroFixture.detectChanges();
+      expect(heroComp.currentPkg()?.id).toBe(slide0.id);
+      expect(heroComp.isSlideVideoPlaying(slide0, heroComp.currentIndex())).toBe(true);
+
+      heroFixture.destroy();
+    } finally {
+      vi.useRealTimers();
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it('should mount hero video when video_url arrives asynchronously via hydration and double slide auto-advance duration to 24s for active video slides', async () => {
+    const origMatchMedia = window.matchMedia;
+    (window as any).matchMedia = (q: string) => ({
+      matches: q.includes('min-width: 768px'),
+      media: q,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pkgService = TestBed.inject(PackageService);
+      const slideAPkg = (pkgService as any).normalizePackage({
+        id: 'mineclonia/mineclonia',
+        author: 'mineclonia',
+        name: 'mineclonia',
+        title: 'Mineclonia',
+        type: 'game',
+        short_desc: 'Survival sandbox game',
+        thumbnail: 'https://content.luanti.org/uploads/mineclonia.png',
+        banner: 'https://content.luanti.org/uploads/mineclonia.png',
+        downloads: 599300,
+        score: 4.9,
+        featured: true,
+        rating_checked: true,
+        license: 'GPL-3.0-only'
+      });
+      const slideBPkg = (pkgService as any).normalizePackage({
+        id: 'authorB/plain_mod',
+        author: 'authorB',
+        name: 'plain_mod',
+        title: 'Plain Static Slide',
+        type: 'mod',
+        short_desc: 'No video mod',
+        thumbnail: 'https://content.luanti.org/uploads/plain.png',
+        banner: 'https://content.luanti.org/uploads/plain.png',
+        downloads: 40000,
+        score: 4.5,
+        tags: ['automation', 'mesecons'],
+        rating_checked: true,
+        license: 'MIT'
+      });
+
+      const ensureHeroSpy = vi.spyOn(pkgService, 'ensureHeroSlideVideoHydrated');
+      (pkgService as any)._packages.set([slideAPkg, slideBPkg]);
+
+      const heroFixture = TestBed.createComponent(HeroBillboardComponent);
+      const heroComp = heroFixture.componentInstance;
+      heroFixture.detectChanges();
+      await Promise.resolve();
+
+      // Ensure active slide initially lacks video_url -> triggers ensureHeroSlideVideoHydrated and uses 12s duration
+      const initialSlide = heroComp.currentPkg()!;
+      expect(initialSlide.video_url).toBeUndefined();
+      expect(ensureHeroSpy).toHaveBeenCalledWith(expect.objectContaining({ id: initialSlide.id }));
+      expect(heroComp.getActiveSlideAutoAdvanceMs()).toBe(HERO_SLIDE_DURATION_MS);
+
+      // Navigate to the non-video slide first and verify it advances after 12s
+      const plainIdx = heroComp.showcase().findIndex(p => p.id === slideBPkg.id);
+      heroComp.goTo(plainIdx, new MouseEvent('click'));
+      heroFixture.detectChanges();
+      await Promise.resolve();
+      expect(heroComp.getActiveSlideAutoAdvanceMs()).toBe(HERO_SLIDE_DURATION_MS);
+
+      await vi.advanceTimersByTimeAsync(HERO_SLIDE_DURATION_MS + 20);
+      heroFixture.detectChanges();
+      await Promise.resolve();
+
+      // Now on Mineclonia (no video_url yet). Simulate async catalog patch delivering video_url from hydration
+      const activeBeforePatch = heroComp.currentPkg()!;
+      expect(activeBeforePatch.id).toBe(slideAPkg.id);
+      (pkgService as any)._packages.update((curr: LuantiPackage[]) =>
+        curr.map(p =>
+          p.id === slideAPkg.id
+            ? {
+                ...p,
+                video_url: 'https://www.youtube.com/watch?v=minecloniaTrailer',
+                video_thumbnail_url: 'https://i.ytimg.com/vi/minecloniaTrailer/hqdefault.jpg'
+              }
+            : p
+        )
+      );
+      heroFixture.detectChanges();
+      await Promise.resolve();
+
+      expect(heroComp.getActiveSlideAutoAdvanceMs()).toBe(HERO_VIDEO_SLIDE_DURATION_MS);
+
+      // Settle delay mounts and starts the newly hydrated video
+      await vi.advanceTimersByTimeAsync(HERO_SLIDE_SETTLE_DELAY_MS + 20);
+      heroFixture.detectChanges();
+      expect(heroComp.activatedSlideId()).toBe(slideAPkg.id);
+      expect(heroComp.mountedSlideIds()).toContain(slideAPkg.id);
+      expect(heroComp.isSlideVideoPlaying(heroComp.currentPkg()!, heroComp.currentIndex())).toBe(true);
+
+      // After 13s (> 12s normal duration, < 24s video duration), carousel MUST still be on Mineclonia
+      await vi.advanceTimersByTimeAsync(13000);
+      heroFixture.detectChanges();
+      expect(heroComp.currentPkg()?.id).toBe(slideAPkg.id);
+
+      // After remaining 11.5s (total > 24s), carousel advances to next slide
+      await vi.advanceTimersByTimeAsync(11500);
+      heroFixture.detectChanges();
+      expect(heroComp.currentPkg()?.id).toBe(slideBPkg.id);
+
+      heroFixture.destroy();
+    } finally {
+      vi.useRealTimers();
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it('should extract embedded video_url from D1 long_desc and ContentDB detail.long_description in /api/packages/hydrate', async () => {
+    const { onRequestGet: hydrateGet } = await import('../../functions/api/packages/hydrate');
+    const { clearIsolateCachesForTests } = await import('../../functions/api/lib/upstream');
+    const origFetch = globalThis.fetch;
+    clearIsolateCachesForTests();
+    try {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/packages/mineclonia/mineclonia/')) {
+          return new Response(
+            JSON.stringify({
+              author: 'mineclonia',
+              name: 'mineclonia',
+              title: 'Mineclonia',
+              type: 'game',
+              license: 'GPL-3.0-only',
+              downloads: 599300,
+              thumbnail: 'https://content.luanti.org/uploads/mcl_thumb.png',
+              screenshots: ['https://content.luanti.org/uploads/mcl_shot.png'],
+              reviews: { positive: 90, neutral: 2, negative: 1 },
+              long_description: 'Watch the trailer: https://www.youtube.com/watch?v=mcl12345678'
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as any;
+
+      const d1Rows = [
+        {
+          id: 'd1/has_long_desc',
+          author_name: 'd1',
+          name: 'has_long_desc',
+          title: 'D1 Video Game',
+          type: 'game',
+          provider: 'contentdb',
+          license: 'MIT',
+          contentdb_downloads: 50000,
+          downloads_count: 50000,
+          thumbnail_url: 'https://content.luanti.org/uploads/d1_shot.png',
+          banner_url: 'https://content.luanti.org/uploads/d1_shot.png',
+          screenshots: JSON.stringify(['https://content.luanti.org/uploads/d1_shot.png']),
+          tags: JSON.stringify(['sandbox']),
+          review_thread_counts: JSON.stringify({ positive: 10, neutral: 0, negative: 0 }),
+          long_desc: 'Gameplay preview: https://youtu.be/d1vid123456',
+          video_url: null
+        }
+      ];
+
+      const mockDb = {
+        prepare: (sql: string) => ({
+          bind: (..._args: any[]) => ({
+            all: async () => {
+              if (sql.includes('FROM packages')) {
+                return { results: d1Rows };
+              }
+              return { results: [] };
+            },
+            run: async () => ({ meta: { changes: 1 } })
+          })
+        })
+      };
+
+      const res = await hydrateGet({
+        request: new Request('https://luantihub.org/api/packages/hydrate?ids=d1/has_long_desc,mineclonia/mineclonia'),
+        env: { DB: mockDb }
+      });
+      expect(res.status).toBe(200);
+      const json: any = await res.json();
+      expect(json.hydrated['d1/has_long_desc']?.video_url).toBe('https://www.youtube.com/watch?v=d1vid123456');
+      expect(json.hydrated['mineclonia/mineclonia']?.video_url).toBe('https://www.youtube.com/watch?v=mcl12345678');
+    } finally {
+      globalThis.fetch = origFetch;
+      clearIsolateCachesForTests();
+    }
+  });
+
+  it('should upsert ContentDB video metadata into D1 from hydrate & detail endpoints, backfill existing D1 rows once, and load cached video_url on boot', async () => {
+    const { onRequestGet: hydrateGet } = await import('../../functions/api/packages/hydrate');
+    const { onRequestGet: detailGet } = await import('../../functions/api/packages/[author]/[name]/index');
+    const { onRequestGet: bootGet } = await import('../../functions/api/packages/index');
+    const { clearIsolateCachesForTests } = await import('../../functions/api/lib/upstream');
+    const origFetch = globalThis.fetch;
+    clearIsolateCachesForTests();
+
+    try {
+      let detailFetchCalls = 0;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/packages/mineclonia/mineclonia_d1_cache/')) {
+          detailFetchCalls++;
+          return new Response(
+            JSON.stringify({
+              author: 'mineclonia',
+              name: 'mineclonia_d1_cache',
+              title: 'Mineclonia Cache Test',
+              type: 'game',
+              license: 'GPL-3.0-only',
+              media_license: 'CC-BY-SA-4.0',
+              downloads: 599300,
+              short_description: 'Survival sandbox game',
+              thumbnail: 'https://content.luanti.org/uploads/mcl_thumb.png',
+              screenshots: ['https://content.luanti.org/uploads/mcl_shot.png'],
+              reviews: { positive: 90, neutral: 2, negative: 1 },
+              long_description: 'Trailer: https://www.youtube.com/watch?v=mclCache123'
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('/api/packages/novideo/plain_mod/')) {
+          return new Response(
+            JSON.stringify({
+              author: 'novideo',
+              name: 'plain_mod',
+              title: 'Plain Mod',
+              type: 'mod',
+              license: 'MIT',
+              downloads: 500,
+              thumbnail: 'https://content.luanti.org/uploads/plain_thumb.png',
+              screenshots: ['https://content.luanti.org/uploads/plain_shot.png'],
+              reviews: { positive: 3, neutral: 0, negative: 0 },
+              long_description: 'No trailer here'
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('/api/packages/legacy/row_missing_vid/')) {
+          detailFetchCalls++;
+          return new Response(
+            JSON.stringify({
+              author: 'legacy',
+              name: 'row_missing_vid',
+              title: 'Legacy Game',
+              type: 'game',
+              license: 'MIT',
+              downloads: 12000,
+              thumbnail: 'https://content.luanti.org/uploads/leg.png',
+              screenshots: ['https://content.luanti.org/uploads/leg.png'],
+              reviews: { positive: 12, neutral: 0, negative: 0 },
+              long_description: 'Video: https://youtu.be/legVid98765'
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('/api/packages/synced/no_vid_ever/')) {
+          detailFetchCalls++;
+          return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url.includes('/api/packages/?')) {
+          return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as any;
+
+      const executedWrites: Array<{ sql: string; args: any[] }> = [];
+      const legacyD1Rows: any[] = [
+        {
+          id: 'legacy/row_missing_vid',
+          author_name: 'legacy',
+          name: 'row_missing_vid',
+          title: 'Legacy Game',
+          type: 'game',
+          status: 'active',
+          provider: 'contentdb',
+          license: 'MIT',
+          created_at: '2024-05-01T00:00:00Z',
+          contentdb_downloads: 12000,
+          downloads_count: 12000,
+          thumbnail_url: 'https://content.luanti.org/uploads/leg.png',
+          banner_url: 'https://content.luanti.org/uploads/leg.png',
+          screenshots: JSON.stringify(['https://content.luanti.org/uploads/leg.png']),
+          tags: JSON.stringify(['sandbox']),
+          review_thread_counts: JSON.stringify({ positive: 12, neutral: 0, negative: 0 }),
+          long_desc: null,
+          video_url: null,
+          metadata_synced_at: null
+        },
+        {
+          id: 'synced/no_vid_ever',
+          author_name: 'synced',
+          name: 'no_vid_ever',
+          title: 'Synced Static Mod',
+          type: 'mod',
+          provider: 'contentdb',
+          license: 'MIT',
+          contentdb_downloads: 5000,
+          downloads_count: 5000,
+          thumbnail_url: 'https://content.luanti.org/uploads/sync.png',
+          banner_url: 'https://content.luanti.org/uploads/sync.png',
+          screenshots: JSON.stringify(['https://content.luanti.org/uploads/sync.png']),
+          tags: JSON.stringify(['tools']),
+          review_thread_counts: JSON.stringify({ positive: 5, neutral: 0, negative: 0 }),
+          long_desc: null,
+          video_url: null,
+          metadata_synced_at: '2026-12-01T00:00:00Z'
+        }
+      ];
+
+      const hydrateMockDb = {
+        prepare: (sql: string) => ({
+          bind: (...args: any[]) => ({
+            all: async () => {
+              if (sql.includes('FROM packages')) {
+                return { results: legacyD1Rows };
+              }
+              return { results: [] };
+            },
+            run: async () => {
+              executedWrites.push({ sql, args });
+              return { meta: { changes: 1 } };
+            }
+          })
+        })
+      };
+
+      // 1. Hydrate triggers:
+      // - INSERT cache upsert for mineclonia/mineclonia (has video_url, not in D1)
+      // - NO INSERT for novideo/plain_mod (no video_url)
+      // - One-time backfill UPDATE for legacy/row_missing_vid (metadata_synced_at is null)
+      // - NO upstream re-fetch for synced/no_vid_ever (metadata_synced_at already set)
+      const hydrateRes = await hydrateGet({
+        request: new Request(
+          'https://luantihub.org/api/packages/hydrate?ids=mineclonia/mineclonia_d1_cache,novideo/plain_mod,legacy/row_missing_vid,synced/no_vid_ever'
+        ),
+        env: { DB: hydrateMockDb }
+      });
+      expect(hydrateRes.status).toBe(200);
+      const hydrateJson: any = await hydrateRes.json();
+      expect(hydrateJson.hydrated['mineclonia/mineclonia_d1_cache']?.video_url).toBe('https://www.youtube.com/watch?v=mclCache123');
+      expect(hydrateJson.hydrated['legacy/row_missing_vid']?.video_url).toBe('https://www.youtube.com/watch?v=legVid98765');
+
+      const insertWrites = executedWrites.filter(w => w.sql.includes('INSERT INTO packages'));
+      expect(insertWrites.length).toBe(1);
+      expect(insertWrites[0].args[0]).toBe('mineclonia/mineclonia_d1_cache');
+      expect(insertWrites[0].sql).toContain("'contentdb'");
+      expect(insertWrites[0].args).toContain('https://www.youtube.com/watch?v=mclCache123');
+
+      const legacyUpdate = executedWrites.find(
+        w => w.sql.includes('UPDATE packages') && w.args[w.args.length - 1] === 'legacy/row_missing_vid'
+      );
+      expect(legacyUpdate).toBeDefined();
+      expect(legacyUpdate!.sql).toContain('long_desc = COALESCE(long_desc, ?)');
+      expect(legacyUpdate!.args).toContain('https://www.youtube.com/watch?v=legVid98765');
+      expect(detailFetchCalls).toBe(2); // mineclonia + legacy only (synced/no_vid_ever skipped)
+
+      // 2. Detail endpoint (/api/packages/:author/:name/) also upserts into D1 when a pure-ContentDB package has a video
+      clearIsolateCachesForTests();
+      const detailWrites: Array<{ sql: string; args: any[] }> = [];
+      const detailMockDb = {
+        prepare: (sql: string) => ({
+          bind: (...args: any[]) => ({
+            first: async () => null,
+            all: async () => ({ results: [] }),
+            run: async () => {
+              detailWrites.push({ sql, args });
+              return { meta: { changes: 1 } };
+            }
+          })
+        })
+      };
+
+      const detailRes = await detailGet({
+        params: { author: 'mineclonia', name: 'mineclonia_d1_cache' },
+        request: new Request('https://luantihub.org/api/packages/mineclonia/mineclonia_d1_cache/?nocache=1'),
+        env: { DB: detailMockDb }
+      });
+      expect(detailRes.status).toBe(200);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const detailInsert = detailWrites.find(w => w.sql.includes('INSERT INTO packages'));
+      expect(detailInsert).toBeDefined();
+      expect(detailInsert!.args[0]).toBe('mineclonia/mineclonia_d1_cache');
+      expect(detailInsert!.args).toContain('https://www.youtube.com/watch?v=mclCache123');
+
+      // 3. Boot endpoint (/api/packages/?boot=1) includes cached provider='contentdb' rows with video_url (even with empty tags) and keeps source='official'
+      let capturedBootSql = '';
+      const bootMockDb = {
+        prepare: (sql: string) => {
+          const runQuery = async () => {
+            if (sql.includes('FROM packages') && sql.includes('status = \'active\'')) {
+              capturedBootSql = sql;
+              return {
+                results: [
+                  {
+                    id: 'mineclonia/mineclonia_d1_cache',
+                    author_id: null,
+                    author_name: 'mineclonia',
+                    name: 'mineclonia_d1_cache',
+                    title: 'Mineclonia Cache Test',
+                    type: 'game',
+                    short_desc: 'Survival sandbox game',
+                    provider: 'contentdb',
+                    repo_url: '',
+                    thumbnail_url: 'https://content.luanti.org/uploads/mcl_thumb.png',
+                    banner_url: 'https://content.luanti.org/uploads/mcl_shot.png',
+                    screenshots: JSON.stringify(['https://content.luanti.org/uploads/mcl_shot.png']),
+                    tags: null,
+                    license: 'GPL-3.0-only',
+                    media_license: 'CC-BY-SA-4.0',
+                    contentdb_downloads: 599300,
+                    luantihub_downloads: 0,
+                    downloads_count: 599300,
+                    score: 4.9,
+                    review_thread_counts: JSON.stringify({ positive: 90, neutral: 2, negative: 1 }),
+                    video_url: 'https://www.youtube.com/watch?v=mclCache123',
+                    video_thumbnail_url: 'https://i.ytimg.com/vi/mclCache123/hqdefault.jpg'
+                  }
+                ]
+              };
+            }
+            return { results: [] };
+          };
+          return {
+            all: runQuery,
+            bind: (..._args: any[]) => ({
+              all: runQuery,
+              first: async () => null,
+              run: async () => ({ meta: { changes: 1 } })
+            })
+          };
+        }
+      };
+
+      const bootRes = await bootGet({
+        request: new Request('https://luantihub.org/api/packages/?boot=1'),
+        env: { DB: bootMockDb },
+        _internalSwrRebuild: true
+      });
+      expect(bootRes.status).toBe(200);
+      expect(capturedBootSql).toContain("video_url IS NOT NULL AND video_url != ''");
+      const bootJson: any = await bootRes.json();
+      const mclBoot = bootJson.packages.find((p: any) => p.id === 'mineclonia/mineclonia_d1_cache');
+      expect(mclBoot?.video_url).toBe('https://www.youtube.com/watch?v=mclCache123');
+      expect(mclBoot?.source).toBe('official');
+      expect(mclBoot?.sources).toEqual(['official']);
+    } finally {
+      globalThis.fetch = origFetch;
+      clearIsolateCachesForTests();
+    }
+  });
+
+  it('should guard unplayable hero video URLs, ignore paused YouTube infoDelivery, and never re-insert delisted D1 rows in hydrate', async () => {
+    const origMatchMedia = window.matchMedia;
+    (window as any).matchMedia = (q: string) => ({
+      matches: q.includes('min-width: 768px'),
+      media: q,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pkgService = TestBed.inject(PackageService);
+      const sanitizer = TestBed.inject(DomSanitizer);
+
+      // 1. HeroBillboardComponent ignores unplayable/untrusted video_url without rendering black overlay or video controls
+      const unplayablePkg = (pkgService as any).normalizePackage({
+        id: 'evil/bad_video_pkg',
+        author: 'evil',
+        name: 'bad_video_pkg',
+        title: 'Bad Video Slide',
+        type: 'game',
+        short_desc: 'Untrusted video host',
+        thumbnail: 'https://content.luanti.org/uploads/bad.png',
+        banner: 'https://content.luanti.org/uploads/bad.png',
+        downloads: 1000,
+        score: 4.5,
+        rating_checked: true,
+        license: 'MIT'
+      });
+      unplayablePkg.video_url = 'https://evil.example/not-a-video';
+      (pkgService as any)._packages.set([unplayablePkg]);
+
+      const heroFixture = TestBed.createComponent(HeroBillboardComponent);
+      const heroComp = heroFixture.componentInstance;
+      heroFixture.detectChanges();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(HERO_INITIAL_VIDEO_DELAY_MS + 50);
+      heroFixture.detectChanges();
+
+      expect(heroComp.hasPlayableVideo(heroComp.currentPkg())).toBe(false);
+      expect(heroComp.mountedSlideIds()).toEqual([]);
+      expect(heroComp.getActiveSlideAutoAdvanceMs()).toBe(HERO_SLIDE_DURATION_MS);
+      expect(heroFixture.nativeElement.querySelector('[data-testid="hero-video-play-pause"]')).toBeNull();
+      expect(heroFixture.nativeElement.querySelector('[data-testid="hero-video-enlarge"]')).toBeNull();
+      heroFixture.destroy();
+
+      // 2. PreviewVideoPlayerComponent ignores YouTube infoDelivery with playerState: 2 (PAUSED) even when currentTime > 0.05
+      const playerFixture = TestBed.createComponent(PreviewVideoPlayerComponent);
+      const playerComp = playerFixture.componentInstance;
+      const ytUrl = 'https://www.youtube.com/watch?v=pausedState01';
+      const trusted = buildTrustedPreviewVideoEmbed(sanitizer, pkgService, ytUrl)!;
+      playerFixture.componentRef.setInput('videoUrl', ytUrl);
+      playerFixture.componentRef.setInput('safeEmbedUrl', trusted.safeUrl);
+      playerFixture.componentRef.setInput('embedOrigin', trusted.origin);
+      playerFixture.componentRef.setInput('playing', false);
+      playerFixture.detectChanges();
+
+      playerComp.handleWindowMessage(
+        new MessageEvent('message', {
+          origin: 'https://www.youtube-nocookie.com',
+          data: JSON.stringify({ event: 'infoDelivery', info: { playerState: 2, currentTime: 15.2 } })
+        })
+      );
+      expect(playerComp.isReady()).toBe(false);
+      playerFixture.destroy();
+    } finally {
+      vi.useRealTimers();
+      window.matchMedia = origMatchMedia;
+    }
+
+    // 3. hydrate.ts refuses to hydrate or re-insert a delisted/flagged D1 package (even with different ID casing)
+    const { onRequestGet: hydrateGet } = await import('../../functions/api/packages/hydrate');
+    const { clearIsolateCachesForTests } = await import('../../functions/api/lib/upstream');
+    const origFetch = globalThis.fetch;
+    clearIsolateCachesForTests();
+    try {
+      let upstreamCalledForDelisted = false;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('blocked/delisted_mod')) {
+          upstreamCalledForDelisted = true;
+        }
+        return new Response('{}', { status: 404 });
+      }) as any;
+
+      const d1Writes: Array<{ sql: string; args: any[] }> = [];
+      const mockDb = {
+        prepare: (sql: string) => ({
+          bind: (...args: any[]) => ({
+            all: async () => {
+              if (sql.includes('FROM packages')) {
+                return {
+                  results: [
+                    {
+                      id: 'Blocked/Delisted_Mod',
+                      author_name: 'Blocked',
+                      name: 'Delisted_Mod',
+                      title: 'Delisted Mod',
+                      type: 'mod',
+                      status: 'delisted',
+                      provider: 'contentdb',
+                      license: 'MIT'
+                    }
+                  ]
+                };
+              }
+              return { results: [] };
+            },
+            run: async () => {
+              d1Writes.push({ sql, args });
+              return { meta: { changes: 1 } };
+            }
+          })
+        })
+      };
+
+      const res = await hydrateGet({
+        request: new Request('https://luantihub.org/api/packages/hydrate?ids=blocked/delisted_mod'),
+        env: { DB: mockDb }
+      });
+      expect(res.status).toBe(200);
+      const json: any = await res.json();
+      expect(json.hydrated['blocked/delisted_mod']).toBeUndefined();
+      expect(upstreamCalledForDelisted).toBe(false);
+      expect(d1Writes.filter(w => w.sql.includes('INSERT INTO packages')).length).toBe(0);
     } finally {
       globalThis.fetch = origFetch;
       clearIsolateCachesForTests();

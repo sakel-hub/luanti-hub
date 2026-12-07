@@ -145,6 +145,8 @@ export const fr: TranslationDictionary = {
     muteVideo: 'Couper le son',
     unmuteVideo: 'Activer le son',
     enlargeVideo: 'Agrandir la vidéo',
+    pauseVideo: 'Mettre la vidéo en pause',
+    playVideo: 'Lire la vidéo',
     viewPackageDetails: 'Voir les détails du paquet',
     organicCodeLabel: 'Code 100 % Bio',
     organicCodeTooltip: 'Zéro additif artificiel. Cultivé avec du soleil, du café et de la patience.',

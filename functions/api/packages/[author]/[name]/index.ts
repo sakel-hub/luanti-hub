@@ -2572,7 +2572,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
     d1ReviewAvg
   );
 
-  // Only backfill D1 if this package already exists in D1 (never insert new upstream ContentDB packages into D1 on GET reads)
+  // Backfill existing D1 rows, or cache a lightweight ContentDB row when a trailer video_url is discovered
   if (context.env.DB && d1Pkg && !isLite) {
     const targetRowId = d1Pkg.id;
     const newRevCountsJson =
@@ -2707,6 +2707,82 @@ export async function onRequestGet(context: { request?: Request; params: { autho
         }
       })();
     }
+  } else if (
+    context.env.DB &&
+    !d1Pkg &&
+    !isLite &&
+    videoUrl &&
+    upstreamData &&
+    claimD1BackfillSlot(canonicalId, `detail-video-upsert:${videoUrl}`)
+  ) {
+    const cacheAuthor = String(upstreamData.author || author || '').trim() || author;
+    const cacheName = String(upstreamData.name || name || '').trim() || name;
+    const cacheTitle = String(upstreamData.title || cacheName).trim() || cacheName;
+    const rawDetailType = String(upstreamData.type || 'mod').toLowerCase();
+    const cacheType = ['mod', 'game', 'txp', 'modpack'].includes(rawDetailType) ? rawDetailType : 'mod';
+    const trimmedLongDesc =
+      extractedLongDesc && extractedLongDesc.trim() ? extractedLongDesc.trim().slice(0, 12000) : null;
+    const cacheScore = resolvedScore >= 1 && resolvedScore <= 5 ? resolvedScore : 0;
+    const runDetailVideoCacheUpsert = () =>
+      context.env.DB.prepare(`
+        INSERT INTO packages (
+          id, author_id, author_name, name, title, type, short_desc, long_desc, repo_url,
+          provider, thumbnail_url, banner_url, screenshots, license, media_license, tags,
+          min_minetest_version, status, downloads_count, contentdb_downloads, luantihub_downloads,
+          video_url, video_thumbnail_url, dev_state, review_thread_counts, score, metadata_synced_at
+        )
+        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 'contentdb', ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 0, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(id) DO UPDATE SET
+          short_desc = CASE
+            WHEN COALESCE(packages.short_desc, '') = '' THEN COALESCE(excluded.short_desc, packages.short_desc)
+            ELSE packages.short_desc
+          END,
+          long_desc = COALESCE(packages.long_desc, excluded.long_desc),
+          thumbnail_url = CASE
+            WHEN COALESCE(packages.thumbnail_url, '') = '' OR packages.thumbnail_url = 'logo.svg' OR packages.thumbnail_url LIKE '%/thumbnails/%' THEN COALESCE(excluded.thumbnail_url, packages.thumbnail_url)
+            ELSE packages.thumbnail_url
+          END,
+          banner_url = CASE
+            WHEN COALESCE(packages.banner_url, '') = '' OR packages.banner_url = 'logo.svg' OR packages.banner_url LIKE '%/thumbnails/%' THEN COALESCE(excluded.banner_url, packages.banner_url)
+            ELSE packages.banner_url
+          END,
+          screenshots = CASE
+            WHEN COALESCE(packages.screenshots, '') = '' THEN COALESCE(excluded.screenshots, packages.screenshots)
+            ELSE packages.screenshots
+          END,
+          video_url = COALESCE(packages.video_url, excluded.video_url),
+          video_thumbnail_url = COALESCE(packages.video_thumbnail_url, excluded.video_thumbnail_url),
+          review_thread_counts = CASE
+            WHEN COALESCE(packages.review_thread_counts, '') = '' OR packages.review_thread_counts = '{"positive":0,"neutral":0,"negative":0}' THEN COALESCE(excluded.review_thread_counts, packages.review_thread_counts)
+            ELSE packages.review_thread_counts
+          END,
+          metadata_synced_at = CURRENT_TIMESTAMP
+        WHERE packages.status = 'active'
+      `).bind(
+        canonicalId,
+        cacheAuthor,
+        cacheName,
+        cacheTitle,
+        cacheType,
+        shortDesc || '',
+        trimmedLongDesc,
+        repoUrl || '',
+        resolvedThumb || null,
+        resolvedBanner || null,
+        screenshots.length > 0 ? JSON.stringify(screenshots) : null,
+        resolvedLicense || '',
+        resolvedMediaLicense || resolvedLicense || '',
+        mergedTags.length > 0 ? JSON.stringify(mergedTags) : null,
+        minVersion || '5.0.0',
+        totalDownloads,
+        contentdbDownloads,
+        videoUrl,
+        videoThumbnailUrl || null,
+        devState || null,
+        reviewThreadCounts ? JSON.stringify(reviewThreadCounts) : null,
+        cacheScore
+      ).run();
+    runWithD1ColumnFallback(context.env.DB, runDetailVideoCacheUpsert).catch(() => {});
   }
 
   const enrichedFrecency = computeLuantiHubFrecencyMetrics({

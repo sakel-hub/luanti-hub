@@ -25,7 +25,8 @@ import {
   normalizeUtcIsoTimestamp,
   isCreatedIn2026OrUnknown,
   resolveGitProviderFromRepoUrl,
-  runWithD1ColumnFallback
+  runWithD1ColumnFallback,
+  claimD1BackfillSlot
 } from '../lib/upstream';
 import { verifySameOriginMutation } from '../auth/lib/session';
 import { reconcilePackageDownloadCounts } from '../../../src/app/core/models/package.model';
@@ -112,6 +113,7 @@ async function handleHydrateRequest(
 
   if (rawIds.length > 0) {
     const missingIds = new Set<string>(rawIds.map(id => id.toLowerCase()));
+    const blockedLowerIds = new Set<string>();
     const d1ById = new Map<string, any>();
     const dailyDlByLowerId = new Map<string, number>();
     const promoTagsByLowerId = new Map<string, string[]>();
@@ -125,10 +127,10 @@ async function handleHydrateRequest(
         const lowerPlaceholders = lowerIds.map(() => '?').join(', ');
         const [d1Res, dailyDlRes, promoTagsRes, d1ReviewsRes, cachedScoresList] = await Promise.all([
           env.DB.prepare(
-            `SELECT id, author_id, author_name, name, title, type, short_desc, long_desc, status, provider, repo_url, thumbnail_url, banner_url, screenshots, created_at, updated_at, dev_state, tags, badge_tags, license, media_license, min_minetest_version, latest_commit_sha, metadata_synced_at, license_override, downloads_count, contentdb_downloads, luantihub_downloads, score, review_thread_counts, download_size, file_size, video_url, video_thumbnail_url FROM packages WHERE (id IN (${placeholders}) OR LOWER(id) IN (${lowerPlaceholders})) AND status = 'active'`
+            `SELECT id, author_id, author_name, name, title, type, short_desc, long_desc, status, provider, repo_url, thumbnail_url, banner_url, screenshots, created_at, updated_at, dev_state, tags, badge_tags, license, media_license, min_minetest_version, latest_commit_sha, metadata_synced_at, license_override, downloads_count, contentdb_downloads, luantihub_downloads, score, review_thread_counts, download_size, file_size, video_url, video_thumbnail_url FROM packages WHERE (id IN (${placeholders}) OR LOWER(id) IN (${lowerPlaceholders}))`
           ).bind(...exactAndLowerIds, ...lowerIds).all().catch(() =>
             env.DB.prepare(
-              `SELECT * FROM packages WHERE (id IN (${placeholders}) OR LOWER(id) IN (${lowerPlaceholders})) AND status = 'active'`
+              `SELECT * FROM packages WHERE (id IN (${placeholders}) OR LOWER(id) IN (${lowerPlaceholders}))`
             ).bind(...exactAndLowerIds, ...lowerIds).all()
           ),
           env.DB.prepare(
@@ -183,6 +185,11 @@ async function handleHydrateRequest(
         for (const row of (d1Res?.results || [])) {
           if (!row?.id) continue;
           const lowerKey = String(row.id).toLowerCase();
+          if (row.status && String(row.status).toLowerCase() !== 'active') {
+            blockedLowerIds.add(lowerKey);
+            missingIds.delete(lowerKey);
+            continue;
+          }
           d1ById.set(lowerKey, row);
           const d1PromoTags = promoTagsByLowerId.get(lowerKey) || [];
           const parsedTags = Array.from(new Set([...parseJsonArray(row.tags), ...d1PromoTags])).filter(Boolean);
@@ -242,6 +249,7 @@ async function handleHydrateRequest(
             ? (formatContentDbCdnUrl(rawNonGitRowThumb, 'tile') || rawNonGitRowThumb)
             : (gitShotD1 || sanitizedRowThumb);
 
+          const d1RowVideo = extractEmbeddedVideo(row.video_url, row.video_thumbnail_url, row.long_desc);
           hydratedMap[lowerKey] = {
             id: row.id,
             author_id: row.author_id && !String(row.author_id).startsWith('ext_') ? String(row.author_id) : undefined,
@@ -261,8 +269,8 @@ async function handleHydrateRequest(
             file_size: row.file_size || undefined,
             ...(row.latest_commit_sha ? { latest_commit_sha: String(row.latest_commit_sha).slice(0, 12) } : {}),
             ...(row.updated_at ? { updated_at: row.updated_at } : {}),
-            video_url: row.video_url || undefined,
-            video_thumbnail_url: row.video_thumbnail_url || undefined,
+            video_url: d1RowVideo.video_url,
+            video_thumbnail_url: d1RowVideo.video_thumbnail_url,
             repo_url: row.repo_url || undefined,
             thumbnail: formattedRowThumb,
             banner: selectSharpPackageBanner(
@@ -280,6 +288,16 @@ async function handleHydrateRequest(
             row.provider === 'contentdb' &&
             Boolean(row.repo_url) &&
             !(Number(row.contentdb_downloads || 0) > 0);
+          const needsD1Jam2026GameScan =
+            row.type === 'game' &&
+            isCreatedIn2026OrUnknown(row.created_at) &&
+            !parsedTags.includes('jam_game_2026');
+          const needsInitialVideoSync =
+            isOfficialD1Row &&
+            !d1RowVideo.video_url &&
+            !row.long_desc &&
+            !row.metadata_synced_at &&
+            !needsD1Jam2026GameScan;
           if (
             row.license &&
             !potentiallyPoisonedCdbRow &&
@@ -287,13 +305,10 @@ async function handleHydrateRequest(
             hasRealTags &&
             Boolean(hydratedMap[lowerKey].thumbnail) &&
             hasSharpRowBanner &&
-            (!isOfficialD1Row || Boolean(parsedRowRevCounts))
+            (!isOfficialD1Row || Boolean(parsedRowRevCounts)) &&
+            !needsInitialVideoSync
           ) {
             missingIds.delete(lowerKey);
-            const needsD1Jam2026GameScan =
-              row.type === 'game' &&
-              isCreatedIn2026OrUnknown(row.created_at) &&
-              !parsedTags.includes('jam_game_2026');
             const needsD1LicenseSync =
               row.provider !== 'contentdb' &&
               !row.metadata_synced_at &&
@@ -613,8 +628,13 @@ async function handleHydrateRequest(
             : detail?.min_minetest_version;
           let minVer = (rawMinVer && String(rawMinVer).toLowerCase() !== 'none' ? String(rawMinVer) : '') || existing.min_minetest_version || '5.0.0';
           let repoUrl = detail?.repo || detail?.repo_url || existing.repo_url || '';
-          let videoUrl = detail?.video_url || existing.video_url || undefined;
-          let videoThumbUrl = detail?.video_thumbnail_url || existing.video_thumbnail_url || undefined;
+          const detailExtractedVideo = extractEmbeddedVideo(
+            detail?.video_url || existing.video_url,
+            detail?.video_thumbnail_url || existing.video_thumbnail_url,
+            detail?.long_description || existingD1Row?.long_desc
+          );
+          let videoUrl = detailExtractedVideo.video_url;
+          let videoThumbUrl = detailExtractedVideo.video_thumbnail_url;
           let shortDesc = detail?.short_desc || detail?.short_description || undefined;
           let title = detail?.title || name;
           let devState = detail?.dev_state || existing.dev_state || undefined;
@@ -795,7 +815,12 @@ async function handleHydrateRequest(
             screenshots: mergedHydrateScreenshots.length > 0 ? mergedHydrateScreenshots : undefined
           };
 
-          // Only backfill D1 if this package already exists in D1 AND a missing/refreshed field was discovered
+          // Only backfill D1 if this package already exists in D1 AND a missing/refreshed field was discovered,
+          // OR upsert a lightweight ContentDB cache row when a package with a trailer video_url is discovered.
+          const trimmedDetailLongDesc =
+            typeof detail?.long_description === 'string' && detail.long_description.trim()
+              ? detail.long_description.trim().slice(0, 12000)
+              : null;
           if (env.DB && existingD1Row) {
             const existingValidRevCounts = parseNonZeroReviewThreadCounts(existingD1Row.review_thread_counts);
             const newLic =
@@ -807,6 +832,7 @@ async function handleHydrateRequest(
                 ? mediaLic
                 : null;
             const newVid = !existingD1Row.video_url && videoUrl ? videoUrl : null;
+            const newLongDesc = !existingD1Row.long_desc && trimmedDetailLongDesc ? trimmedDetailLongDesc : null;
             const newRevCounts = !existingValidRevCounts && detailRevCounts
               ? JSON.stringify(detailRevCounts)
               : null;
@@ -856,6 +882,7 @@ async function handleHydrateRequest(
               newLic ||
               newMediaLic ||
               newVid ||
+              newLongDesc ||
               newThumb ||
               newBanner ||
               newRevCounts ||
@@ -869,6 +896,7 @@ async function handleHydrateRequest(
                 env.DB.prepare(`
                   UPDATE packages
                   SET provider = COALESCE(?, provider),
+                      long_desc = COALESCE(long_desc, ?),
                       thumbnail_url = CASE
                         WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%/storage/screenshots/%' OR thumbnail_url LIKE '%/shot-0.png' OR thumbnail_url LIKE '%/thumbnails/%' THEN COALESCE(?, thumbnail_url)
                         ELSE thumbnail_url
@@ -906,6 +934,7 @@ async function handleHydrateRequest(
                   WHERE id = ?
                 `).bind(
                   healedProvider || null,
+                  newLongDesc,
                   newThumb || newBanner,
                   newBanner,
                   newBanner,
@@ -932,6 +961,78 @@ async function handleHydrateRequest(
                 )
               );
             }
+          } else if (
+            env.DB &&
+            !existingD1Row &&
+            !blockedLowerIds.has(lowerKey) &&
+            videoUrl &&
+            detail &&
+            claimD1BackfillSlot(canonicalId, `hydrate-video-upsert:${videoUrl}`)
+          ) {
+            const cacheAuthor = String(detail.author || author || '').trim() || author;
+            const cacheName = String(detail.name || name || '').trim() || name;
+            const cacheTitle = String(title || cacheName).trim() || cacheName;
+            const cacheScore = resolvedScore >= 1 && resolvedScore <= 5 ? resolvedScore : 0;
+            persistStatements.push(
+              env.DB.prepare(`
+                INSERT INTO packages (
+                  id, author_id, author_name, name, title, type, short_desc, long_desc, repo_url,
+                  provider, thumbnail_url, banner_url, screenshots, license, media_license, tags,
+                  min_minetest_version, status, downloads_count, contentdb_downloads, luantihub_downloads,
+                  video_url, video_thumbnail_url, dev_state, review_thread_counts, score, metadata_synced_at
+                )
+                VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 'contentdb', ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 0, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                  short_desc = CASE
+                    WHEN COALESCE(packages.short_desc, '') = '' THEN COALESCE(excluded.short_desc, packages.short_desc)
+                    ELSE packages.short_desc
+                  END,
+                  long_desc = COALESCE(packages.long_desc, excluded.long_desc),
+                  thumbnail_url = CASE
+                    WHEN COALESCE(packages.thumbnail_url, '') = '' OR packages.thumbnail_url = 'logo.svg' OR packages.thumbnail_url LIKE '%/thumbnails/%' THEN COALESCE(excluded.thumbnail_url, packages.thumbnail_url)
+                    ELSE packages.thumbnail_url
+                  END,
+                  banner_url = CASE
+                    WHEN COALESCE(packages.banner_url, '') = '' OR packages.banner_url = 'logo.svg' OR packages.banner_url LIKE '%/thumbnails/%' THEN COALESCE(excluded.banner_url, packages.banner_url)
+                    ELSE packages.banner_url
+                  END,
+                  screenshots = CASE
+                    WHEN COALESCE(packages.screenshots, '') = '' THEN COALESCE(excluded.screenshots, packages.screenshots)
+                    ELSE packages.screenshots
+                  END,
+                  video_url = COALESCE(packages.video_url, excluded.video_url),
+                  video_thumbnail_url = COALESCE(packages.video_thumbnail_url, excluded.video_thumbnail_url),
+                  review_thread_counts = CASE
+                    WHEN COALESCE(packages.review_thread_counts, '') = '' OR packages.review_thread_counts = '{"positive":0,"neutral":0,"negative":0}' THEN COALESCE(excluded.review_thread_counts, packages.review_thread_counts)
+                    ELSE packages.review_thread_counts
+                  END,
+                  metadata_synced_at = CURRENT_TIMESTAMP
+                WHERE packages.status = 'active'
+              `).bind(
+                canonicalId,
+                cacheAuthor,
+                cacheName,
+                cacheTitle,
+                pkgType,
+                shortDesc || '',
+                trimmedDetailLongDesc,
+                repoUrl || '',
+                resolvedHydrateThumb || null,
+                resolvedHydrateBanner || null,
+                mergedHydrateScreenshots.length > 0 ? JSON.stringify(mergedHydrateScreenshots) : null,
+                lic || '',
+                mediaLic || lic || '',
+                detailTags.length > 0 ? JSON.stringify(detailTags) : null,
+                minVer || '5.0.0',
+                totalDl,
+                cdbDl,
+                videoUrl,
+                videoThumbUrl || null,
+                devState || null,
+                detailRevCounts ? JSON.stringify(detailRevCounts) : null,
+                cacheScore
+              )
+            );
           }
         })
       );

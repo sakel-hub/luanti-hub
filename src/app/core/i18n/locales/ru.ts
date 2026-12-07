@@ -145,6 +145,8 @@ export const ru: TranslationDictionary = {
     muteVideo: 'Выключить звук',
     unmuteVideo: 'Включить звук',
     enlargeVideo: 'Увеличить видео',
+    pauseVideo: 'Приостановить видео',
+    playVideo: 'Воспроизвести видео',
     viewPackageDetails: 'Подробнее о пакете',
     organicCodeLabel: '100% Органический код',
     organicCodeTooltip: 'Ноль искусственных добавок. Выращено на солнечном свете, кофе и терпении.',

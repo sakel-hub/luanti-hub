@@ -160,6 +160,8 @@ export interface TranslationDictionary {
     muteVideo: string;
     unmuteVideo: string;
     enlargeVideo: string;
+    pauseVideo: string;
+    playVideo: string;
     viewPackageDetails: string;
     organicCodeLabel?: string;
     organicCodeTooltip?: string;

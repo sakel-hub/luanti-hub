@@ -145,6 +145,8 @@ export const sk: TranslationDictionary = {
     muteVideo: 'Stlmiť zvuk videa',
     unmuteVideo: 'Zapnúť zvuk videa',
     enlargeVideo: 'Zväčšiť video',
+    pauseVideo: 'Pozastaviť video',
+    playVideo: 'Prehrať video',
     viewPackageDetails: 'Zobraziť detaily balíčka',
     organicCodeLabel: '100 % organický kód',
     organicCodeTooltip: 'Nula umelých prísad. Vypestované na slnku, káve a trpezlivosti.',

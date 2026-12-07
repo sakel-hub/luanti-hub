@@ -145,6 +145,8 @@ export const en: TranslationDictionary = {
     muteVideo: 'Mute video',
     unmuteVideo: 'Unmute video',
     enlargeVideo: 'Enlarge video',
+    pauseVideo: 'Pause video',
+    playVideo: 'Play video',
     viewPackageDetails: 'View Package Details',
     organicCodeLabel: '100% Organic Code',
     organicCodeTooltip: 'Zero artificial additives. Grown with sunlight, coffee, and patience.',

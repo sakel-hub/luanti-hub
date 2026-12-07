@@ -328,6 +328,26 @@ export function isSafeDirectVideoUrl(rawUrl?: string | null): boolean {
   }
 }
 
+export type VideoEmbedProvider = 'direct' | 'youtube' | 'vimeo' | 'other';
+
+/**
+ * Classifies a verified video URL into its playback provider tier (`direct`, `youtube`, `vimeo`, or `other`)
+ * so UI components can apply Tier-1 pause/resume vs Tier-2 timestamp-unmount lifecycles.
+ */
+export function getVideoEmbedProvider(rawUrl?: string | null): VideoEmbedProvider | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  if (isSafeDirectVideoUrl(rawUrl)) return 'direct';
+  if (!buildSafeVideoEmbedUrl(rawUrl, { autoplay: false })) return null;
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    if (YOUTUBE_HOSTS.has(host)) return 'youtube';
+    if (VIMEO_HOSTS.has(host)) return 'vimeo';
+    return 'other';
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Builds a reconstructed, strictly allowlisted `https://` iframe embed URL for verified video ecosystems:
  * YouTube (including Invidious/Piped -> `youtube-nocookie.com`), Vimeo (`dnt=1`), PeerTube UUIDs,
@@ -395,7 +415,7 @@ export function buildSafeVideoEmbedUrl(
       if (id && /^\d{6,20}$/.test(id)) {
         const vimeoHash = startSec > 0 ? `#t=${startSec}s` : '';
         if (minimal) {
-          return `https://player.vimeo.com/video/${id}?dnt=1&autoplay=${autoplay}&muted=${mute}&background=1&controls=0&title=0&byline=0&portrait=0${vimeoHash}`;
+          return `https://player.vimeo.com/video/${id}?dnt=1&autoplay=${autoplay}&muted=${mute}&background=1&loop=1&controls=0&title=0&byline=0&portrait=0${vimeoHash}`;
         }
         return `https://player.vimeo.com/video/${id}?dnt=1&autoplay=${autoplay}${options.mute ? '&muted=1' : ''}${vimeoHash}`;
       }
@@ -517,7 +537,7 @@ export function buildSafeVideoEmbedUrl(
         const embedBase = `${u.origin}/videos/embed/${safePtId}`;
         const startParam = startSec > 0 ? `&start=${startSec}s` : '';
         if (minimal) {
-          return `${embedBase}?autoplay=${autoplay}&muted=${mute}&controls=0&title=0&warningTitle=0&peertubeLink=0${startParam}`;
+          return `${embedBase}?autoplay=${autoplay}&muted=${mute}&loop=1&controls=0&title=0&warningTitle=0&peertubeLink=0${startParam}`;
         }
         return `${embedBase}?autoplay=${autoplay}${options.mute ? '&muted=1' : ''}${startParam}`;
       }

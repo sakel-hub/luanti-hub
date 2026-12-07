@@ -1,8 +1,6 @@
 import {
   Component,
   ChangeDetectionStrategy,
-  ElementRef,
-  NgZone,
   OnDestroy,
   computed,
   effect,
@@ -20,6 +18,10 @@ import { ImgFallbackDirective } from '../../shared/directives/img-fallback.direc
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { CompactNumberPipe } from '../../shared/pipes/compact-number.pipe';
 import { PackageBadgesComponent } from '../../shared/components/package-badges.component';
+import {
+  PREVIEW_EMBED_FALLBACK_READY_MS,
+  PreviewVideoPlayerComponent
+} from '../../shared/components/preview-video-player.component';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import {
   LucideStar,
@@ -33,7 +35,45 @@ import {
 } from '@lucide/angular';
 
 export const HOVER_VIDEO_INTENT_MS = 180;
-export const HOVER_EMBED_FALLBACK_READY_MS = 320;
+export const HOVER_EMBED_FALLBACK_READY_MS = PREVIEW_EMBED_FALLBACK_READY_MS;
+
+export interface TrustedPreviewVideoEmbed {
+  safeUrl: SafeResourceUrl;
+  origin: string;
+  rawEmbedUrl: string;
+}
+
+/**
+ * Shared vetted helper inside `package-card.component.ts` that builds a minimal-controls,
+ * allowlisted preview embed URL via `PackageService.buildVideoEmbedUrl` and wraps it with
+ * `DomSanitizer.bypassSecurityTrustResourceUrl` for `PreviewVideoPlayerComponent`.
+ */
+export function buildTrustedPreviewVideoEmbed(
+  sanitizer: DomSanitizer,
+  packageService: PackageService,
+  rawUrl?: string | null,
+  startSeconds = 0
+): TrustedPreviewVideoEmbed | null {
+  if (!rawUrl || packageService.isDirectVideoUrl(rawUrl)) return null;
+  const cleanStart = Number.isFinite(startSeconds) && startSeconds > 0 ? Math.floor(startSeconds) : undefined;
+  const embed = packageService.buildVideoEmbedUrl(rawUrl, {
+    autoplay: true,
+    mute: true,
+    minimalControls: true,
+    startSeconds: cleanStart
+  });
+  if (!embed) return null;
+  try {
+    const origin = new URL(embed).origin;
+    return {
+      safeUrl: sanitizer.bypassSecurityTrustResourceUrl(embed),
+      origin,
+      rawEmbedUrl: embed
+    };
+  } catch {
+    return null;
+  }
+}
 
 @Component({
   selector: 'app-package-card',
@@ -44,6 +84,7 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
     TooltipDirective,
     CompactNumberPipe,
     PackageBadgesComponent,
+    PreviewVideoPlayerComponent,
     TranslatePipe,
     LucideStar,
     LucideHeart,
@@ -85,45 +126,20 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
         <!-- Netflix-Style Desktop Hover Video Player (Muted by Default with Mute/Unmute & Enlarge Controls + Obstruction-Free Crop) -->
         @if (isHoverVideoActive() && pkg.video_url) {
           <div class="absolute inset-0 z-20 bg-slate-950 overflow-hidden animate-fade-in">
-            @if (isDirectVideo(pkg.video_url)) {
-              <video
-                #hoverVideoEl
-                [src]="pkg.video_url"
-                [poster]="pkg.video_thumbnail_url || pkg.banner || pkg.thumbnail"
-                [muted]="isHoverMuted()"
-                preload="auto"
-                autoplay
-                loop
-                playsinline
-                disablePictureInPicture
-                (timeupdate)="onDirectVideoTimeUpdate()"
-                controlsList="nodownload nofullscreen noremoteplayback"
-                class="w-full h-full object-cover block pointer-events-none">
-              </video>
-            } @else if (hoverEmbedSafeUrl(); as safeEmbed) {
-              <!-- Vertical aspect-ratio letterbox crop pushes YouTube top title/avatar bar and bottom watermark/controls outside overflow-hidden while keeping the 16:9 video centered -->
-              <iframe
-                #hoverIframeEl
-                [src]="safeEmbed"
-                [title]="pkg.title + ' preview'"
-                (load)="onHoverIframeLoad()"
-                sandbox="allow-scripts allow-same-origin allow-presentation"
-                referrerpolicy="strict-origin-when-cross-origin"
-                tabindex="-1"
-                aria-hidden="true"
-                class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[108%] h-[240%] border-0 pointer-events-none select-none"
-                allow="autoplay; encrypted-media">
-              </iframe>
-              <!-- Smooth thumbnail curtain hides initial YouTube buffer & center play/pause icon flash -->
-              <img
-                [src]="cardBannerUrl()"
-                [fallbackThumbnail]="cardFallbackThumbnail()"
-                appImgFallback
-                alt=""
-                aria-hidden="true"
-                [class]="'absolute inset-0 w-full h-full object-cover block pointer-events-none transition-opacity duration-200 ' + (isEmbedVideoReady() ? 'opacity-0' : 'opacity-100')"
-              />
-            }
+            <app-preview-video-player
+              #previewPlayer
+              [videoUrl]="pkg.video_url"
+              [safeEmbedUrl]="hoverEmbedSafeUrl()"
+              [embedOrigin]="hoverEmbedOriginSignal()"
+              [posterUrl]="cardBannerUrl()"
+              [fallbackThumbnail]="cardFallbackThumbnail()"
+              [title]="pkg.title"
+              [playing]="isHoverVideoActive()"
+              [muted]="isHoverMuted()"
+              [coverMode]="'card'"
+              (readyChange)="isEmbedVideoReady.set($event)"
+              (timeChange)="currentHoverSeconds = $event"
+            />
 
             <!-- Floating Enlarge & Mute/Unmute Action Buttons -->
             <div class="absolute bottom-2 right-2 z-30 flex items-center gap-1.5">
@@ -298,28 +314,24 @@ export class PackageCardComponent implements OnDestroy {
   readonly isFirst = input<boolean>(false);
   readonly isLast = input<boolean>(false);
 
-  readonly hoverVideoRef = viewChild<ElementRef<HTMLVideoElement>>('hoverVideoEl');
-  readonly hoverIframeRef = viewChild<ElementRef<HTMLIFrameElement>>('hoverIframeEl');
+  readonly previewPlayerRef = viewChild<PreviewVideoPlayerComponent>('previewPlayer');
 
   readonly packageService = inject(PackageService);
   readonly settingsService = inject(SettingsService);
   private readonly sanitizer = inject(DomSanitizer);
-  private readonly ngZone = inject(NgZone);
 
   readonly isHoverVideoActive = signal<boolean>(false);
   readonly isHoverMuted = signal<boolean>(true);
   readonly isEmbedVideoReady = signal<boolean>(false);
   readonly hoverEmbedSafeUrl = signal<SafeResourceUrl | null>(null);
+  readonly hoverEmbedOriginSignal = signal<string | null>(null);
   readonly failedBannerUrls = signal<Set<string>>(new Set());
 
   private hoverIntentTimer: ReturnType<typeof setTimeout> | null = null;
-  private embedReadyTimer: ReturnType<typeof setTimeout> | null = null;
   private idleWarmupHandle: number | null = null;
   private idleWarmupIsTimeout = false;
   private isPointerHovering = false;
-  private isMessageListenerAttached = false;
-  private hoverEmbedOrigin: string | null = null;
-  private readonly boundWindowMessageHandler = (event: MessageEvent) => this.onWindowMessage(event);
+  private activeHoverPkgId: string | null = null;
   currentHoverSeconds = 0;
 
   constructor() {
@@ -481,99 +493,9 @@ export class PackageCardComponent implements OnDestroy {
     });
   }
 
-  private markEmbedVideoReady(): void {
-    if (this.embedReadyTimer) {
-      clearTimeout(this.embedReadyTimer);
-      this.embedReadyTimer = null;
-    }
-    if (this.isHoverVideoActive() && !this.isEmbedVideoReady()) {
-      this.ngZone.run(() => {
-        this.isEmbedVideoReady.set(true);
-      });
-    }
-  }
-
-  private attachHoverMessageListener(): void {
-    if (this.isMessageListenerAttached || typeof window === 'undefined') return;
-    this.isMessageListenerAttached = true;
-    this.ngZone.runOutsideAngular(() => {
-      window.addEventListener('message', this.boundWindowMessageHandler);
-    });
-  }
-
-  private detachHoverMessageListener(): void {
-    if (!this.isMessageListenerAttached || typeof window === 'undefined') return;
-    this.isMessageListenerAttached = false;
-    window.removeEventListener('message', this.boundWindowMessageHandler);
-  }
-
-  onDirectVideoTimeUpdate(): void {
-    const videoEl = this.hoverVideoRef()?.nativeElement;
-    if (videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0) {
-      this.currentHoverSeconds = videoEl.currentTime;
-    }
-  }
-
-  onHoverIframeLoad(): void {
-    const iframeWin = this.hoverIframeRef()?.nativeElement?.contentWindow;
-    const targetOrigin = this.hoverEmbedOrigin;
-    if (iframeWin && targetOrigin) {
-      try {
-        iframeWin.postMessage(JSON.stringify({ event: 'listening' }), targetOrigin);
-        iframeWin.postMessage(JSON.stringify({ method: 'addEventListener', value: 'play' }), targetOrigin);
-        iframeWin.postMessage(JSON.stringify({ method: 'addEventListener', value: 'playProgress' }), targetOrigin);
-      } catch {
-        // Ignore cross-origin postMessage restrictions
-      }
-    }
-
-    if (this.embedReadyTimer) {
-      clearTimeout(this.embedReadyTimer);
-    }
-    this.embedReadyTimer = setTimeout(() => {
-      this.embedReadyTimer = null;
-      if (this.isHoverVideoActive()) {
-        this.isEmbedVideoReady.set(true);
-      }
-    }, HOVER_EMBED_FALLBACK_READY_MS);
-  }
-
   onWindowMessage(event: MessageEvent): void {
     if (!this.isHoverVideoActive()) return;
-    if (!this.hoverEmbedOrigin || event.origin !== this.hoverEmbedOrigin) return;
-    const iframeWin = this.hoverIframeRef()?.nativeElement?.contentWindow;
-    if (iframeWin && event.source && event.source !== window && event.source !== iframeWin) {
-      return;
-    }
-    try {
-      const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-      if (!data || typeof data !== 'object') return;
-
-      // YouTube IFrame API events (onStateChange / infoDelivery)
-      if (data.event === 'onStateChange' && Number(data.info) === 1) {
-        this.markEmbedVideoReady();
-        return;
-      }
-      if (data.event === 'infoDelivery' && data.info && typeof data.info === 'object') {
-        if (typeof data.info.currentTime === 'number' && data.info.currentTime > 0) {
-          this.currentHoverSeconds = data.info.currentTime;
-        }
-        if (Number(data.info.playerState) === 1 || Number(data.info.currentTime) > 0.05) {
-          this.markEmbedVideoReady();
-        }
-        return;
-      }
-
-      // Vimeo player events (play / playProgress)
-      if (data.event === 'play' || data.event === 'playProgress') {
-        if (typeof data.data?.seconds === 'number' && data.data.seconds > 0) {
-          this.currentHoverSeconds = data.data.seconds;
-        }
-        this.markEmbedVideoReady();
-      }
-    } catch {
-      // Ignore non-JSON messages
-    }
+    this.previewPlayerRef()?.handleWindowMessage(event);
   }
 
   onCardFocusIn(): void {
@@ -611,20 +533,16 @@ export class PackageCardComponent implements OnDestroy {
       this.isHoverMuted.set(true);
       this.isEmbedVideoReady.set(false);
       if (!this.isDirectVideo(activeVideoUrl)) {
-        const embed = this.buildHoverEmbedUrl(activeVideoUrl);
-        if (!embed) return;
-        try {
-          this.hoverEmbedOrigin = new URL(embed).origin;
-        } catch {
-          this.hoverEmbedOrigin = null;
-          return;
-        }
-        this.hoverEmbedSafeUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(embed));
-        this.attachHoverMessageListener();
+        const trusted = buildTrustedPreviewVideoEmbed(this.sanitizer, this.packageService, activeVideoUrl);
+        if (!trusted) return;
+        this.hoverEmbedOriginSignal.set(trusted.origin);
+        this.hoverEmbedSafeUrl.set(trusted.safeUrl);
       } else {
-        this.hoverEmbedOrigin = null;
+        this.hoverEmbedOriginSignal.set(null);
         this.hoverEmbedSafeUrl.set(null);
       }
+      this.activeHoverPkgId = currentPkg.id;
+      this.packageService.setActiveHoverVideoPackageId(currentPkg.id);
       this.isHoverVideoActive.set(true);
     }, HOVER_VIDEO_INTENT_MS);
   }
@@ -635,20 +553,19 @@ export class PackageCardComponent implements OnDestroy {
 
   private clearHoverVideo(): void {
     this.isPointerHovering = false;
-    this.hoverEmbedOrigin = null;
-    this.detachHoverMessageListener();
+    if (this.activeHoverPkgId) {
+      this.packageService.clearActiveHoverVideoPackageId(this.activeHoverPkgId);
+      this.activeHoverPkgId = null;
+    }
     if (this.hoverIntentTimer) {
       clearTimeout(this.hoverIntentTimer);
       this.hoverIntentTimer = null;
-    }
-    if (this.embedReadyTimer) {
-      clearTimeout(this.embedReadyTimer);
-      this.embedReadyTimer = null;
     }
     this.currentHoverSeconds = 0;
     if (this.isHoverVideoActive()) {
       this.isHoverVideoActive.set(false);
       this.isEmbedVideoReady.set(false);
+      this.hoverEmbedOriginSignal.set(null);
       this.hoverEmbedSafeUrl.set(null);
       this.isHoverMuted.set(true);
     }
@@ -656,11 +573,9 @@ export class PackageCardComponent implements OnDestroy {
 
   enlargeHoverVideo(event: MouseEvent): void {
     event.stopPropagation();
-    const videoEl = this.hoverVideoRef()?.nativeElement;
-    const startSec =
-      videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0
-        ? Math.floor(videoEl.currentTime)
-        : Math.floor(this.currentHoverSeconds || 0);
+    const playerSec = this.previewPlayerRef()?.getCurrentSeconds() ?? 0;
+    const rawSec = playerSec > 0 ? playerSec : this.currentHoverSeconds;
+    const startSec = Number.isFinite(rawSec) && rawSec > 0 ? Math.floor(rawSec) : 0;
     const targetPkg = this.package();
     this.clearHoverVideo();
     this.packageService.openVideoTheater(targetPkg, startSec);
@@ -668,33 +583,7 @@ export class PackageCardComponent implements OnDestroy {
 
   toggleHoverMute(event: MouseEvent): void {
     event.stopPropagation();
-    const nextMuted = !this.isHoverMuted();
-    this.isHoverMuted.set(nextMuted);
-
-    const videoEl = this.hoverVideoRef()?.nativeElement;
-    if (videoEl) {
-      videoEl.muted = nextMuted;
-      if (!nextMuted) {
-        videoEl.volume = 0.75;
-      }
-      return;
-    }
-
-    const iframeEl = this.hoverIframeRef()?.nativeElement;
-    if (iframeEl?.contentWindow && this.hoverEmbedOrigin) {
-      try {
-        iframeEl.contentWindow.postMessage(
-          JSON.stringify({
-            event: 'command',
-            func: nextMuted ? 'mute' : 'unMute',
-            args: []
-          }),
-          this.hoverEmbedOrigin
-        );
-      } catch {
-        // Ignore cross-origin postMessage restrictions
-      }
-    }
+    this.isHoverMuted.update(m => !m);
   }
 
   readonly packageUrl = computed<string>(() => {

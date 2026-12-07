@@ -260,6 +260,8 @@ export class PackageService {
   readonly activeAuthorProfile = this.overlayNav.activeAuthorProfile;
   readonly isLoadingAuthorProfile = this.overlayNav.isLoadingAuthorProfile;
   readonly activeVideoTheater = this.overlayNav.activeVideoTheater;
+  private readonly _activeHoverVideoPackageId = signal<string | null>(null);
+  readonly activeHoverVideoPackageId = this._activeHoverVideoPackageId.asReadonly();
   readonly promotions = this.swimlanesStore.promotions;
   readonly adminPromotions = this.swimlanesStore.adminPromotions;
   readonly latestBlogPost = this.swimlanesStore.latestBlogPost;
@@ -3639,6 +3641,8 @@ export class PackageService {
         (!heroPkg.screenshots || heroPkg.screenshots.length === 0)
       ) {
         this.ensurePackageHydrated(heroPkg, true);
+      } else if (heroPkg && !heroPkg._promo && !heroPkg.video_url) {
+        this.ensureHeroSlideVideoHydrated(heroPkg);
       }
     }
     const promoRowPkgs = this.activePromotionalRows().flatMap(row => row.packages.slice(0, 8));
@@ -4181,20 +4185,38 @@ export class PackageService {
   }
 
   private hydrationDrainScheduled = false;
+  private readonly heroVideoHydrationRequestedIds = new Set<string>();
+
+  /**
+   * Ensures a hero showcase slide without a `video_url` runs one high-priority hydration pass
+   * so embedded trailer links in `long_description` / `README.md` are discovered for hero autoplay.
+   */
+  ensureHeroSlideVideoHydrated(pkg: LuantiPackage | null | undefined): void {
+    if (!pkg || pkg._promo || String(pkg.id || '').startsWith('promo:') || !pkg.author || !pkg.name || pkg.video_url) {
+      return;
+    }
+    const key = pkg.id.toLowerCase();
+    if (this.heroVideoHydrationRequestedIds.has(key) || this.deepHydratedIds.has(key)) {
+      return;
+    }
+    this.heroVideoHydrationRequestedIds.add(key);
+    this.ensurePackageHydrated(pkg, true, true);
+  }
 
   /**
    * Queue background hydration of a package's full ContentDB metrics (downloads, license, tags, min_minetest_version)
    * with priority support for currently visible search/category tiles.
    */
-  ensurePackageHydrated(pkg: LuantiPackage | null | undefined, highPriority = false): void {
+  ensurePackageHydrated(pkg: LuantiPackage | null | undefined, highPriority = false, forceVideoCheck = false): void {
     if (!pkg || !pkg.author || !pkg.name) return;
     const key = pkg.id.toLowerCase();
     const {
       needsRatingCheck: needsOfficialRatingCheck,
       needsSharpBannerCheck: needsOfficialSharpBannerCheck
     } = this.hydrationService.needsOfficialTileRecheck(pkg);
+    const skipHydratedCache = forceVideoCheck && !pkg.video_url;
 
-    if (this.hydratedIds.has(key) && !needsOfficialRatingCheck && !needsOfficialSharpBannerCheck) {
+    if (this.hydratedIds.has(key) && !needsOfficialRatingCheck && !needsOfficialSharpBannerCheck && !skipHydratedCache) {
       if (highPriority) {
         const existingIdx = this.hydrationQueue.findIndex(p => p.id.toLowerCase() === key);
         if (existingIdx > 0) {
@@ -4535,7 +4557,8 @@ export class PackageService {
               (!h.banner || isContentDbThumbnailUrl(h.banner)) &&
               (!pkg.screenshots || pkg.screenshots.length === 0);
             const missingMeta = !h.license && !pkg.license;
-            return missingRating || missingSharpBanner || missingMeta;
+            const missingVideo = !h.video_url && !pkg.video_url;
+            return missingRating || missingSharpBanner || missingMeta || missingVideo;
           });
 
           if (devMissingItems.length > 0) {
@@ -4546,6 +4569,7 @@ export class PackageService {
                 if (!h) return;
                 const needsDetailCall =
                   (!h.license && !pkg.license) ||
+                  (!h.video_url && !pkg.video_url) ||
                   ((!Array.isArray(h.screenshots) || h.screenshots.length === 0) &&
                     (!h.banner || isContentDbThumbnailUrl(h.banner)) &&
                     (!pkg.screenshots || pkg.screenshots.length === 0));
@@ -4559,6 +4583,17 @@ export class PackageService {
                       const cdbDetail = await devRes.json().catch(() => null);
                       if (cdbDetail && typeof cdbDetail === 'object') {
                         h.screenshots_checked = true;
+                        const devVideo = this.extractEmbeddedVideo(
+                          cdbDetail.video_url || h.video_url,
+                          cdbDetail.video_thumbnail_url || h.video_thumbnail_url,
+                          cdbDetail.long_description || cdbDetail.desc
+                        );
+                        if (devVideo.video_url) {
+                          h.video_url = devVideo.video_url;
+                        }
+                        if (devVideo.video_thumbnail_url) {
+                          h.video_thumbnail_url = devVideo.video_thumbnail_url;
+                        }
                         if (!h.license && (cdbDetail.license || cdbDetail.media_license)) {
                           h.license = cdbDetail.license || cdbDetail.media_license;
                           h.media_license = cdbDetail.media_license || cdbDetail.license;
@@ -4702,7 +4737,7 @@ export class PackageService {
           const resolvedVideo = this.extractEmbeddedVideo(
             h.video_url || pkg.video_url,
             h.video_thumbnail_url || pkg.video_thumbnail_url,
-            pkg.desc,
+            h.long_description || pkg.desc,
             pkg.readme
           );
           const repoUrl = this.normalizeGitRepoUrl(h.repo_url || pkg.repo_url);
@@ -9315,6 +9350,16 @@ export class PackageService {
           return pkg;
         })
     );
+  }
+
+  setActiveHoverVideoPackageId(pkgId: string | null): void {
+    this._activeHoverVideoPackageId.set(pkgId || null);
+  }
+
+  clearActiveHoverVideoPackageId(pkgId?: string | null): void {
+    if (!pkgId || this._activeHoverVideoPackageId() === pkgId) {
+      this._activeHoverVideoPackageId.set(null);
+    }
   }
 
   openVideoTheater(pkg: LuantiPackage, startSeconds = 0): void {
