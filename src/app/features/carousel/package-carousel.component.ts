@@ -14,7 +14,7 @@ import { LuantiPackage } from '../../core/models/package.model';
 import { PackageCardComponent } from '../card/package-card.component';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
-import { ThemeIconComponent } from '../../shared/components/theme-icon.component';
+import { ThemeIconComponent, ThemeIconName } from '../../shared/components/theme-icon.component';
 import {
   LucideChevronLeft,
   LucideChevronRight,
@@ -160,7 +160,7 @@ import {
 })
 export class PackageCarouselComponent implements OnDestroy {
   readonly title = input.required<string>();
-  readonly icon = input<'flame' | 'git' | 'zap' | 'gamepad' | 'cpu' | 'palette' | 'trophy' | 'sparkles' | 'star' | 'rocket' | undefined>(undefined);
+  readonly icon = input<ThemeIconName | undefined>(undefined);
   readonly infoTooltip = input<string | undefined>(undefined);
   readonly promoBadge = input<string | undefined>(undefined);
   readonly promoCtaLabel = input<string | undefined>(undefined);

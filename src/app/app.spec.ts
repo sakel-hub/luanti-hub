@@ -6147,6 +6147,7 @@ supported_games = minetest_game, voxelibre
         delete (navigator as any).windowControlsOverlay;
       }
       document.documentElement.classList.remove('wco-active');
+      window.history.replaceState({}, '', '/');
     }
   });
 
@@ -18872,6 +18873,1182 @@ core.register_node(modname .. ":panel", {
     } finally {
       globalThis.fetch = origFetch;
       clearIsolateCachesForTests();
+    }
+  });
+
+  it('should render category-scoped Hero, Top 10, Tag Bar, and curated swimlanes for Games, Mods, Textures, and Git Community while keeping promos Home-only', async () => {
+    const pkgService = TestBed.inject(PackageService);
+    const nowIso = new Date().toISOString();
+
+    const makePkg = (overrides: Partial<LuantiPackage>): LuantiPackage =>
+      (pkgService as any).normalizePackage({
+        id: 'Author/pkg',
+        author: 'Author',
+        name: 'pkg',
+        title: 'Package',
+        type: 'mod',
+        short_desc: 'Test package description',
+        thumbnail: 'https://content.luanti.org/uploads/thumb.png',
+        banner: 'https://content.luanti.org/uploads/banner.png',
+        score: 4.7,
+        downloads: 12000,
+        daily_downloads: 40,
+        weekly_downloads: 240,
+        license: 'MIT',
+        source: 'official',
+        sources: ['official'],
+        tags: [],
+        updated_at: nowIso,
+        created_at: nowIso,
+        ...overrides
+      });
+
+    const gameSurvival = makePkg({
+      id: 'DevOne/survival_world',
+      author: 'DevOne',
+      name: 'survival_world',
+      title: 'Survival World',
+      type: 'game',
+      tags: ['category_survival', 'category_multiplayer', 'survival', 'crafting', 'multiplayer'],
+      downloads: 85000,
+      daily_downloads: 120
+    });
+    const gamePuzzle = makePkg({
+      id: 'DevTwo/logic_maze',
+      author: 'DevTwo',
+      name: 'logic_maze',
+      title: 'Logic Maze',
+      type: 'game',
+      tags: ['category_puzzle', 'category_learning', 'puzzle', 'education', 'gamejam'],
+      downloads: 34000,
+      daily_downloads: 50
+    });
+    const gameGit = makePkg({
+      id: 'GitStudio/git_rpg',
+      author: 'GitStudio',
+      name: 'git_rpg',
+      title: 'Git RPG Adventure',
+      type: 'game',
+      source: 'git',
+      sources: ['git'],
+      repo_url: 'https://codeberg.org/GitStudio/git_rpg',
+      author_id: 'user-git-1',
+      tags: ['category_adventure', 'category_action', 'category_creative', 'organic_code'],
+      badge_tags: ['organic_code'],
+      downloads: 19000,
+      daily_downloads: 35
+    });
+    const modTech = makePkg({
+      id: 'ModderA/pipe_tech',
+      author: 'ModderA',
+      name: 'pipe_tech',
+      title: 'Pipe Tech',
+      type: 'mod',
+      tags: ['technology', 'automation'],
+      downloads: 95000,
+      daily_downloads: 140
+    });
+    const modLib = makePkg({
+      id: 'ModderB/core_lib',
+      author: 'ModderB',
+      name: 'core_lib',
+      title: 'Core Lua API Library',
+      type: 'mod',
+      tags: ['library', 'developer_tools'],
+      downloads: 150000,
+      daily_downloads: 180
+    });
+    const modGit = makePkg({
+      id: 'GitModder/git_mobs',
+      author: 'GitModder',
+      name: 'git_mobs',
+      title: 'Git Mobs Pack',
+      type: 'mod',
+      source: 'git',
+      sources: ['git'],
+      repo_url: 'https://github.com/GitModder/git_mobs',
+      author_id: 'user-git-2',
+      tags: ['mobs', 'mapgen', 'building', 'gui'],
+      downloads: 22000,
+      daily_downloads: 45
+    });
+    const txpPixel = makePkg({
+      id: 'ArtistA/retro16',
+      author: 'ArtistA',
+      name: 'retro16',
+      title: 'Retro 16px Pixel Pack',
+      type: 'txp',
+      tags: ['16px', 'pixel'],
+      game_support: [{ supports: true, game: { id: 'Luanti/minetest_game', author: 'Luanti', name: 'minetest_game', title: 'Minetest Game' } }],
+      downloads: 42000,
+      daily_downloads: 60
+    });
+    const txpHd = makePkg({
+      id: 'ArtistB/ultra_hd',
+      author: 'ArtistB',
+      name: 'ultra_hd',
+      title: 'Ultra HD 128px PBR',
+      type: 'txp',
+      tags: ['hd', 'realistic', 'cartoon'],
+      game_support: [{ supports: true, game: { id: 'ryvnf/mineclonia', author: 'ryvnf', name: 'mineclonia', title: 'Mineclonia' } }],
+      downloads: 61000,
+      daily_downloads: 75
+    });
+    const txpGit = makePkg({
+      id: 'ArtistGit/git_textures',
+      author: 'ArtistGit',
+      name: 'git_textures',
+      title: 'Git Stylized Textures',
+      type: 'txp',
+      source: 'git',
+      sources: ['git'],
+      repo_url: 'https://codeberg.org/ArtistGit/git_textures',
+      author_id: 'user-git-3',
+      tags: ['gui', 'stylized'],
+      downloads: 9000,
+      daily_downloads: 18
+    });
+
+    const catalog = [
+      gameSurvival,
+      gamePuzzle,
+      gameGit,
+      modTech,
+      modLib,
+      modGit,
+      txpPixel,
+      txpHd,
+      txpGit
+    ];
+
+    (pkgService as any)._packages.set(catalog);
+    (pkgService as any)._serverTop10Today.set([modTech, gameSurvival, txpHd, modGit]);
+    (pkgService as any)._serverTop10Week.set([modTech, txpHd, gameSurvival, gameGit]);
+    (pkgService as any)._promotions.set([
+      {
+        id: 'home-promo-1',
+        title: 'Luanti Game Jam Promo',
+        short_desc: 'Home promo only',
+        banner_url: 'https://content.luanti.org/uploads/promo.png',
+        cta_label: 'Learn More',
+        cta_url: '/submit',
+        show_in_hero: true,
+        row_enabled: true,
+        row_title: 'Promo Row',
+        starts_at: new Date(Date.now() - 86400000).toISOString(),
+        expires_at: new Date(Date.now() + 86400000 * 30).toISOString()
+      }
+    ]);
+    (pkgService as any)._latestBlogPost.set({
+      id: 'blog-1',
+      title: 'Luanti 5.18 Release',
+      summary: 'Blog update',
+      url: 'https://blog.luanti.org/2026/release',
+      image_url: 'https://blog.luanti.org/cover.png',
+      published_at: nowIso
+    });
+
+    // 1. Home hub includes promo + blog slides and uses global Top 10
+    pkgService.resetFilters(false);
+    expect(pkgService.activeCategoryHub()).toBe('home');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+    expect(pkgService.heroShowcasePackages().some(p => Boolean(p._promo))).toBe(true);
+    expect(pkgService.heroShowcasePackages().some(p => p.id.startsWith('promo:blog:'))).toBe(true);
+    expect(pkgService.activeTop10TodayPackages().some(p => p.type === 'mod')).toBe(true);
+    expect(pkgService.activeTop10TodayPackages().some(p => p.type === 'game')).toBe(true);
+
+    // 2. Games hub: strictly game slides (no promo/blog), game Top 10, game swimlanes, and game-first tags
+    pkgService.selectPrimaryNavTab('game');
+    expect(pkgService.activeCategoryHub()).toBe('game');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+    expect(pkgService.heroShowcasePackages().length).toBeGreaterThan(0);
+    expect(pkgService.heroShowcasePackages().every(p => p.type === 'game' && !p._promo)).toBe(true);
+    expect(pkgService.activeTop10TodayPackages().every(p => p.type === 'game')).toBe(true);
+    expect(pkgService.activeTop10WeekPackages().every(p => p.type === 'game')).toBe(true);
+    expect(pkgService.top10TodayPackages().some(p => p.type === 'mod')).toBe(true);
+    const gameLaneIds = pkgService.activeCategorySwimlanes().map(l => l.id);
+    expect(gameLaneIds).toContain('game-survival');
+    expect(gameLaneIds).toContain('game-puzzle');
+    expect(gameLaneIds).toContain('game-learning');
+    expect(gameLaneIds).toContain('game-adventure-rpg');
+    expect(gameLaneIds).toContain('game-gamejam');
+    expect(gameLaneIds).not.toContain('mod-developer-tools');
+
+    // 3. Mods hub: strictly mod slides (no promo/blog), mod Top 10, and Developer Tools row surfaces library mods
+    pkgService.selectPrimaryNavTab('mod');
+    expect(pkgService.activeCategoryHub()).toBe('mod');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+    expect(pkgService.heroShowcasePackages().every(p => p.type === 'mod' && !p._promo)).toBe(true);
+    expect(pkgService.activeTop10TodayPackages().every(p => p.type === 'mod')).toBe(true);
+    const devToolsLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'mod-developer-tools');
+    expect(devToolsLane).toBeDefined();
+    expect(devToolsLane!.packages.some(p => p.id === 'ModderB/core_lib')).toBe(true);
+
+    // 4. Texture Packs hub: strictly txp slides, resolution & game-ecosystem swimlanes
+    pkgService.selectPrimaryNavTab('txp');
+    expect(pkgService.activeCategoryHub()).toBe('txp');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+    expect(pkgService.heroShowcasePackages().every(p => p.type === 'txp' && !p._promo)).toBe(true);
+    expect(pkgService.activeTop10TodayPackages().every(p => p.type === 'txp')).toBe(true);
+    const txpLaneIds = pkgService.activeCategorySwimlanes().map(l => l.id);
+    expect(txpLaneIds).toContain('txp-pixel-art');
+    expect(txpLaneIds).toContain('txp-high-def');
+    expect(txpLaneIds).toContain('txp-minetest-game');
+    expect(txpLaneIds).toContain('txp-voxelibre');
+
+    // 5. Git Community hub: strictly registered Git packages, no promo/blog, and Git-only Top 10 & lanes
+    pkgService.selectPrimaryNavTab('git');
+    expect(pkgService.activeCategoryHub()).toBe('git');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+    expect(pkgService.heroShowcasePackages().every(p => p.source === 'git' && !p._promo)).toBe(true);
+    expect(pkgService.activeTop10TodayPackages().every(p => p.source === 'git')).toBe(true);
+    const gitLaneIds = pkgService.activeCategorySwimlanes().map(l => l.id);
+    expect(gitLaneIds).toContain('git-games');
+    expect(gitLaneIds).toContain('git-mods');
+    expect(gitLaneIds).toContain('git-textures');
+    expect(gitLaneIds).toContain('git-organic-code');
+
+    // 6. HeroBillboardComponent resets to slide 0 when switching categories
+    const heroFixture = TestBed.createComponent(HeroBillboardComponent);
+    const heroComp = heroFixture.componentInstance;
+    heroFixture.detectChanges();
+    pkgService.selectPrimaryNavTab('all');
+    heroFixture.detectChanges();
+    if (heroComp.showcase().length > 1) {
+      heroComp.goTo(1);
+      expect(heroComp.currentIndex()).toBe(1);
+    }
+    pkgService.selectPrimaryNavTab('game');
+    heroFixture.detectChanges();
+    expect(heroComp.currentIndex()).toBe(0);
+    heroFixture.destroy();
+
+    // 7. Browse All Grid & Swimlane View All preserve category and allow 1-click Back to Category Hub
+    pkgService.enterBrowseAllGrid();
+    expect(pkgService.activeCategoryHub()).toBe('game');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.browseAllGrid()).toBe(true);
+
+    pkgService.exitToActiveCategoryHub();
+    expect(pkgService.activeCategoryHub()).toBe('game');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+    expect(pkgService.browseAllGrid()).toBe(false);
+
+    pkgService.executeCategorySwimlaneViewAll({ kind: 'tag', tag: 'survival' });
+    expect(pkgService.activeCategoryHub()).toBe('game');
+    expect(pkgService.selectedTag()).toBe('survival');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+
+    pkgService.exitToActiveCategoryHub();
+    expect(pkgService.activeCategoryHub()).toBe('game');
+    expect(pkgService.selectedTag()).toBe('all');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+  });
+
+  it('should preserve category grid state on filter/sort resets, route /git sub-types cleanly, reset hero video state on tab switch, and hydrate server Top 10 Git rows before filtering', () => {
+    const pkgService = TestBed.inject(PackageService);
+    const nowIso = new Date().toISOString();
+
+    const makePkg = (overrides: Partial<LuantiPackage>): LuantiPackage =>
+      (pkgService as any).normalizePackage({
+        id: 'Author/pkg',
+        author: 'Author',
+        name: 'pkg',
+        title: 'Package',
+        type: 'mod',
+        short_desc: 'Test package description',
+        thumbnail: 'https://content.luanti.org/uploads/thumb.png',
+        banner: 'https://content.luanti.org/uploads/banner.png',
+        score: 4.7,
+        downloads: 5000,
+        daily_downloads: 10,
+        weekly_downloads: 50,
+        license: 'MIT',
+        source: 'official',
+        sources: ['official'],
+        tags: [],
+        updated_at: nowIso,
+        created_at: nowIso,
+        ...overrides
+      });
+
+    const gameA = makePkg({
+      id: 'CreatorA/voxel_quest',
+      author: 'CreatorA',
+      name: 'voxel_quest',
+      title: 'Voxel Quest',
+      type: 'game',
+      tags: ['survival'],
+      downloads: 40000
+    });
+    const gitGameCatalog = makePkg({
+      id: 'GitCreator/top_git_game',
+      author: 'GitCreator',
+      name: 'top_git_game',
+      title: 'Top Git Game',
+      type: 'game',
+      source: 'git',
+      sources: ['git'],
+      repo_url: 'https://codeberg.org/GitCreator/top_git_game',
+      author_id: 'uid-git-1',
+      downloads: 1200,
+      daily_downloads: 5
+    });
+    const gitModFallback = makePkg({
+      id: 'GitCreator2/other_git_mod',
+      author: 'GitCreator2',
+      name: 'other_git_mod',
+      title: 'Other Git Mod',
+      type: 'mod',
+      source: 'git',
+      sources: ['git'],
+      repo_url: 'https://codeberg.org/GitCreator2/other_git_mod',
+      author_id: 'uid-git-2',
+      downloads: 90000,
+      daily_downloads: 200
+    });
+    // Server Top 10 row omits `author_id` (matching /api/packages/top10 SQL projection)
+    const serverTop10GitRow = makePkg({
+      id: 'GitCreator/top_git_game',
+      author: 'GitCreator',
+      name: 'top_git_game',
+      title: 'Top Git Game',
+      type: 'game',
+      source: 'git',
+      sources: ['git'],
+      author_id: undefined,
+      downloads: 1200
+    });
+
+    (pkgService as any)._packages.set([gameA, gitGameCatalog, gitModFallback]);
+    (pkgService as any)._serverTop10Today.set([serverTop10GitRow]);
+
+    // 1. Server Top 10 row missing author_id still hydrates from catalog before category filtering and ranks #1 on /git
+    pkgService.selectPrimaryNavTab('git');
+    expect(pkgService.activeTop10TodayPackages()[0]?.id).toBe('GitCreator/top_git_game');
+
+    // 2. Git sub-type "View All" routes cleanly to /git (with type=game query) and exitToActiveCategoryHub returns to /git
+    pkgService.executeCategorySwimlaneViewAll({ kind: 'type', type: 'game' });
+    expect(pkgService.getPrimaryCategoryRoutePath()).toBe('/git');
+    expect(pkgService.selectedSource()).toBe('git');
+    expect(pkgService.selectedType()).toBe('game');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    pkgService.exitToActiveCategoryHub();
+    expect(pkgService.selectedSource()).toBe('git');
+    expect(pkgService.selectedType()).toBe('all');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+
+    // 3. Grid stability inside category search grid when resetting sort/tag/game
+    pkgService.selectPrimaryNavTab('game');
+    pkgService.executeCategorySwimlaneViewAll({ kind: 'sort', sort: 'created' });
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    pkgService.setSortBy('downloads');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.browseAllGrid()).toBe(true);
+
+    pkgService.setTagFilter('all');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.browseAllGrid()).toBe(true);
+
+    pkgService.setTagFilter('survival');
+    expect(pkgService.selectedTag()).toBe('survival');
+    expect(pkgService.browseAllGrid()).toBe(false);
+    pkgService.setTagFilter('all');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.browseAllGrid()).toBe(true);
+
+    pkgService.setGameFilter('voxel_quest');
+    expect(pkgService.selectedGame()).toBe('voxel_quest');
+    pkgService.setGameFilter('all');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.browseAllGrid()).toBe(true);
+
+    // 4. Primary nav tab click clears stale search query from prior swimlane query action
+    pkgService.selectPrimaryNavTab('txp');
+    pkgService.executeCategorySwimlaneViewAll({ kind: 'query', query: '16px' });
+    expect(pkgService.searchQuery()).toBe('16px');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    pkgService.selectPrimaryNavTab('game');
+    expect(pkgService.searchQuery()).toBe('');
+    expect(pkgService.searchInput()).toBe('');
+    expect(pkgService.activeCategoryHub()).toBe('game');
+    expect(pkgService.isSearchGridActive()).toBe(false);
+
+    // 5. HeroBillboardComponent resets mute and user-paused state when switching category hubs
+    pkgService.selectPrimaryNavTab('all');
+    const heroFixture = TestBed.createComponent(HeroBillboardComponent);
+    const heroComp = heroFixture.componentInstance;
+    heroFixture.detectChanges();
+    heroComp.isHeroVideoMuted.set(false);
+    heroComp.isHeroVideoUserPaused.set(true);
+    expect(heroComp.isHeroVideoMuted()).toBe(false);
+    expect(heroComp.isHeroVideoUserPaused()).toBe(true);
+
+    pkgService.selectPrimaryNavTab('game');
+    heroFixture.detectChanges();
+    expect(heroComp.isHeroVideoMuted()).toBe(true);
+    expect(heroComp.isHeroVideoUserPaused()).toBe(false);
+    heroFixture.destroy();
+
+    // 6. CatalogComponent Hub Tags bar pins Browse All & +N More Tags outside the tag scroll track and caps Category Hub primary tags to 6 (8 on Home)
+    const modRichTags = makePkg({
+      id: 'ModderRich/mega_mod',
+      author: 'ModderRich',
+      name: 'mega_mod',
+      title: 'Mega Mod',
+      type: 'mod',
+      tags: ['survival', 'mobs', 'tools', 'mapgen', 'building', 'crafting', 'magic', 'inventory', 'technology', 'gui']
+    });
+    (pkgService as any)._packages.set([gameA, gitGameCatalog, gitModFallback, modRichTags]);
+    (pkgService as any)._isLoading.set(false);
+
+    const catalogFixture = TestBed.createComponent(CatalogComponent);
+    const catalogComp = catalogFixture.componentInstance;
+
+    pkgService.selectPrimaryNavTab('all');
+    catalogFixture.detectChanges();
+    expect(catalogComp.primaryTags().length).toBe(8);
+    expect(catalogFixture.nativeElement.querySelector('[data-testid="browse-all-category-btn"]')).toBeNull();
+
+    pkgService.selectPrimaryNavTab('mod');
+    catalogFixture.detectChanges();
+    expect(catalogComp.primaryTags().length).toBe(6);
+    const actionsContainer = catalogFixture.nativeElement.querySelector('[data-testid="hub-tags-actions"]') as HTMLElement | null;
+    const browseBtn = catalogFixture.nativeElement.querySelector('[data-testid="browse-all-category-btn"]') as HTMLButtonElement | null;
+    expect(actionsContainer).toBeTruthy();
+    expect(browseBtn).toBeTruthy();
+    expect(actionsContainer?.contains(browseBtn)).toBe(true);
+    browseBtn?.click();
+    catalogFixture.detectChanges();
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.browseAllGrid()).toBe(true);
+    catalogFixture.destroy();
+  });
+
+  it('should align Games Hub with official ContentDB category_* tags, support tag membership sync, highlight active tag pills on View All, and guarantee row/grid parity', async () => {
+    const pkgService = TestBed.inject(PackageService);
+    const nowIso = new Date().toISOString();
+
+    const makePkg = (overrides: Partial<LuantiPackage>): LuantiPackage =>
+      (pkgService as any).normalizePackage({
+        id: 'Author/pkg',
+        author: 'Author',
+        name: 'pkg',
+        title: 'Package',
+        type: 'game',
+        short_desc: 'Test package description',
+        thumbnail: 'https://content.luanti.org/uploads/thumb.png',
+        banner: 'https://content.luanti.org/uploads/banner.png',
+        score: 4.7,
+        downloads: 5000,
+        license: 'MIT',
+        source: 'official',
+        sources: ['official'],
+        tags: [],
+        updated_at: nowIso,
+        created_at: nowIso,
+        ...overrides
+      });
+
+    // Games initially have empty tags (mirroring ContentDB bulk /api/packages/?fmt=vcs payload)
+    const advGame1 = makePkg({
+      id: 'AdvDev/dragon_quest',
+      author: 'AdvDev',
+      name: 'dragon_quest',
+      title: 'Dragon Quest Voxel',
+      type: 'game',
+      tags: [],
+      downloads: 45000
+    });
+    const advGame2 = makePkg({
+      id: 'AdvDev2/story_realm',
+      author: 'AdvDev2',
+      name: 'story_realm',
+      title: 'Story Realm RPG',
+      type: 'game',
+      tags: ['puzzle'],
+      downloads: 12000
+    });
+    // Word "adventure" only in short_desc (NOT tagged `category_adventure`) - must NOT leak into strict category_adventure View All
+    const descOnlyAdventure = makePkg({
+      id: 'SurvDev/desert_survival',
+      author: 'SurvDev',
+      name: 'desert_survival',
+      title: 'Desert Survival',
+      type: 'game',
+      short_desc: 'A pure survival adventure with zero RPG elements.',
+      tags: ['category_survival'],
+      downloads: 9000
+    });
+    // API mod matched via `isApiOrLibraryPackage` (not necessarily tagged `library`)
+    const apiMod = makePkg({
+      id: 'ApiDev/player_api_helper',
+      author: 'ApiDev',
+      name: 'player_api_helper',
+      title: 'Player API Helper',
+      type: 'mod',
+      short_desc: 'Shared helper library for mods',
+      tags: ['developer_tools'],
+      downloads: 25000
+    });
+    // HD texture pack matched via `128px` keyword and resolution tag
+    const hdTxp = makePkg({
+      id: 'TexDev/sharp_pack',
+      author: 'TexDev',
+      name: 'sharp_pack',
+      title: 'Sharp 128px Pack',
+      type: 'txp',
+      short_desc: 'High resolution textures',
+      tags: ['32px', '128px'],
+      downloads: 15000
+    });
+
+    (pkgService as any)._packages.set([advGame1, advGame2, descOnlyAdventure, apiMod, hdTxp]);
+    (pkgService as any)._isLoading.set(false);
+
+    // 1. Before tag sync, Adventure & RPG row is empty; after applyTagMembershipMapToCatalog, it populates immediately
+    pkgService.selectPrimaryNavTab('game');
+    expect(pkgService.activeCategorySwimlanes().some(l => l.id === 'game-adventure-rpg')).toBe(false);
+
+    const didModify = pkgService.applyTagMembershipMapToCatalog({
+      category_adventure: ['AdvDev/dragon_quest', 'AdvDev2/story_realm'],
+      category_learning: ['AdvDev2/story_realm'],
+      category_puzzle: ['AdvDev2/story_realm']
+    });
+    expect(didModify).toBe(true);
+
+    // Whole-word keyword helper must not match substrings like "aftermath" for "math"
+    const { hasAnyTagOrWholeWordKeyword } = await import('./core/domain/category-swimlanes.domain');
+    expect(hasAnyTagOrWholeWordKeyword({ title: 'Aftermath', short_desc: 'Survive the aftermath' }, [], ['math'])).toBe(false);
+    expect(hasAnyTagOrWholeWordKeyword({ title: 'Math Lab', short_desc: 'Learn math' }, [], ['math'])).toBe(true);
+
+    const advLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'game-adventure-rpg');
+    expect(advLane).toBeDefined();
+    expect(advLane!.viewAllAction).toEqual({ kind: 'tag', tag: 'category_adventure' });
+    expect(advLane!.packages.map(p => p.id).sort()).toEqual([
+      'AdvDev/dragon_quest',
+      'AdvDev2/story_realm'
+    ]);
+    expect(advLane!.packages.some(p => p.id === 'SurvDev/desert_survival')).toBe(false);
+
+    // 2. Games Hub categoryAvailableTags pins official category_* first, excludes txp-only tags (32px), and deduplicates "#Puzzle"
+    const gameTags = pkgService.categoryAvailableTags();
+    expect(gameTags.slice(0, 10).map(t => t.name)).toEqual([
+      'category_survival',
+      'category_creative',
+      'category_adventure',
+      'category_puzzle',
+      'category_action',
+      'category_multiplayer',
+      'category_arcade',
+      'category_learning',
+      'category_strategy',
+      'category_dev_tools'
+    ]);
+    expect(gameTags.some(t => t.name === '32px' || t.name === '128px')).toBe(false);
+    expect(gameTags.filter(t => t.title.toLowerCase() === 'puzzle').map(t => t.name)).toEqual([
+      'category_puzzle'
+    ]);
+
+    // 3. View All on Adventure & RPG opens ?tag=category_adventure with exact results, highlighted #Adventure & RPG pill, and NO All Tags highlight
+    pkgService.executeCategorySwimlaneViewAll(advLane!.viewAllAction);
+    expect(pkgService.selectedTag()).toBe('category_adventure');
+    expect(pkgService.selectedSwimlane()).toBeNull();
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.filteredPackages().map(p => p.id).sort()).toEqual([
+      'AdvDev/dragon_quest',
+      'AdvDev2/story_realm'
+    ]);
+
+    const catalogFixture = TestBed.createComponent(CatalogComponent);
+    catalogFixture.detectChanges();
+    const gridEl = catalogFixture.nativeElement as HTMLElement;
+    expect(gridEl.textContent).toContain('Adventure & RPG');
+    const allTagButtons = Array.from(gridEl.querySelectorAll('button'));
+    const allTagsBtn = allTagButtons.find(b => b.textContent?.trim() === 'All Tags');
+    const advTagBtn = allTagButtons.find(b => b.textContent?.includes('#Adventure & RPG'));
+    expect(allTagsBtn?.className).not.toContain('bg-sky-500/25');
+    expect(advTagBtn?.className).toContain('bg-sky-500/25');
+    catalogFixture.destroy();
+
+    // Clicking "All Tags" clears active tag filter and stays in /games?view=all
+    pkgService.setTagFilter('all');
+    expect(pkgService.selectedTag()).toBe('all');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.browseAllGrid()).toBe(true);
+
+    // 4. Mods -> Developer Tools & Libraries row parity + All Tags NOT highlighted during ?row= view
+    pkgService.selectPrimaryNavTab('mod');
+    const devLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'mod-developer-tools');
+    expect(devLane).toBeDefined();
+    pkgService.executeCategorySwimlaneViewAll(devLane!.viewAllAction);
+    expect(pkgService.selectedSwimlane()).toBe('mod-developer-tools');
+    expect(pkgService.filteredPackages().map(p => p.id)).toEqual(
+      devLane!.packages.map(p => p.id)
+    );
+
+    const modGridFixture = TestBed.createComponent(CatalogComponent);
+    modGridFixture.detectChanges();
+    const modAllTagsBtn = Array.from(modGridFixture.nativeElement.querySelectorAll('button')).find(
+      (b: any) => b.textContent?.trim() === 'All Tags'
+    ) as HTMLElement | undefined;
+    expect(modAllTagsBtn?.className).not.toContain('bg-sky-500/25');
+    modGridFixture.destroy();
+
+    // 5. Texture Packs -> High-Definition 32px+ row parity + ?row= URL round-trip
+    pkgService.selectPrimaryNavTab('txp');
+    const hdLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'txp-high-def');
+    expect(hdLane).toBeDefined();
+    pkgService.executeCategorySwimlaneViewAll(hdLane!.viewAllAction);
+    expect(pkgService.filteredPackages().map(p => p.id)).toEqual(
+      hdLane!.packages.map(p => p.id)
+    );
+
+    (pkgService as any).syncStateFromUrl('/texture-packs?row=txp-high-def');
+    expect(pkgService.activeCategoryHub()).toBe('txp');
+    expect(pkgService.selectedSwimlane()).toBe('txp-high-def');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    expect(pkgService.filteredPackages().map(p => p.id)).toEqual(['TexDev/sharp_pack']);
+  });
+
+  it('should back category tag index with D1 offline/online sync, reconcile author tag edits in promo_tag_packages, filter selectable tags by package type, and guard recently mutated packages', async () => {
+    const pkgService = TestBed.inject(PackageService);
+    const {
+      getCategoryTagIndex,
+      reconcilePackageCategoryTagMemberships,
+      invalidateEdgeCacheKeys
+    } = await import('../../functions/api/lib/upstream');
+
+    const promoRows: Array<{ tag_name: string; package_id: string }> = [
+      { tag_name: 'category_survival', package_id: 'CdbAuthor/offline_surv' },
+      // Stale upstream pair that should be overridden when D1 author changed game category to `category_puzzle`
+      { tag_name: 'category_adventure', package_id: 'GitAuthor/author_game' }
+    ];
+    const pkgRows = [
+      {
+        id: 'GitAuthor/author_game',
+        author_name: 'GitAuthor',
+        name: 'author_game',
+        type: 'game',
+        status: 'active',
+        tags: JSON.stringify(['category_puzzle', 'puzzle', 'git'])
+      }
+    ];
+
+    const createMockDb = () => ({
+      prepare(sql: string) {
+        return {
+          _params: [] as any[],
+          bind(...args: any[]) {
+            this._params = args;
+            return this;
+          },
+          async all() {
+            if (sql.includes('FROM promo_tag_packages')) {
+              const wanted = new Set(this._params.map((p: any) => String(p).toLowerCase()));
+              return {
+                results: promoRows.filter(r => wanted.has(r.tag_name.toLowerCase()))
+              };
+            }
+            if (sql.includes('FROM packages')) {
+              const targetType = String(this._params[0] || '').toLowerCase();
+              return {
+                results: pkgRows.filter(r => r.type.toLowerCase() === targetType && r.status === 'active')
+              };
+            }
+            return { results: [] };
+          },
+          async run() {
+            if (sql.includes('DELETE FROM promo_tag_packages')) {
+              const targetPkg = String(this._params[0] || '').toLowerCase();
+              const removedTags = new Set(this._params.slice(1).map((t: any) => String(t).toLowerCase()));
+              for (let i = promoRows.length - 1; i >= 0; i--) {
+                if (
+                  promoRows[i].package_id.toLowerCase() === targetPkg &&
+                  removedTags.has(promoRows[i].tag_name.toLowerCase())
+                ) {
+                  promoRows.splice(i, 1);
+                }
+              }
+            } else if (sql.includes('INSERT INTO promo_tag_packages')) {
+              const [tagName, packageId] = this._params;
+              const exists = promoRows.some(
+                r =>
+                  r.tag_name.toLowerCase() === String(tagName).toLowerCase() &&
+                  r.package_id.toLowerCase() === String(packageId).toLowerCase()
+              );
+              if (!exists) {
+                promoRows.push({ tag_name: String(tagName), package_id: String(packageId) });
+              }
+            }
+            return { meta: { changes: 1 } };
+          }
+        };
+      },
+      async batch(stmts: any[]) {
+        for (const s of stmts) {
+          await s.run();
+        }
+        return [];
+      }
+    });
+
+    const mockDb = createMockDb();
+
+    try {
+      await invalidateEdgeCacheKeys(['/__category_tag_index_v1_game']);
+
+      // 1. Offline ContentDB simulation: getCategoryTagIndex still serves D1 promo_tag_packages + author-edited packages.tags
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Upstream offline'));
+      const offlineIdx = await getCategoryTagIndex('game', mockDb);
+      expect(offlineIdx.tagMap['category_survival']).toEqual(['cdbauthor/offline_surv']);
+      expect(offlineIdx.tagMap['category_puzzle']).toEqual(['gitauthor/author_game']);
+      // Stale `category_adventure` on GitAuthor/author_game must be suppressed by D1 packages.tags
+      expect(offlineIdx.tagMap['category_adventure']).toBeUndefined();
+
+      vi.restoreAllMocks();
+      await invalidateEdgeCacheKeys(['/__category_tag_index_v1_game']);
+
+      // 2. Online ContentDB simulation: persists new pairs to D1 promo_tag_packages, still respecting D1 author categories
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+        const url = String(input);
+        if (url.includes('tag=category_adventure')) {
+          return new Response(
+            JSON.stringify([
+              { author: 'GitAuthor', name: 'author_game' },
+              { author: 'CdbAuthor', name: 'online_rpg' }
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      });
+
+      const onlineIdx = await getCategoryTagIndex('game', mockDb);
+      expect(onlineIdx.tagMap['category_adventure']).toEqual(['cdbauthor/online_rpg']);
+      expect(onlineIdx.tagMap['category_puzzle']).toEqual(['gitauthor/author_game']);
+      expect(
+        promoRows.some(
+          r => r.tag_name === 'category_adventure' && r.package_id.toLowerCase() === 'cdbauthor/online_rpg'
+        )
+      ).toBe(true);
+
+      // 3. Author tag edit reconciliation removes old category and inserts new one in D1 promo_tag_packages
+      await reconcilePackageCategoryTagMemberships(mockDb, 'GitAuthor/author_game', 'game', [
+        'category_strategy'
+      ]);
+      expect(
+        promoRows.some(
+          r => r.tag_name === 'category_adventure' && r.package_id.toLowerCase() === 'gitauthor/author_game'
+        )
+      ).toBe(false);
+      expect(
+        promoRows.some(
+          r => r.tag_name === 'category_strategy' && r.package_id.toLowerCase() === 'gitauthor/author_game'
+        )
+      ).toBe(true);
+
+      // 4. getSelectableTagsForPackageType separates Game / Mod / Texture tags cleanly
+      const gameOptions = pkgService.getSelectableTagsForPackageType('game');
+      expect(gameOptions.slice(0, 10).map(t => t.name)).toEqual([
+        'category_survival',
+        'category_creative',
+        'category_adventure',
+        'category_puzzle',
+        'category_action',
+        'category_multiplayer',
+        'category_arcade',
+        'category_learning',
+        'category_strategy',
+        'category_dev_tools'
+      ]);
+      expect(gameOptions.some(t => t.name === '32px' || t.name === '128px')).toBe(false);
+      expect(gameOptions.filter(t => t.title.toLowerCase() === 'puzzle').map(t => t.name)).toEqual([
+        'category_puzzle'
+      ]);
+
+      const modOptions = pkgService.getSelectableTagsForPackageType('mod');
+      expect(modOptions.some(t => t.name.startsWith('category_'))).toBe(false);
+      expect(modOptions.some(t => t.name === '32px' || t.name === '16px')).toBe(false);
+      expect(modOptions.some(t => t.name === 'technology')).toBe(true);
+
+      const txpOptions = pkgService.getSelectableTagsForPackageType('txp');
+      expect(txpOptions.slice(0, 5).map(t => t.name)).toEqual([
+        '16px',
+        '32px',
+        '64px',
+        '128px',
+        'less_than_px'
+      ]);
+      expect(txpOptions.some(t => t.name.startsWith('category_'))).toBe(false);
+
+      // 5. Client mutation guard prevents stale tag index from re-stamping removed tags onto recently mutated packages
+      const editedGame = (pkgService as any).normalizePackage({
+        id: 'GitAuthor/author_game',
+        author: 'GitAuthor',
+        name: 'author_game',
+        title: 'Author Game',
+        type: 'game',
+        tags: ['category_strategy'],
+        downloads: 500
+      });
+      (pkgService as any)._packages.set([editedGame]);
+      (pkgService as any).recentlyMutatedPkgKeys.set('gitauthor/author_game', {
+        ts: Date.now(),
+        seq: 1
+      });
+      const stampedMutated = pkgService.applyTagMembershipMapToCatalog({
+        category_adventure: ['gitauthor/author_game']
+      });
+      expect(stampedMutated).toBe(false);
+      expect(pkgService.packages()[0].tags).not.toContain('category_adventure');
+      expect(pkgService.packages()[0].tags).toContain('category_strategy');
+
+      // 6. applyTagMembershipMapToCatalog also matches fallback `${author}/${name}` when `id` differs
+      const legacyIdPkg = (pkgService as any).normalizePackage({
+        id: 'legacy-db-id-42',
+        author: 'CdbAuthor',
+        name: 'fallback_slug_game',
+        title: 'Fallback Slug Game',
+        type: 'game',
+        tags: [],
+        downloads: 900
+      });
+      (pkgService as any)._packages.set([legacyIdPkg]);
+      const stampedFallback = pkgService.applyTagMembershipMapToCatalog({
+        category_survival: ['cdbauthor/fallback_slug_game']
+      });
+      expect(stampedFallback).toBe(true);
+      expect(pkgService.packages()[0].tags).toContain('category_survival');
+
+      // 7. applyBootPayload preserves `kind` and `package_types` on parsed tags
+      (pkgService as any).applyBootPayload({
+        packages: [legacyIdPkg],
+        tags: [
+          { name: 'custom_cat', title: 'Custom Category', kind: 'category', package_types: ['game'] },
+          { name: 'custom_txp', title: 'Custom TXP Tag', kind: 'feature', package_types: ['TXP'] }
+        ]
+      });
+      const customCatTag = pkgService.availableTags().find(t => t.name === 'custom_cat');
+      const customTxpTag = pkgService.availableTags().find(t => t.name === 'custom_txp');
+      expect(customCatTag?.kind).toBe('category');
+      expect(customCatTag?.package_types).toEqual(['game']);
+      expect(customTxpTag?.kind).toBe('feature');
+      expect(customTxpTag?.package_types).toEqual(['txp']);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('should optimize in-game Content tab payloads, cache versioned updates & finalized catalogs with O(1) epoch invalidation, fast-path immutable release updates, and defer for-client Git size probes', async () => {
+    const { onRequestGet: onPackagesGet } = await import('../../functions/api/packages/index');
+    const { onRequestGet: onUpdatesGet } = await import('../../functions/api/updates');
+    const { onRequestGet: onForClientGet } = await import('../../functions/api/packages/[author]/[name]/for-client');
+    const { onRequest: onDownloadGet } = await import('../../functions/api/packages/[author]/[name]/download');
+    const {
+      BOOT_CATALOG_EDGE_CACHE_KEY,
+      IN_GAME_CATALOG_CACHE_PREFIX,
+      UPDATES_EDGE_CACHE_KEY,
+      UPDATES_EPOCH_CACHE_KEY,
+      buildSharedZipCacheKey,
+      buildPackageCacheInvalidationKeys,
+      getCachedNormalizedZip,
+      setCachedNormalizedZip,
+      writeEdgeCacheJson,
+      clearIsolateCachesForTests,
+      invalidateEdgeCacheKeys
+    } = await import('../../functions/api/lib/upstream');
+    const { resetJam2026IsolateCacheForTests } = await import('../../functions/api/lib/jam-2026');
+    const { clearZipCacheIsolateState } = await import('../../functions/api/lib/zip-normalizer');
+
+    const origFetch = globalThis.fetch;
+    const origCaches = (globalThis as any).caches;
+    const cacheStore = new Map<string, Response>();
+    (globalThis as any).caches = {
+      default: {
+        match: async (req: Request | string) => {
+          const k = typeof req === 'string' ? req : req.url;
+          const hit = cacheStore.get(k);
+          return hit ? hit.clone() : undefined;
+        },
+        put: async (req: Request | string, res: Response) => {
+          const k = typeof req === 'string' ? req : req.url;
+          cacheStore.set(k, res.clone());
+        },
+        delete: async (req: Request | string) => {
+          const k = typeof req === 'string' ? req : req.url;
+          return cacheStore.delete(k);
+        }
+      }
+    };
+
+    const fetchCalls: string[] = [];
+    const waitUntilPromises: Array<Promise<any>> = [];
+    const slowGitResolvers: Array<() => void> = [];
+    let releaseGitProbe = false;
+    let d1ViewWrites = 0;
+
+    const gitPkgRow = {
+      id: 'GitStudio/fast_git_mod',
+      author_name: 'GitStudio',
+      name: 'fast_git_mod',
+      title: 'Fast Git Mod',
+      type: 'mod',
+      provider: 'github',
+      repo_url: 'https://github.com/GitStudio/fast_git_mod',
+      default_branch: 'main',
+      license: 'MIT',
+      media_license: 'CC-BY-SA-4.0',
+      download_size: 204800,
+      file_size: '200.0 KB',
+      tags: JSON.stringify(['technology', 'git']),
+      dependencies: JSON.stringify(['default']),
+      optional_dependencies: JSON.stringify([]),
+      updated_at: '2026-12-01T00:00:00Z',
+      created_at: '2026-11-15T00:00:00Z',
+      metadata_synced_at: '2026-12-01T00:00:00Z',
+      status: 'active'
+    };
+
+    const mockEnv = {
+      DB: {
+        prepare: (sql: string) => ({
+          bind: (...args: any[]) => {
+            const matchesGitPkg =
+              sql.includes('FROM packages') &&
+              (args.some(a => String(a || '').toLowerCase() === 'gitstudio/fast_git_mod') ||
+                args.some(a => String(a || '').toLowerCase() === 'fast_git_mod'));
+            return {
+              all: async () => (sql.includes('FROM packages') ? { results: [gitPkgRow] } : { results: [] }),
+              first: async () => (matchesGitPkg ? gitPkgRow : null),
+              run: async () => {
+                if (sql.includes('views_luanti')) d1ViewWrites++;
+                return { success: true };
+              }
+            };
+          },
+          all: async () => (sql.includes('FROM packages') ? { results: [gitPkgRow] } : { results: [] }),
+          first: async () => null,
+          run: async () => {
+            if (sql.includes('views_luanti')) d1ViewWrites++;
+            return { success: true };
+          }
+        })
+      }
+    };
+
+    clearIsolateCachesForTests();
+    clearZipCacheIsolateState();
+    resetJam2026IsolateCacheForTests();
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      fetchCalls.push(urlStr);
+      if (urlStr.includes('content.luanti.org/api/packages/?fmt=vcs')) {
+        return new Response(
+          JSON.stringify([
+            {
+              author: 'TenPlus1',
+              name: 'farming',
+              title: 'Farming Redo',
+              type: 'mod',
+              short_description: 'Crops mod',
+              release: 35000,
+              repo: 'https://codeberg.org/tenplus1/farming',
+              downloads: 100000
+            }
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr.includes('content.luanti.org/api/updates/')) {
+        return new Response(
+          JSON.stringify(
+            urlStr.includes('protocol_version=46')
+              ? { 'TenPlus1/farming': 28100 }
+              : { 'TenPlus1/farming': 35000 }
+          ),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr.includes('content.luanti.org/api/scores/')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlStr.includes('jam.greenxenith.com/api/brews')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      // Git archive size probe URL (deferred until after fcRes returns to prove waitUntil is non-blocking)
+      if (urlStr.includes('github.com/GitStudio/fast_git_mod')) {
+        if (!releaseGitProbe) {
+          await new Promise<void>((resolve) => {
+            slowGitResolvers.push(resolve);
+          });
+        }
+        return new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/zip', 'Content-Length': '204800' }
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      await invalidateEdgeCacheKeys([BOOT_CATALOG_EDGE_CACHE_KEY, IN_GAME_CATALOG_CACHE_PREFIX, UPDATES_EDGE_CACHE_KEY]);
+
+      // 1. Versioned /api/updates/ caches per version and invalidates in O(1) via UPDATES_EPOCH_CACHE_KEY
+      const updUrl510 = 'https://luantihub.org/api/updates/?protocol_version=46&engine_version=5.10.0';
+      const u1 = await onUpdatesGet({ request: new Request(updUrl510), env: mockEnv } as any);
+      expect(u1.status).toBe(200);
+      expect(u1.headers.get('X-LuantiHub-Cache')).toBe('MISS-EDGE');
+      expect((await u1.json())['TenPlus1/farming']).toBe(28100);
+
+      clearIsolateCachesForTests();
+      const fetchesBeforeU2 = fetchCalls.length;
+      const u2 = await onUpdatesGet({ request: new Request(updUrl510), env: mockEnv } as any);
+      expect(u2.status).toBe(200);
+      expect(u2.headers.get('X-LuantiHub-Cache')).toBe('HIT-EDGE');
+      expect(fetchCalls.length).toBe(fetchesBeforeU2);
+      expect((await u2.json())['TenPlus1/farming']).toBe(28100);
+
+      await invalidateEdgeCacheKeys([UPDATES_EDGE_CACHE_KEY]);
+      const u3 = await onUpdatesGet({ request: new Request(updUrl510), env: mockEnv } as any);
+      expect(u3.headers.get('X-LuantiHub-Cache')).toBe('MISS-EDGE');
+
+      // 2. Finalized in-game fmt=keys catalog omits redundant `values` array and hits cache cleanly on 2nd call
+      const inGameKeysUrl =
+        'https://luantihub.org/api/packages/?type=mod&type=game&type=txp&fmt=keys&protocol_version=46&engine_version=5.10.0';
+      const p1 = await onPackagesGet({ request: new Request(inGameKeysUrl), env: mockEnv } as any);
+      expect(p1.status).toBe(200);
+      const p1Body: any = await p1.json();
+      expect(Array.isArray(p1Body.keys)).toBe(true);
+      expect(Array.isArray(p1Body.pkgs)).toBe(true);
+      expect(p1Body.values).toBeUndefined();
+
+      clearIsolateCachesForTests();
+      const fetchesBeforeP2 = fetchCalls.length;
+      const p2 = await onPackagesGet({ request: new Request(inGameKeysUrl), env: mockEnv } as any);
+      expect(p2.status).toBe(200);
+      expect(p2.headers.get('X-LuantiHub-Cache')).toBe('HIT-EDGE');
+      expect(fetchCalls.length).toBe(fetchesBeforeP2);
+
+      // Boot invalidation resets finalized in-game catalog cache in O(1)
+      await invalidateEdgeCacheKeys([BOOT_CATALOG_EDGE_CACHE_KEY]);
+      const p3 = await onPackagesGet({ request: new Request(inGameKeysUrl), env: mockEnv } as any);
+      expect(p3.headers.get('X-LuantiHub-Cache')).toBe('MISS-EDGE');
+
+      // 3. Immutable ContentDB release IDs hit fast .zip cache even with ?reason=update (0 upstream /releases/ calls)
+      const zipCacheKey = buildSharedZipCacheKey('TenPlus1', 'farming', '28100');
+      const fakeZip = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);
+      await setCachedNormalizedZip(zipCacheKey, fakeZip, 'farming');
+
+      const fetchesBeforeDl = fetchCalls.length;
+      const dlRes = await onDownloadGet({
+        params: { author: 'TenPlus1', name: 'farming', release: '28100' },
+        request: new Request('https://luantihub.org/api/packages/TenPlus1/farming/releases/28100/download/?reason=update'),
+        env: mockEnv,
+        waitUntil: (p: Promise<any>) => { waitUntilPromises.push(p); }
+      } as any);
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.headers.get('X-LuantiHub-Cache')).toBe('HIT-ISOLATE');
+      expect(fetchCalls.length).toBe(fetchesBeforeDl);
+
+      // Wait for initial download telemetry, then warm both caches and verify a subsequent cooldown download
+      // and scoped invalidation do NOT evict the cached .zip binary, finalized catalog, or versioned /api/updates/ cache.
+      await Promise.allSettled(waitUntilPromises.splice(0, waitUntilPromises.length));
+      expect(await getCachedNormalizedZip(zipCacheKey)).toBeTruthy();
+
+      await onPackagesGet({ request: new Request(inGameKeysUrl), env: mockEnv } as any);
+      await onUpdatesGet({ request: new Request(updUrl510), env: mockEnv } as any);
+
+      // Cooldown download (same client IP + package within 10m) and explicit scoped invalidation
+      const dlRes2 = await onDownloadGet({
+        params: { author: 'TenPlus1', name: 'farming', release: '28100' },
+        request: new Request('https://luantihub.org/api/packages/TenPlus1/farming/releases/28100/download/?reason=update'),
+        env: mockEnv,
+        waitUntil: (p: Promise<any>) => { waitUntilPromises.push(p); }
+      } as any);
+      expect(dlRes2.status).toBe(200);
+      await Promise.allSettled(waitUntilPromises.splice(0, waitUntilPromises.length));
+
+      await invalidateEdgeCacheKeys(
+        buildPackageCacheInvalidationKeys('TenPlus1', 'farming', { includeBootCatalog: false }),
+        { includeGlobalCatalog: false, includeZipCache: false }
+      );
+      expect(await getCachedNormalizedZip(zipCacheKey)).toBeTruthy();
+
+      clearIsolateCachesForTests();
+      const fetchesAfterScopedInv = fetchCalls.length;
+      const pAfterScoped = await onPackagesGet({ request: new Request(inGameKeysUrl), env: mockEnv } as any);
+      expect(pAfterScoped.status).toBe(200);
+      expect(pAfterScoped.headers.get('X-LuantiHub-Cache')).toBe('HIT-EDGE');
+      const uAfterScoped = await onUpdatesGet({ request: new Request(updUrl510), env: mockEnv } as any);
+      expect(uAfterScoped.status).toBe(200);
+      expect(uAfterScoped.headers.get('X-LuantiHub-Cache')).toBe('HIT-EDGE');
+      expect(fetchCalls.length).toBe(fetchesAfterScopedInv);
+
+      // Stale versioned /api/updates/ entry with a mismatched epoch must trigger a clean MISS-EDGE
+      // WITHOUT scheduling a duplicate background SWR rebuild via waitUntil.
+      const versionedUpdKey = `${UPDATES_EDGE_CACHE_KEY}?v=${encodeURIComponent('protocol_version=46&engine_version=5.10.0')}`;
+      await writeEdgeCacheJson(UPDATES_EPOCH_CACHE_KEY, 999999, 86400);
+      cacheStore.set(
+        versionedUpdKey,
+        new Response(
+          JSON.stringify({
+            __lhCacheV1: 1,
+            exp: Date.now() - 5000,
+            swrExp: Date.now() + 60000,
+            data: { __ep: 111111, data: { 'TenPlus1/farming': 28000 } }
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      clearIsolateCachesForTests();
+      const staleEpochWaitUntil: Array<Promise<any>> = [];
+      const uStaleEpoch = await onUpdatesGet({
+        request: new Request(updUrl510),
+        env: mockEnv,
+        waitUntil: (p: Promise<any>) => { staleEpochWaitUntil.push(p); }
+      } as any);
+      expect(uStaleEpoch.status).toBe(200);
+      expect(uStaleEpoch.headers.get('X-LuantiHub-Cache')).toBe('MISS-EDGE');
+      expect(staleEpochWaitUntil.length).toBe(0);
+      expect((await uStaleEpoch.json())['TenPlus1/farming']).toBe(28100);
+
+      // 4. for-client serves Git packages with stored download_size without blocking on Git archive fetches or view D1 writes
+      const fcRes = await onForClientGet({
+        params: { author: 'GitStudio', name: 'fast_git_mod' },
+        request: new Request('https://luantihub.org/api/packages/GitStudio/fast_git_mod/for-client/?formspec_version=8', {
+          headers: { 'User-Agent': 'Luanti/5.10.0' }
+        }),
+        env: mockEnv,
+        waitUntil: (p: Promise<any>) => { waitUntilPromises.push(p); }
+      } as any);
+      expect(fcRes.status).toBe(200);
+      const fcJson: any = await fcRes.json();
+      expect(fcJson.download_size).toBe('200 KB');
+      // HTTP response returned BEFORE the deferred Git archive probe resolved; view write runs in waitUntil
+      expect(waitUntilPromises.length).toBeGreaterThanOrEqual(2);
+      expect(slowGitResolvers.length).toBeGreaterThan(0);
+      releaseGitProbe = true;
+      while (slowGitResolvers.length > 0) {
+        slowGitResolvers.shift()?.();
+      }
+      await Promise.allSettled(waitUntilPromises);
+      expect(d1ViewWrites).toBe(1);
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as any).caches = origCaches;
+      clearIsolateCachesForTests();
+      clearZipCacheIsolateState();
+      resetJam2026IsolateCacheForTests();
+      await invalidateEdgeCacheKeys([
+        BOOT_CATALOG_EDGE_CACHE_KEY,
+        IN_GAME_CATALOG_CACHE_PREFIX,
+        UPDATES_EDGE_CACHE_KEY
+      ]);
     }
   });
 });

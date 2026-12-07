@@ -371,11 +371,11 @@
                       </div>
                     </div>
 
-                    <!-- 1b. Category & Genre Tags (up to 5) -->
-                    <div class="pt-3 border-t border-white/10 space-y-1.5">
+                    <!-- 1b. Category & Genre Tags (up to 8) -->
+                    <div class="pt-3 border-t border-white/10 space-y-2.5">
                       <div class="flex items-center justify-between">
                         <span class="text-[11px] font-semibold text-sky-300">
-                          Select Tags ({{ editableTags().length }}/5)
+                          Select Tags ({{ editableTags().length }}/8)
                         </span>
                         <button
                           type="button"
@@ -384,17 +384,52 @@
                           Clear
                         </button>
                       </div>
-                      <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
-                        @for (t of packageService.selectableGenreTags(); track t.name) {
-                          <button
-                            type="button"
-                            (click)="toggleEditableTag(t.name)"
-                            [class]="isEditableTagSelected(t.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/60' : 'glass-pill text-slate-300 hover:text-white'"
-                            class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer">
-                            #{{ t.title }}
-                          </button>
-                        }
-                      </div>
+                      @if (editableCategoryTags().length > 0) {
+                        <div class="space-y-1">
+                          <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Game Categories
+                          </span>
+                          <div class="flex flex-wrap gap-1.5">
+                            @for (t of editableCategoryTags(); track t.name) {
+                              <button
+                                type="button"
+                                (click)="toggleEditableTag(t.name)"
+                                [class]="isEditableTagSelected(t.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/60' : 'glass-pill text-slate-300 hover:text-white'"
+                                class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer">
+                                #{{ t.title }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+                        <div class="space-y-1">
+                          <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Feature Tags
+                          </span>
+                          <div class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                            @for (t of editableFeatureTags(); track t.name) {
+                              <button
+                                type="button"
+                                (click)="toggleEditableTag(t.name)"
+                                [class]="isEditableTagSelected(t.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/60' : 'glass-pill text-slate-300 hover:text-white'"
+                                class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer">
+                                #{{ t.title }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+                      } @else {
+                        <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
+                          @for (t of editableTagOptions(); track t.name) {
+                            <button
+                              type="button"
+                              (click)="toggleEditableTag(t.name)"
+                              [class]="isEditableTagSelected(t.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/60' : 'glass-pill text-slate-300 hover:text-white'"
+                              class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer">
+                              #{{ t.title }}
+                            </button>
+                          }
+                        </div>
+                      }
                     </div>
 
                     <!-- 2. Development Status & Engine Versions -->

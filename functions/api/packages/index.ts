@@ -54,6 +54,7 @@ import {
   ORGANIC_CODE_TAG,
   BOOT_CATALOG_EDGE_CACHE_KEY,
   IN_GAME_CATALOG_CACHE_PREFIX,
+  IN_GAME_CATALOG_EPOCH_KEY,
   computeLuantiClientReleaseId,
   sanitizeLuantiEngineQueryParams,
   normalizeLuantiBaseAuthor,
@@ -1138,6 +1139,38 @@ export async function onRequestGet(context: {
   const catalogEdgeCacheKey = isBootBundle
     ? (!q && types.length === 0 && !author ? bootEdgeCacheKey : null)
     : `https://cache.luantihub.internal${IN_GAME_CATALOG_CACHE_PREFIX}${encodeURIComponent(normalizedCatalogKey)}`;
+  const finalizedInGameCacheKey =
+    !isBootBundle && !isWebClientQuery && catalogEdgeCacheKey
+      ? `${catalogEdgeCacheKey}__fin=${encodeURIComponent(clientVersionQuery || 'default')}`
+      : null;
+  let cachedInGameEpoch: number | null = null;
+  const persistFinalizedInGamePayload = async (
+    payload: any,
+    cacheTag: string,
+    ttlSec = 300
+  ): Promise<void> => {
+    if (noCache || !finalizedInGameCacheKey) return;
+    const writeWork = (async () => {
+      let activeEpoch =
+        cachedInGameEpoch ||
+        (await readEdgeCacheJson<number>(IN_GAME_CATALOG_EPOCH_KEY).catch(() => null));
+      if (!activeEpoch) {
+        activeEpoch = Date.now();
+        await writeEdgeCacheJson(IN_GAME_CATALOG_EPOCH_KEY, activeEpoch, 86400).catch(() => {});
+      }
+      cachedInGameEpoch = activeEpoch;
+      await writeEdgeCacheJson(
+        finalizedInGameCacheKey,
+        { __ep: activeEpoch, cacheTag, payload },
+        ttlSec
+      ).catch(() => {});
+    })();
+    if (typeof context.waitUntil === 'function') {
+      context.waitUntil(writeWork.catch(() => {}));
+    } else {
+      await writeWork;
+    }
+  };
 
   const lowerQ = q.toLowerCase();
   const lowerAuthor = author.toLowerCase();
@@ -1325,8 +1358,7 @@ export async function onRequestGet(context: {
       });
       return {
         keys,
-        pkgs: rows,
-        values: rows
+        pkgs: rows
       };
     }
 
@@ -1892,8 +1924,33 @@ export async function onRequestGet(context: {
   };
 
   if (catalogEdgeCacheKey && !noCache && !skipEdgeRead) {
+    if (finalizedInGameCacheKey) {
+      const [epVal, cachedFinal] = await Promise.all([
+        readEdgeCacheJson<number>(IN_GAME_CATALOG_EPOCH_KEY).catch(() => null),
+        readEdgeCacheJson<{ __ep: number; cacheTag: string; payload: any }>(finalizedInGameCacheKey).catch(() => null)
+      ]);
+      if (typeof epVal === 'number' && epVal > 0) {
+        cachedInGameEpoch = epVal;
+      }
+      if (
+        cachedInGameEpoch &&
+        cachedFinal &&
+        cachedFinal.__ep === cachedInGameEpoch &&
+        cachedFinal.payload !== undefined
+      ) {
+        return new Response(JSON.stringify(cachedFinal.payload), {
+          headers: {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+            'X-LuantiHub-Cache': cachedFinal.cacheTag || 'HIT-EDGE'
+          }
+        });
+      }
+    }
+
     // Share the already-warmed Web Boot Bundle (`bootEdgeCacheKey`) first for standard in-game Luanti C++ client requests
-    // (`GET /api/packages/?type=mod&type=game&type=txp...`) so in-game Content tab opens in < 5ms with zero D1 or upstream calls
+    // (`GET /api/packages/?type=mod&type=game&type=txp...`) so in-game Content tab opens fast with zero D1 or upstream calls
     // and immediately reflects any newly submitted or synced D1 Git packages whenever `bootEdgeCacheKey` is refreshed.
     if (!isBootBundle && !q && !author && !hasCustomUpstreamFilters) {
       const cachedBoot = await readEdgeCacheJson<any>(bootEdgeCacheKey);
@@ -1910,13 +1967,12 @@ export async function onRequestGet(context: {
           appendMissingItems: true
         });
         const baseCat = buildInGameClientBaseCatalog(overlaidBootPackages);
-        const cacheEntryPayload = baseCat.isFullWebArray ? baseCat.items : { __lhBaseSlim: baseCat.items };
-        await writeEdgeCacheJson(catalogEdgeCacheKey, cacheEntryPayload, 300);
         let sharedClientPayload: any = baseCat.items;
         if (!baseCat.isFullWebArray) {
           const versionUpdates = await fetchClientVersionUpdates();
           sharedClientPayload = finalizeInGameClientCatalogPayload(baseCat.items, versionUpdates, requestedFmt);
         }
+        await persistFinalizedInGamePayload(sharedClientPayload, 'HIT-BOOT-SHARED', 300);
         return new Response(JSON.stringify(sharedClientPayload), {
           headers: {
             'Content-Type': 'application/json',
@@ -1961,6 +2017,7 @@ export async function onRequestGet(context: {
       if (!isBootBundle && Array.isArray(cachedCatalog.__lhBaseSlim)) {
         const versionUpdates = await fetchClientVersionUpdates();
         edgeBody = finalizeInGameClientCatalogPayload(cachedCatalog.__lhBaseSlim, versionUpdates, requestedFmt);
+        await persistFinalizedInGamePayload(edgeBody, 'HIT-EDGE', 300);
       }
       if (isBootBundle) {
         const nowMs = Date.now();
@@ -3682,16 +3739,18 @@ export async function onRequestGet(context: {
 
     // Compact ContentDB-compatible payload for in-game Luanti C++ client (`contentdb.lua` / `dlg_contentdb.lua`)
     const baseCat = buildInGameClientBaseCatalog(merged);
+    const inGameTtl = upstreamList.length > 0 || q || author ? 300 : 15;
     if (!noCache && catalogEdgeCacheKey) {
       await writeEdgeCacheJson(
         catalogEdgeCacheKey,
         baseCat.isFullWebArray ? baseCat.items : { __lhBaseSlim: baseCat.items },
-        upstreamList.length > 0 || q || author ? 300 : 15
+        inGameTtl
       );
     }
     responsePayload = baseCat.isFullWebArray
       ? baseCat.items
       : finalizeInGameClientCatalogPayload(baseCat.items, await clientVersionUpdatesPromise, requestedFmt);
+    await persistFinalizedInGamePayload(responsePayload, 'HIT-EDGE', inGameTtl);
   }
 
   if (env.DB && dualSourceBackfillStmts.length > 0) {

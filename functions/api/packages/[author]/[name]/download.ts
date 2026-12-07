@@ -277,7 +277,10 @@ export async function onRequest(context: {
           if (shouldEvictBoot) {
             keysToInvalidate.push('https://edge-cache.luantihub.local/__pkg_daily_dl_sum_v1');
           }
-          await invalidateEdgeCacheKeys(keysToInvalidate).catch(() => {});
+          await invalidateEdgeCacheKeys(keysToInvalidate, {
+            includeGlobalCatalog: shouldEvictBoot,
+            includeZipCache: false
+          }).catch(() => {});
 
           const cookies = parseCookies(request);
           const sessionToken = cookies['lh_session'];
@@ -342,7 +345,8 @@ export async function onRequest(context: {
     await invalidateEdgeCacheKeys(
       buildPackageCacheInvalidationKeys(effectiveAuthor, effectiveName, {
         includeBootCatalog: false
-      })
+      }),
+      { includeGlobalCatalog: false, includeZipCache: false }
     ).catch(() => {});
   };
 
@@ -385,8 +389,30 @@ export async function onRequest(context: {
   );
   const isPureGitPkg = !hasExplicitContentDbReleaseId && isPureGitD1Package(pkgRecord, author);
   const hasJamTag = String(pkgRecord?.tags || '').toLowerCase().includes('jam_game_2026');
+  const canUseFastPreResolutionCache =
+    rawReason !== 'update' || Boolean(requestedTag) || hasExplicitContentDbReleaseId;
+
+  // Check explicit tag or immutable ContentDB release cache BEFORE querying jam.greenxenith.com
+  // so cached release downloads/updates incur zero external network subrequests.
+  let checkedPinnedZipCache = false;
+  if (canUseFastPreResolutionCache && (requestedTag || hasExplicitContentDbReleaseId)) {
+    checkedPinnedZipCache = true;
+    const pinnedZipCacheKey = buildSharedZipCacheKey(
+      effectiveAuthor,
+      effectiveName,
+      requestedTag || resolvedReleaseId
+    );
+    const pinnedHit = await getCachedNormalizedZip(pinnedZipCacheKey, request);
+    if (pinnedHit) {
+      if (!requestedTag && pinnedHit.byteLength > 0) {
+        await scheduleBackground(healPackageDownloadSizeIfChanged(pinnedHit.byteLength));
+      }
+      return pinnedHit.response;
+    }
+  }
+
   const earlyJamBrew =
-    !pkgRecord || isPureGitPkg || hasJamTag
+    (!hasExplicitContentDbReleaseId && !pkgRecord) || isPureGitPkg || hasJamTag
       ? await findJam2026BrewBySlug(effectiveAuthor, effectiveName, rawReason === 'update').catch(() => undefined)
       : undefined;
   const isPureGitJamOnly = Boolean(
@@ -407,8 +433,7 @@ export async function onRequest(context: {
     effectiveName,
     requestedTag || resolvedReleaseId || d1VersionFingerprint || 'latest'
   );
-  const canUseFastPreResolutionCache = rawReason !== 'update' || Boolean(requestedTag);
-  if (canUseFastPreResolutionCache) {
+  if (canUseFastPreResolutionCache && !checkedPinnedZipCache) {
     const cachedZipHit =
       (await getCachedNormalizedZip(initialEdgeZipCacheKey, request)) ||
       (!requestedTag && !resolvedReleaseId && rawReason !== 'update' && initialEdgeZipCacheKey !== latestEdgeZipCacheKey
@@ -635,7 +660,7 @@ export async function onRequest(context: {
     requestedTag || resolvedUpdateFingerprint || resolvedReleaseId || upstreamCommitSha || (isPureGitJamOnly ? matchedJamBrew?.latest_commit_sha : '') || d1VersionFingerprint || 'latest'
   );
   if (edgeZipCacheKey !== initialEdgeZipCacheKey || !canUseFastPreResolutionCache) {
-    const resolvedZipHit = await getCachedNormalizedZip(edgeZipCacheKey);
+    const resolvedZipHit = await getCachedNormalizedZip(edgeZipCacheKey, request);
     if (resolvedZipHit) {
       if (!requestedTag && resolvedZipHit.byteLength > 0) {
         await scheduleBackground(healPackageDownloadSizeIfChanged(resolvedZipHit.byteLength));

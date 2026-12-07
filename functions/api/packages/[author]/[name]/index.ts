@@ -49,6 +49,7 @@ import {
   toProxiedGitImageIfNeeded,
   mergeScreenshotsPreferringGit,
   upsertCustomAppTags,
+  reconcilePackageCategoryTagMemberships,
   upsertMetadataOptions,
   resolveBadgeTagItemsForCatalog,
   LUANTIHUB_DEV_STATES,
@@ -2550,7 +2551,16 @@ export async function onRequestGet(context: { request?: Request; params: { autho
     normalizedLang
   );
 
-  const baseMergedTags = Array.from(new Set([...d1Tags, ...normalizedTags])).filter(Boolean);
+  const rawD1PkgTagsLower = d1Tags.map((t: string) => String(t || '').trim().toLowerCase());
+  const d1AuthorControlsGameCategories =
+    d1Pkg?.type === 'game' && rawD1PkgTagsLower.some((t: string) => t.startsWith('category_'));
+  const filteredUpstreamTags = d1AuthorControlsGameCategories
+    ? normalizedTags.filter((t: string) => {
+        const lower = String(t || '').trim().toLowerCase();
+        return !lower.startsWith('category_') || rawD1PkgTagsLower.includes(lower);
+      })
+    : normalizedTags;
+  const baseMergedTags = Array.from(new Set([...d1Tags, ...filteredUpstreamTags])).filter(Boolean);
   const mergedTags =
     isRegisteredInGitCommunity &&
     !baseMergedTags.some((t: string) => String(t).toLowerCase() === 'contentdb')
@@ -3376,6 +3386,15 @@ export async function onRequestPatch(context: { request: Request; params: { auth
 
     if (cleanedCustomTags.length > 0) {
       await upsertCustomAppTags(context.env.DB, cleanedCustomTags, 'custom');
+    }
+
+    if (Array.isArray(body.tags)) {
+      await reconcilePackageCategoryTagMemberships(
+        context.env.DB,
+        pkgRow.id,
+        pkgRow.type || 'mod',
+        cleanedCustomTags
+      ).catch(() => {});
     }
 
     if (finalBadgeTags.length > 0) {

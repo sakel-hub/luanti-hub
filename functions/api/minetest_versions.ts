@@ -22,7 +22,8 @@ export async function onRequestGet(context?: { request?: Request; env?: { DB?: a
       headers: {
         'Content-Type': 'application/json',
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400'
+        'Cache-Control': 'public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400',
+        'X-LuantiHub-Cache': 'HIT-EDGE'
       }
     });
   }
@@ -38,71 +39,69 @@ export async function onRequestGet(context?: { request?: Request; env?: { DB?: a
     });
   }
 
-  if (db) {
-    try {
-      const d1Rows = await db
-        .prepare(`SELECT name, title, extra_json FROM package_metadata_options WHERE category = 'engine_versions' ORDER BY sort_order ASC`)
-        .all()
-        .catch(() => null);
-      if (Array.isArray(d1Rows?.results)) {
-        for (const r of d1Rows.results) {
-          const rawName = String(r?.name || '').trim();
-          if (!rawName) continue;
-          let extra: any = {};
-          if (typeof r?.extra_json === 'string' && r.extra_json.startsWith('{')) {
-            try {
-              extra = JSON.parse(r.extra_json);
-            } catch {
-              extra = {};
-            }
-          }
-          const proto = Number(extra?.protocol_version) || 0;
-          if (proto > 0) {
-            byProtocolOrName.set(rawName.toLowerCase(), {
-              name: rawName,
-              label: String(r?.title || `Luanti ${rawName}`),
-              protocol_version: proto,
-              is_dev: Boolean(extra?.is_dev)
-            });
-          }
+  const [d1Rows, cdbVersions] = await Promise.all([
+    db
+      ? Promise.resolve()
+          .then(() =>
+            db
+              .prepare(`SELECT name, title, extra_json FROM package_metadata_options WHERE category = 'engine_versions' ORDER BY sort_order ASC`)
+              .all()
+          )
+          .catch(() => null)
+      : Promise.resolve(null),
+    fetchUpstreamJsonCached<any[]>('/minetest_versions/', 21600).catch(() => null)
+  ]);
+
+  if (Array.isArray(d1Rows?.results)) {
+    for (const r of d1Rows.results) {
+      const rawName = String(r?.name || '').trim();
+      if (!rawName) continue;
+      let extra: any = {};
+      if (typeof r?.extra_json === 'string' && r.extra_json.startsWith('{')) {
+        try {
+          extra = JSON.parse(r.extra_json);
+        } catch {
+          extra = {};
         }
       }
-    } catch {
-      // Ignore if table not yet created
+      const proto = Number(extra?.protocol_version) || 0;
+      if (proto > 0) {
+        byProtocolOrName.set(rawName.toLowerCase(), {
+          name: rawName,
+          label: String(r?.title || `Luanti ${rawName}`),
+          protocol_version: proto,
+          is_dev: Boolean(extra?.is_dev)
+        });
+      }
     }
   }
 
   const newlyDiscoveredForD1: Array<{ name: string; title: string; extra_json: string }> = [];
-  try {
-    const cdbVersions = await fetchUpstreamJsonCached<any[]>('/minetest_versions/', 21600);
-    if (Array.isArray(cdbVersions)) {
-      for (const item of cdbVersions) {
-        if (!item || typeof item !== 'object') continue;
-        const rawName = String(item.name || '').trim();
-        const proto = Number(item.protocol_version) || 0;
-        if (!rawName || proto <= 0) continue;
-        const normalizedKey = rawName.toLowerCase();
-        const matchingFullKey = Array.from(byProtocolOrName.keys()).find(
-          k => k === normalizedKey || k.startsWith(`${normalizedKey}.`)
-        );
-        if (!matchingFullKey) {
-          const label = `Luanti ${rawName}`;
-          byProtocolOrName.set(normalizedKey, {
-            name: rawName,
-            label,
-            protocol_version: proto,
-            is_dev: Boolean(item.is_dev)
-          });
-          newlyDiscoveredForD1.push({
-            name: rawName,
-            title: label,
-            extra_json: JSON.stringify({ protocol_version: proto, is_dev: Boolean(item.is_dev) })
-          });
-        }
+  if (Array.isArray(cdbVersions)) {
+    for (const item of cdbVersions) {
+      if (!item || typeof item !== 'object') continue;
+      const rawName = String(item.name || '').trim();
+      const proto = Number(item.protocol_version) || 0;
+      if (!rawName || proto <= 0) continue;
+      const normalizedKey = rawName.toLowerCase();
+      const matchingFullKey = Array.from(byProtocolOrName.keys()).find(
+        k => k === normalizedKey || k.startsWith(`${normalizedKey}.`)
+      );
+      if (!matchingFullKey) {
+        const label = `Luanti ${rawName}`;
+        byProtocolOrName.set(normalizedKey, {
+          name: rawName,
+          label,
+          protocol_version: proto,
+          is_dev: Boolean(item.is_dev)
+        });
+        newlyDiscoveredForD1.push({
+          name: rawName,
+          title: label,
+          extra_json: JSON.stringify({ protocol_version: proto, is_dev: Boolean(item.is_dev) })
+        });
       }
     }
-  } catch {
-    // Non-fatal: LuantiHub canonical engine versions in D1 remain authoritative
   }
 
   if (db && newlyDiscoveredForD1.length > 0) {
@@ -119,7 +118,8 @@ export async function onRequestGet(context?: { request?: Request; env?: { DB?: a
     headers: {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400'
+      'Cache-Control': 'public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400',
+      'X-LuantiHub-Cache': 'MISS-EDGE'
     }
   });
 }

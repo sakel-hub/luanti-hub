@@ -413,7 +413,7 @@ import {
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 font-bold text-sky-400 uppercase tracking-wider text-[10px]">
                 <svg lucideTag class="w-3.5 h-3.5"></svg>
-                <span>Package Tags (Optional — {{ selectedTags().length }}/5)</span>
+                <span>Package Tags (Optional — {{ selectedTags().length }}/8)</span>
               </div>
               @if (selectedTags().length > 0) {
                 <button
@@ -425,17 +425,54 @@ import {
               }
             </div>
             <p class="text-[11px] text-slate-400">
-              Select up to 5 ContentDB-compatible tags to categorize your package in the catalog.
+              Select up to 8 ContentDB-compatible tags to categorize your package in the catalog.
             </p>
-            <div class="flex items-center gap-1.5 flex-wrap max-h-32 overflow-y-auto pr-1 pt-0.5">
-              @for (tag of packageService.selectableGenreTags(); track tag.name) {
-                <button
-                  type="button"
-                  (click)="toggleTag(tag.name)"
-                  [class]="isTagSelected(tag.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/50 shadow-sm' : 'glass-pill text-slate-300 hover:text-white'"
-                  class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition whitespace-nowrap cursor-pointer">
-                  #{{ tag.title }}
-                </button>
+            <div class="space-y-2">
+              @if (auditReport()?.metadata?.type === 'game' && submissionCategoryTags().length > 0) {
+                <div class="space-y-1">
+                  <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Game Categories
+                  </span>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    @for (tag of submissionCategoryTags(); track tag.name) {
+                      <button
+                        type="button"
+                        (click)="toggleTag(tag.name)"
+                        [class]="isTagSelected(tag.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/50 shadow-sm' : 'glass-pill text-slate-300 hover:text-white'"
+                        class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition whitespace-nowrap cursor-pointer">
+                        #{{ tag.title }}
+                      </button>
+                    }
+                  </div>
+                </div>
+                <div class="space-y-1">
+                  <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Feature Tags
+                  </span>
+                  <div class="flex items-center gap-1.5 flex-wrap max-h-28 overflow-y-auto pr-1 pt-0.5">
+                    @for (tag of submissionFeatureTags(); track tag.name) {
+                      <button
+                        type="button"
+                        (click)="toggleTag(tag.name)"
+                        [class]="isTagSelected(tag.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/50 shadow-sm' : 'glass-pill text-slate-300 hover:text-white'"
+                        class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition whitespace-nowrap cursor-pointer">
+                        #{{ tag.title }}
+                      </button>
+                    }
+                  </div>
+                </div>
+              } @else {
+                <div class="flex items-center gap-1.5 flex-wrap max-h-32 overflow-y-auto pr-1 pt-0.5">
+                  @for (tag of selectableTagsForSubmission(); track tag.name) {
+                    <button
+                      type="button"
+                      (click)="toggleTag(tag.name)"
+                      [class]="isTagSelected(tag.name) ? 'bg-sky-500/25 text-sky-300 border-sky-400/50 shadow-sm' : 'glass-pill text-slate-300 hover:text-white'"
+                      class="px-2.5 py-1 rounded-full border text-[11px] font-medium transition whitespace-nowrap cursor-pointer">
+                      #{{ tag.title }}
+                    </button>
+                  }
+                </div>
               }
             </div>
           </div>
@@ -583,6 +620,18 @@ export class SubmitModalComponent {
   readonly copiedCode = signal<string | null>(null);
   readonly selectedTags = signal<string[]>([]);
   readonly selectedBadgeTags = signal<string[]>([]);
+  readonly selectableTagsForSubmission = computed(() =>
+    this.packageService.getSelectableTagsForPackageType(
+      this.auditReport()?.metadata?.type,
+      this.selectedTags()
+    )
+  );
+  readonly submissionCategoryTags = computed(() =>
+    this.selectableTagsForSubmission().filter(t => t.name.toLowerCase().startsWith('category_'))
+  );
+  readonly submissionFeatureTags = computed(() =>
+    this.selectableTagsForSubmission().filter(t => !t.name.toLowerCase().startsWith('category_'))
+  );
 
   readonly parsedRepoTarget = computed<{ provider: GitProvider; owner: string; repo: string } | null>(() => {
     const detected = detectGitProviderFromUrl(this.submitFormModel().repoUrl.trim());
@@ -711,7 +760,7 @@ export class SubmitModalComponent {
     const current = this.selectedTags();
     if (current.includes(normalized)) {
       this.selectedTags.set(current.filter(t => t !== normalized));
-    } else if (current.length < 5) {
+    } else if (current.length < 8) {
       this.selectedTags.set([...current, normalized]);
     }
   }
@@ -829,7 +878,7 @@ export class SubmitModalComponent {
         const autoTags = res.audit.metadata.tags
           .map(t => String(t || '').trim().toLowerCase())
           .filter(t => catalogTagSet.has(t))
-          .slice(0, 5);
+          .slice(0, 8);
         if (autoTags.length > 0) {
           this.selectedTags.set(autoTags);
         }

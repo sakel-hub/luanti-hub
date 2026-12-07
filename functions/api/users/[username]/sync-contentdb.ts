@@ -73,7 +73,7 @@ export async function onRequestGet(context: {
             forceRescan: false,
             rescanAlreadyTracked: false,
             reportAmbiguousRepos: true
-          }).then(() => invalidateEdgeCacheKeys([statusCacheKey]).catch(() => {}))
+          }).then(() => invalidateEdgeCacheKeys([statusCacheKey], { includeGlobalCatalog: false }).catch(() => {}))
         );
       }
     }
@@ -263,7 +263,10 @@ export async function onRequestPost(context: {
     });
 
     if (requestedHandle) {
-      await invalidateEdgeCacheKeys([`/__author_sync_status_v1/${encodeURIComponent(requestedHandle)}`]).catch(() => {});
+      await invalidateEdgeCacheKeys(
+        [`/__author_sync_status_v1/${encodeURIComponent(requestedHandle)}`],
+        { includeGlobalCatalog: false }
+      ).catch(() => {});
     }
 
     return Response.json({

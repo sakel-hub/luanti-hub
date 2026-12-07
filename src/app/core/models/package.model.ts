@@ -8,6 +8,8 @@ export type SortOption = 'downloads' | 'score' | 'created' | 'updated' | 'title'
 export interface ContentDbTag {
   name: string;
   title: string;
+  kind?: 'category' | 'feature';
+  package_types?: string[];
 }
 
 export interface LuantiHubBadgeTagOption {
@@ -18,6 +20,31 @@ export interface LuantiHubBadgeTagOption {
 }
 
 export type PromoRowIcon = 'trophy' | 'sparkles' | 'flame' | 'gamepad' | 'star' | 'rocket';
+export type ThemeIconName =
+  | PromoRowIcon
+  | 'git'
+  | 'zap'
+  | 'cpu'
+  | 'palette'
+  | 'tag'
+  | 'pin'
+  | 'globe'
+  | 'lightbulb'
+  | 'thumbs-up'
+  | 'thumbs-down'
+  | 'swords'
+  | 'puzzle'
+  | 'compass'
+  | 'users'
+  | 'graduation-cap'
+  | 'wrench'
+  | 'trees'
+  | 'boxes'
+  | 'leaf'
+  | 'layers'
+  | 'shield'
+  | 'wand-sparkles'
+  | 'terminal';
 export type PromoRowSortOption = 'newest' | 'downloads' | 'rating' | 'trending';
 
 export interface PromotionLocaleOverride {

@@ -10,7 +10,7 @@ import {
   computed,
   effect
 } from '@angular/core';
-import { PackageService } from '../../core/services/package.service';
+import { CategoryHubContext, PackageService } from '../../core/services/package.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { LuantiPackage } from '../../core/models/package.model';
 import { hasOrganicCodeTag } from '../../core/config/package-utils.config';
@@ -59,7 +59,7 @@ import {
             </div>
             <div>
               <h2 class="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-2.5">
-                <span>{{ 'carousel.top10Title' | translate }}</span>
+                <span>{{ titleKey() | translate }}</span>
                 <span
                   [class]="timeframe() === 'today' ? 'glass-badge-amber text-amber-300' : 'glass-badge-rose text-rose-300'"
                   class="text-xs font-semibold px-2.5 py-0.5 rounded-full">
@@ -253,8 +253,23 @@ export class Top10RowComponent implements OnDestroy {
 
   readonly rowPackages = computed<LuantiPackage[]>(() => {
     return this.timeframe() === 'today'
-      ? this.packageService.top10TodayPackages()
-      : this.packageService.top10WeekPackages();
+      ? this.packageService.activeTop10TodayPackages()
+      : this.packageService.activeTop10WeekPackages();
+  });
+
+  readonly titleKey = computed<string>(() => {
+    switch (this.packageService.activeCategoryHub()) {
+      case 'game':
+        return 'carousel.top10GamesTitle';
+      case 'mod':
+        return 'carousel.top10ModsTitle';
+      case 'txp':
+        return 'carousel.top10TexturesTitle';
+      case 'git':
+        return 'carousel.top10GitTitle';
+      default:
+        return 'carousel.top10Title';
+    }
   });
 
   readonly trackRef = viewChild<ElementRef<HTMLDivElement>>('trackRef');
@@ -329,14 +344,22 @@ export class Top10RowComponent implements OnDestroy {
 
   private scrollRafId: number | null = null;
   private scrollUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastCategoryHub: CategoryHubContext = this.packageService.activeCategoryHub();
 
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.resizeHandler, { passive: true });
     }
     effect(() => {
+      const category = this.packageService.activeCategoryHub();
       this.rowPackages();
-      this.trackRef();
+      const trackEl = this.trackRef()?.nativeElement;
+      if (category !== this.lastCategoryHub) {
+        this.lastCategoryHub = category;
+        if (trackEl) {
+          trackEl.scrollLeft = 0;
+        }
+      }
       if (this.scrollUpdateTimer !== null) {
         clearTimeout(this.scrollUpdateTimer);
       }

@@ -67,10 +67,12 @@ export function normalizeGitRepoInputUrl(rawUrl?: string): string | undefined {
  */
 export const BOOT_CATALOG_EDGE_CACHE_KEY = '/__api_boot_catalog_bundle_v27';
 export const IN_GAME_CATALOG_CACHE_PREFIX = '/__catalog_edge_v17_';
+export const IN_GAME_CATALOG_EPOCH_KEY = 'https://cache.luantihub.internal/__ingame_catalog_epoch_v1';
 export const FOR_CLIENT_CACHE_PREFIX = '/__for_client_v8';
 export const PKG_DEPS_CACHE_PREFIX = '/__pkg_deps_v3';
 export const UPDATES_EDGE_CACHE_KEY = 'https://cache.luantihub.internal/__api_updates_v6';
 export const UPDATES_D1_OVERLAY_CACHE_KEY = 'https://cache.luantihub.internal/__api_updates_v6_d1_overlay';
+export const UPDATES_EPOCH_CACHE_KEY = 'https://cache.luantihub.internal/__updates_epoch_v1';
 export const PACKAGE_DETAIL_CACHE_VERSION = 'pkg-detail-v24';
 export const AUTHOR_PROFILE_CACHE_PREFIX = '/__api_author_profile_v2';
 export const PACKAGE_REVIEWS_CACHE_PREFIX = '/__pkg_reviews_v2';
@@ -256,7 +258,8 @@ export async function readEdgeCacheJson<T = any>(cacheKeyPath: string): Promise<
 export async function readEdgeCacheJsonSwr<T = any>(
   cacheKeyPath: string,
   waitUntil: ((promise: Promise<any>) => void) | undefined,
-  refreshFn: () => Promise<T | null | undefined>
+  refreshFn: () => Promise<T | null | undefined>,
+  isValid?: (data: T) => boolean
 ): Promise<{ data: T; hitType: 'HIT-EDGE' | 'STALE-EDGE' } | null> {
   const keyUrl = buildEdgeCacheRequestUrl(cacheKeyPath);
   const scheduleRefresh = () => {
@@ -268,6 +271,9 @@ export async function readEdgeCacheJsonSwr<T = any>(
 
   const memEntry = getIsolateCacheEntry<T>(keyUrl);
   if (memEntry) {
+    if (isValid && !isValid(memEntry.data)) {
+      return null;
+    }
     if (memEntry.stale) {
       scheduleRefresh();
       return { data: memEntry.data, hitType: 'STALE-EDGE' };
@@ -281,7 +287,7 @@ export async function readEdgeCacheJsonSwr<T = any>(
     const cached = await edgeCache.match(new Request(keyUrl, { method: 'GET' }));
     if (!cached) return null;
     const unwrapped = unwrapEdgeCacheEnvelope<T>(await cached.json());
-    if (!unwrapped) return null;
+    if (!unwrapped || (isValid && !isValid(unwrapped.data))) return null;
     const now = Date.now();
     if (typeof unwrapped.exp !== 'number' || now <= unwrapped.exp) {
       const remSec = typeof unwrapped.exp === 'number'
@@ -347,30 +353,44 @@ export async function writeEdgeCacheJson(
  * Evicts active keys from Isolate Memory, D1 backfill cooldowns, and Cloudflare's Edge Cache (`caches.default`)
  * after a D1 mutation, pruning legacy dead version sweeps to minimize Cache API subrequest consumption.
  */
-export async function invalidateEdgeCacheKeys(cacheKeyPaths: string[]): Promise<void> {
+export async function invalidateEdgeCacheKeys(
+  cacheKeyPaths: string[],
+  options?: { includeGlobalCatalog?: boolean; includeZipCache?: boolean }
+): Promise<void> {
   if (!Array.isArray(cacheKeyPaths)) return;
 
-  const expandedUrls = new Set<string>([
-    buildEdgeCacheRequestUrl(BOOT_CATALOG_EDGE_CACHE_KEY),
-    UPDATES_EDGE_CACHE_KEY,
-    UPDATES_D1_OVERLAY_CACHE_KEY,
-    'https://cache.luantihub.internal/__api_boot_recently_added_v2',
-    'https://cache.luantihub.internal/__recent_reviews_v1',
-    'https://cache.luantihub.internal/__d1_recent_reviews_v1',
-    'https://cache.luantihub.internal/__jam_2026_standalone_delta_v1',
-    'https://cache.luantihub.internal/__jam_2026_standalone_delta_v2',
-    'https://cache.luantihub.internal/__promo_row_sync_v5_tags%3Djam_game_2026%7Cauthors%3D',
-    'https://cache.luantihub.internal/__promo_row_sync_v5_tags%3Dgamejam%2Cjam_game_2026%7Cauthors%3D'
-  ]);
-  for (const tSig of ['all', 'game', 'mod', 'txp']) {
-    for (const fmtSig of ['', 'json', 'keys']) {
-      expandedUrls.add(
-        `https://cache.luantihub.internal${IN_GAME_CATALOG_CACHE_PREFIX}${encodeURIComponent(`q=&a=&t=${tSig}&p=&fmt=${fmtSig}&cw=0`)}`
-      );
-      for (const hSig of ['deprecated', '*,deprecated']) {
+  const includeGlobalCatalog = options?.includeGlobalCatalog !== false;
+  const includeZipCache = options?.includeZipCache !== false;
+
+  const expandedUrls = new Set<string>(
+    includeGlobalCatalog
+      ? [
+          buildEdgeCacheRequestUrl(BOOT_CATALOG_EDGE_CACHE_KEY),
+          IN_GAME_CATALOG_EPOCH_KEY,
+          UPDATES_EDGE_CACHE_KEY,
+          UPDATES_D1_OVERLAY_CACHE_KEY,
+          UPDATES_EPOCH_CACHE_KEY,
+          'https://cache.luantihub.internal/__api_boot_recently_added_v2',
+          'https://cache.luantihub.internal/__recent_reviews_v1',
+          'https://cache.luantihub.internal/__d1_recent_reviews_v1',
+          'https://cache.luantihub.internal/__jam_2026_standalone_delta_v1',
+          'https://cache.luantihub.internal/__jam_2026_standalone_delta_v2',
+          'https://cache.luantihub.internal/__promo_row_sync_v5_tags%3Djam_game_2026%7Cauthors%3D',
+          'https://cache.luantihub.internal/__promo_row_sync_v5_tags%3Dgamejam%2Cjam_game_2026%7Cauthors%3D'
+        ]
+      : []
+  );
+  if (includeGlobalCatalog) {
+    for (const tSig of ['all', 'game', 'mod', 'txp']) {
+      for (const fmtSig of ['', 'json', 'keys']) {
         expandedUrls.add(
-          `https://cache.luantihub.internal${IN_GAME_CATALOG_CACHE_PREFIX}${encodeURIComponent(`q=&a=&t=${tSig}&p=&fmt=${fmtSig}&cw=0&h=${hSig}&tg=&gm=&ev=&s=&o=&lm=&lc=`)}`
+          `https://cache.luantihub.internal${IN_GAME_CATALOG_CACHE_PREFIX}${encodeURIComponent(`q=&a=&t=${tSig}&p=&fmt=${fmtSig}&cw=0`)}`
         );
+        for (const hSig of ['deprecated', '*,deprecated']) {
+          expandedUrls.add(
+            `https://cache.luantihub.internal${IN_GAME_CATALOG_CACHE_PREFIX}${encodeURIComponent(`q=&a=&t=${tSig}&p=&fmt=${fmtSig}&cw=0&h=${hSig}&tg=&gm=&ev=&s=&o=&lm=&lc=`)}`
+          );
+        }
       }
     }
   }
@@ -399,30 +419,51 @@ export async function invalidateEdgeCacheKeys(cacheKeyPaths: string[]): Promise<
       for (const loc of ['en', 'sk', 'de', 'fr', 'es', 'ru']) {
         expandedUrls.add(`https://cache.luantihub.internal${FOR_CLIENT_CACHE_PREFIX}/${loc}/${a}/${n}/fsv=8`);
       }
-      expandedUrls.add(`https://cache.luantihub.internal/__pkg_zip_v4/${a}/${n}/latest`);
+      if (includeZipCache) {
+        expandedUrls.add(`https://cache.luantihub.internal/__pkg_zip_v4/${a}/${n}/latest`);
+        clearZipCacheByPrefix(`https://cache.luantihub.internal/__pkg_zip_v4/${a}/${n}/`);
+      }
       expandedUrls.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${a}/${n}/hard`);
       expandedUrls.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${a}/${n}/all`);
-      clearZipCacheByPrefix(`https://cache.luantihub.internal/__pkg_zip_v4/${a}/${n}/`);
     }
   }
 
   for (const url of expandedUrls) {
     isolateJsonCache.delete(url);
   }
+  const matchesMutatedSlug = (key: string): boolean =>
+    mutatedPackageSlugs.some((slug) => {
+      const slashIdx = slug.indexOf('/');
+      if (slashIdx <= 0) return false;
+      const encA = encodeURIComponent(slug.slice(0, slashIdx));
+      const encN = encodeURIComponent(slug.slice(slashIdx + 1));
+      return key.includes(`/${encA}/${encN}`) || key.includes(`_${encodeURIComponent(slug)}`);
+    });
   for (const k of Array.from(isolateJsonCache.keys())) {
-    if (
-      k.startsWith('https://cache.luantihub.internal/__catalog_edge_v') ||
-      k.startsWith('https://cache.luantihub.internal/__api_hydrate_v') ||
-      k.startsWith('https://cache.luantihub.internal/__api_updates_v') ||
-      k.startsWith('https://cache.luantihub.internal/__for_client_v') ||
-      k.startsWith('https://cache.luantihub.internal/__pkg_deps_v') ||
-      k.startsWith('https://cache.luantihub.internal/__git_zip_size_v') ||
-      k.startsWith('https://cache.luantihub.internal/__promo_row_sync_v') ||
-      k.startsWith('https://cache.luantihub.internal/__jam_2026_standalone_delta_v') ||
-      k.startsWith('https://cache.luantihub.internal/__unified_tags_v') ||
-      (mutatedPackageSlugs.length > 0 &&
-        k.includes('/__git_repo_scan_v') &&
-        mutatedPackageSlugs.some((slug) => k.includes(`/${encodeURIComponent(slug.split('/')[0])}/${encodeURIComponent(slug.split('/')[1])}`)))
+    if (includeGlobalCatalog) {
+      if (
+        k.startsWith('https://cache.luantihub.internal/__catalog_edge_v') ||
+        k.startsWith('https://cache.luantihub.internal/__api_hydrate_v') ||
+        k.startsWith('https://cache.luantihub.internal/__api_updates_v') ||
+        k.startsWith('https://cache.luantihub.internal/__for_client_v') ||
+        k.startsWith('https://cache.luantihub.internal/__pkg_deps_v') ||
+        k.startsWith('https://cache.luantihub.internal/__git_zip_size_v') ||
+        k.startsWith('https://cache.luantihub.internal/__promo_row_sync_v') ||
+        k.startsWith('https://cache.luantihub.internal/__jam_2026_standalone_delta_v') ||
+        k.startsWith('https://cache.luantihub.internal/__unified_tags_v') ||
+        (mutatedPackageSlugs.length > 0 &&
+          k.includes('/__git_repo_scan_v') &&
+          matchesMutatedSlug(k))
+      ) {
+        isolateJsonCache.delete(k);
+      }
+    } else if (
+      mutatedPackageSlugs.length > 0 &&
+      (k.startsWith('https://cache.luantihub.internal/__for_client_v') ||
+        k.startsWith('https://cache.luantihub.internal/__pkg_deps_v') ||
+        k.startsWith('https://cache.luantihub.internal/__api_hydrate_v') ||
+        k.includes('/__git_repo_scan_v')) &&
+      matchesMutatedSlug(k)
     ) {
       isolateJsonCache.delete(k);
     }
@@ -646,10 +687,15 @@ export function buildPackageCacheInvalidationKeys(
   if (options?.includeBootCatalog !== false) {
     keys.add(BOOT_CATALOG_EDGE_CACHE_KEY);
     keys.add(`https://cache.luantihub.internal${BOOT_CATALOG_EDGE_CACHE_KEY}`);
+    keys.add(IN_GAME_CATALOG_EPOCH_KEY);
     keys.add(UPDATES_EDGE_CACHE_KEY);
     keys.add(UPDATES_D1_OVERLAY_CACHE_KEY);
+    keys.add(UPDATES_EPOCH_CACHE_KEY);
     keys.add('https://edge-cache.luantihub.local/pkg-top10-v1/today');
     keys.add('https://edge-cache.luantihub.local/pkg-top10-v1/week');
+    keys.add('/__category_tag_index_v1_game');
+    keys.add('/__category_tag_index_v1_txp');
+    keys.add('/__category_tag_index_v1_mod');
   }
 
   const addAuthorKeys = (handle: string) => {

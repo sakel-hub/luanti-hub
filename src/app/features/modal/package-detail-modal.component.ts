@@ -548,6 +548,17 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   readonly editableTranslationsMap = signal<Record<string, { title?: string; short_desc?: string; desc?: string }>>({});
   readonly isSavingTags = signal(false);
 
+  readonly editableTagOptions = computed(() => {
+    const pkg = this.packageService.activePackage() || this.package;
+    return this.packageService.getSelectableTagsForPackageType(pkg?.type, this.editableTags());
+  });
+  readonly editableCategoryTags = computed(() =>
+    this.editableTagOptions().filter(t => t.name.toLowerCase().startsWith('category_'))
+  );
+  readonly editableFeatureTags = computed(() =>
+    this.editableTagOptions().filter(t => !t.name.toLowerCase().startsWith('category_'))
+  );
+
   // Expandable Release Notes & Live Git Tag Sync state
   readonly expandedReleaseKeys = signal<Set<string>>(new Set());
   readonly loadingReleaseNotesKey = signal<string | null>(null);
@@ -1869,7 +1880,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     const currentCustom = (Array.isArray(pkg?.tags) ? pkg.tags : [])
       .map(t => String(t).toLowerCase())
       .filter(t => Boolean(t) && !systemTagSet.has(t));
-    this.editableTags.set(currentCustom.slice(0, 5));
+    this.editableTags.set(currentCustom.slice(0, 8));
     const currentBadgeTags = parseBadgeTagsArray(pkg?.badge_tags);
     if (hasOrganicCodeTag(pkg) && !currentBadgeTags.includes(ORGANIC_CODE_TAG)) {
       currentBadgeTags.push(ORGANIC_CODE_TAG);
@@ -1936,7 +1947,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     const current = this.editableTags();
     if (current.includes(normalized)) {
       this.editableTags.set(current.filter(t => t !== normalized));
-    } else if (current.length < 5) {
+    } else if (current.length < 8) {
       this.editableTags.set([...current, normalized]);
     }
   }

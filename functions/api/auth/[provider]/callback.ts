@@ -849,7 +849,10 @@ export async function onRequestGet(context: {
       })
         .then(() => {
           if (verifiedUsername) {
-            return invalidateEdgeCacheKeys([buildAuthorProfileEdgeCacheKey(verifiedUsername.toLowerCase())]);
+            return invalidateEdgeCacheKeys(
+              [buildAuthorProfileEdgeCacheKey(verifiedUsername.toLowerCase())],
+              { includeGlobalCatalog: false }
+            );
           }
           return null;
         })

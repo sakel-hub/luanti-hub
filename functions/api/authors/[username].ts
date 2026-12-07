@@ -69,7 +69,7 @@ export async function onRequestGet(context: {
             })
               .then(res => {
                 if (res && (res.newlyImportedCount > 0 || res.flaggedForReviewCount > 0)) {
-                  return invalidateEdgeCacheKeys([cacheKey]);
+                  return invalidateEdgeCacheKeys([cacheKey], { includeGlobalCatalog: false });
                 }
                 return null;
               })
@@ -286,7 +286,7 @@ export async function onRequestGet(context: {
             })
               .then(res => {
                 if (res && (res.newlyImportedCount > 0 || res.flaggedForReviewCount > 0)) {
-                  return invalidateEdgeCacheKeys([cacheKey]);
+                  return invalidateEdgeCacheKeys([cacheKey], { includeGlobalCatalog: false });
                 }
                 return null;
               })

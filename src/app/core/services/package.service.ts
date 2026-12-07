@@ -95,15 +95,25 @@ import {
 import {
   CAROUSEL_CAP,
   CatalogFilterStore,
+  CategoryHubContext,
   DEFAULT_CONTENTDB_TAGS,
   PAGE_SIZE,
   formatTagDisplayTitle
 } from './catalog/catalog-filter.store';
-import { CatalogSwimlanesStore } from './catalog/catalog-swimlanes.store';
+import {
+  CATEGORY_HUB_SYNC_TAGS,
+  getCategorySwimlaneRuleById
+} from '../domain/category-swimlanes.domain';
+import {
+  CatalogSwimlanesStore,
+  CategorySwimlane,
+  CategorySwimlaneViewAllAction
+} from './catalog/catalog-swimlanes.store';
 import { OverlayNavigationService } from './catalog/overlay-navigation.service';
 import { PackageHydrationService } from './catalog/package-hydration.service';
 
 export { DEFAULT_CONTENTDB_TAGS, formatTagDisplayTitle };
+export type { CategoryHubContext, CategorySwimlane, CategorySwimlaneViewAllAction };
 
 @Injectable({
   providedIn: 'root'
@@ -131,6 +141,8 @@ export class PackageService {
   private readonly _availableTags = this.filterStore._availableTags;
   private readonly _sortBy = this.filterStore._sortBy;
   private readonly _showFavoritesOnly = this.filterStore._showFavoritesOnly;
+  private readonly _browseAllGrid = this.filterStore._browseAllGrid;
+  private readonly _selectedSwimlane = this.filterStore._selectedSwimlane;
   private readonly _visibleCount = this.filterStore._visibleCount;
 
   private readonly _isLoading = signal<boolean>(true);
@@ -247,7 +259,13 @@ export class PackageService {
   readonly availableEngineVersions = this.filterStore.availableEngineVersions;
   readonly sortBy = this.filterStore.sortBy;
   readonly showFavoritesOnly = this.filterStore.showFavoritesOnly;
+  readonly browseAllGrid = this.filterStore.browseAllGrid;
+  readonly selectedSwimlane = this.filterStore.selectedSwimlane;
   readonly visibleCount = this.filterStore.visibleCount;
+  readonly activeCategoryHub = this.filterStore.activeCategoryHub;
+  readonly isSearchGridActive = this.filterStore.isSearchGridActive;
+  readonly categoryScopedPackages = this.filterStore.categoryScopedPackages;
+  readonly categoryAvailableTags = this.filterStore.categoryAvailableTags;
 
   readonly isLoading = this._isLoading.asReadonly();
   readonly isLoadingDetails = this._isLoadingDetails.asReadonly();
@@ -310,6 +328,13 @@ export class PackageService {
 
   getTagDisplayTitle(tagName: string): string {
     return this.filterStore.getTagDisplayTitle(tagName);
+  }
+
+  getSelectableTagsForPackageType(
+    pkgType?: string | null,
+    selectedTags: readonly string[] = []
+  ): ContentDbTag[] {
+    return this.filterStore.getSelectableTagsForPackageType(pkgType, selectedTags);
   }
 
   registerCustomTag(tagName: string, customTitle?: string): ContentDbTag | null {
@@ -408,6 +433,8 @@ export class PackageService {
     this.saveCurrentCatalogScrollPosition();
     const promo = row.promotion;
     this._showFavoritesOnly.set(false);
+    this._browseAllGrid.set(false);
+    this._selectedSwimlane.set(null);
     const filterType = String(promo.row_filter_type || 'all').toLowerCase();
     const filterSource = String(promo.row_filter_source || 'all').toLowerCase();
     const filterTags = row.filterTags;
@@ -789,6 +816,268 @@ export class PackageService {
     }
   }
 
+  private readonly syncedCategoryTagIndexes = new Set<string>();
+  private readonly categoryTagIndexInFlight = new Map<string, Promise<void>>();
+  private readonly syncedSingleTagsInSession = new Set<string>();
+  private readonly singleTagSyncInFlight = new Set<string>();
+
+  private invalidateClientCategoryTagCache(pkgType?: string | null): void {
+    const cleanType = String(pkgType || '').trim().toLowerCase();
+    if (cleanType !== 'game' && cleanType !== 'mod' && cleanType !== 'txp') return;
+    this.syncedCategoryTagIndexes.delete(cleanType);
+    for (const k of Array.from(this.syncedSingleTagsInSession)) {
+      if (k.startsWith(`${cleanType}:`)) {
+        this.syncedSingleTagsInSession.delete(k);
+      }
+    }
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(`lh_cat_tag_index_v1_${cleanType}`);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  applyTagMembershipMapToCatalog(tagMap: Record<string, string[]>): boolean {
+    if (!tagMap || typeof tagMap !== 'object') return false;
+    const tagEntries = Object.entries(tagMap).filter(
+      ([tag, ids]) => Boolean(tag) && Array.isArray(ids) && ids.length > 0
+    );
+    if (tagEntries.length === 0) return false;
+
+    const tagsByLowerPkgId = new Map<string, string[]>();
+    const tagNamesToRegister: string[] = [];
+    for (const [rawTag, ids] of tagEntries) {
+      const cleanTag = String(rawTag || '').trim();
+      if (!cleanTag) continue;
+      tagNamesToRegister.push(cleanTag);
+      for (const rawId of ids) {
+        const lowerId = String(rawId || '').trim().toLowerCase();
+        if (!lowerId) continue;
+        const list = tagsByLowerPkgId.get(lowerId);
+        if (list) {
+          if (!list.some(t => t.toLowerCase() === cleanTag.toLowerCase())) {
+            list.push(cleanTag);
+          }
+        } else {
+          tagsByLowerPkgId.set(lowerId, [cleanTag]);
+        }
+      }
+    }
+
+    if (tagsByLowerPkgId.size === 0) return false;
+    this.ensureTagsRegisteredInAvailableTags(tagNamesToRegister);
+
+    let anyModified = false;
+    const nowMs = Date.now();
+    this._packages.update(pkgs => {
+      let changed = false;
+      const next = pkgs.map(pkg => {
+        const lowerId = pkg.id.toLowerCase();
+        const fallbackLowerId =
+          pkg.author && pkg.name ? `${pkg.author}/${pkg.name}`.toLowerCase() : '';
+        const mutated =
+          this.recentlyMutatedPkgKeys.get(lowerId) ||
+          (fallbackLowerId ? this.recentlyMutatedPkgKeys.get(fallbackLowerId) : undefined);
+        if (mutated && nowMs - mutated.ts < 300_000) {
+          return pkg;
+        }
+        const addTags =
+          tagsByLowerPkgId.get(lowerId) ||
+          (fallbackLowerId ? tagsByLowerPkgId.get(fallbackLowerId) : undefined);
+        if (!addTags || addTags.length === 0) return pkg;
+        const existingLower = new Set((pkg.tags || []).map(t => t.toLowerCase()));
+        const missing = addTags.filter(t => !existingLower.has(t.toLowerCase()));
+        if (missing.length === 0) return pkg;
+        changed = true;
+        const mergedTags = [...(pkg.tags || []), ...missing];
+        return {
+          ...pkg,
+          tags: mergedTags,
+          _searchBlob: this.buildSearchBlob({ ...pkg, tags: mergedTags })
+        };
+      });
+      anyModified = changed;
+      return changed ? next : pkgs;
+    });
+
+    if (anyModified) {
+      this.scheduleBootCachePersist();
+    }
+    return anyModified;
+  }
+
+  private async syncCategoryHubTagsIfNeeded(category: 'game' | 'txp' | 'mod'): Promise<void> {
+    if (this.syncedCategoryTagIndexes.has(category)) return;
+
+    const existingPromise = this.categoryTagIndexInFlight.get(category);
+    if (existingPromise) {
+      await existingPromise;
+      return;
+    }
+
+    const isUnitTestEnv =
+      typeof (globalThis as any).describe === 'function' &&
+      typeof (globalThis as any).it === 'function' &&
+      !(this as any).__allowCategoryTagSyncInTests;
+    if (isUnitTestEnv) return;
+
+    const storageKey = `lh_cat_tag_index_v1_${category}`;
+    const cacheTtlMs = 1_800_000;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const cachedRaw = sessionStorage.getItem(storageKey);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (
+            parsed &&
+            typeof parsed.ts === 'number' &&
+            Date.now() - parsed.ts < cacheTtlMs &&
+            parsed.tagMap &&
+            typeof parsed.tagMap === 'object'
+          ) {
+            this.applyTagMembershipMapToCatalog(parsed.tagMap);
+            this.syncedCategoryTagIndexes.add(category);
+            for (const tag of Object.keys(parsed.tagMap)) {
+              this.syncedSingleTagsInSession.add(`${category}:${tag.toLowerCase()}`);
+            }
+            return;
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt sessionStorage cache
+    }
+
+    if (typeof fetch !== 'function') return;
+
+    const task = (async () => {
+      try {
+        if (this.edgeApiAvailable) {
+          try {
+            const res = await fetch(`/api/tags?index=${category}`, {
+              headers: { Accept: 'application/json' }
+            });
+            if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+              const payload = await res.json();
+              if (payload && !Array.isArray(payload) && payload.tagMap && typeof payload.tagMap === 'object') {
+                this.applyTagMembershipMapToCatalog(payload.tagMap);
+                this.syncedCategoryTagIndexes.add(category);
+                for (const tag of Object.keys(payload.tagMap)) {
+                  this.syncedSingleTagsInSession.add(`${category}:${tag.toLowerCase()}`);
+                }
+                try {
+                  if (typeof sessionStorage !== 'undefined') {
+                    sessionStorage.setItem(
+                      storageKey,
+                      JSON.stringify({ ts: Date.now(), tagMap: payload.tagMap })
+                    );
+                  }
+                } catch {
+                  // Ignore quota errors
+                }
+                return;
+              }
+            }
+          } catch {
+            // Fall through to upstream mirror batching
+          }
+        }
+
+        const targetTags = CATEGORY_HUB_SYNC_TAGS[category] || [];
+        const combinedTagMap: Record<string, string[]> = {};
+        const batchSize = 4;
+
+        for (let i = 0; i < targetTags.length; i += batchSize) {
+          const batch = targetTags.slice(i, i + batchSize);
+          const batchMap: Record<string, string[]> = {};
+          await Promise.all(
+            batch.map(async tag => {
+              const list = await this.fetchUpstreamWithMirrorFallback(
+                `/packages/?type=${category}&tag=${encodeURIComponent(tag)}&fmt=vcs`
+              ).catch(() => null);
+              if (!Array.isArray(list)) return;
+              const seen = new Set<string>();
+              const ids: string[] = [];
+              for (const item of list) {
+                if (!item?.author || !item?.name) continue;
+                const lowerId = `${item.author}/${item.name}`.toLowerCase();
+                if (!seen.has(lowerId)) {
+                  seen.add(lowerId);
+                  ids.push(lowerId);
+                }
+              }
+              batchMap[tag] = ids;
+              combinedTagMap[tag] = ids;
+              this.syncedSingleTagsInSession.add(`${category}:${tag.toLowerCase()}`);
+            })
+          );
+          this.applyTagMembershipMapToCatalog(batchMap);
+        }
+
+        this.syncedCategoryTagIndexes.add(category);
+        if (Object.values(combinedTagMap).some(ids => ids.length > 0)) {
+          try {
+            if (typeof sessionStorage !== 'undefined') {
+              sessionStorage.setItem(
+                storageKey,
+                JSON.stringify({ ts: Date.now(), tagMap: combinedTagMap })
+              );
+            }
+          } catch {
+            // Ignore quota errors
+          }
+        }
+      } finally {
+        this.categoryTagIndexInFlight.delete(category);
+      }
+    })();
+
+    this.categoryTagIndexInFlight.set(category, task);
+    await task;
+  }
+
+  private async syncSingleTagMembershipIfNeeded(tag: string, pkgType?: string): Promise<void> {
+    const cleanTag = String(tag || '').trim();
+    const lowerTag = cleanTag.toLowerCase();
+    if (!cleanTag || lowerTag === 'all' || lowerTag === ORGANIC_CODE_TAG) return;
+
+    const scopeKey = `${pkgType || 'all'}:${lowerTag}`;
+    if (this.syncedSingleTagsInSession.has(scopeKey) || this.singleTagSyncInFlight.has(scopeKey)) {
+      return;
+    }
+
+    const isUnitTestEnv =
+      typeof (globalThis as any).describe === 'function' &&
+      typeof (globalThis as any).it === 'function' &&
+      !(this as any).__allowCategoryTagSyncInTests;
+    if (isUnitTestEnv || typeof fetch !== 'function') return;
+
+    this.singleTagSyncInFlight.add(scopeKey);
+    try {
+      const typeParam = pkgType ? `type=${encodeURIComponent(pkgType)}&` : '';
+      const list = await this.fetchUpstreamWithMirrorFallback(
+        `/packages/?${typeParam}tag=${encodeURIComponent(cleanTag)}&fmt=vcs`
+      ).catch(() => null);
+      if (Array.isArray(list) && list.length > 0) {
+        const lowerIds = Array.from(
+          new Set(
+            list
+              .filter(item => Boolean(item?.author && item?.name))
+              .map(item => `${item.author}/${item.name}`.toLowerCase())
+          )
+        );
+        if (lowerIds.length > 0) {
+          this.applyTagMembershipMapToCatalog({ [cleanTag]: lowerIds });
+        }
+      }
+      this.syncedSingleTagsInSession.add(scopeKey);
+    } finally {
+      this.singleTagSyncInFlight.delete(scopeKey);
+    }
+  }
+
   refreshPromoClock(customNowMs?: number): void {
     this.swimlanesStore.refreshPromoClock(customNowMs);
   }
@@ -934,6 +1223,9 @@ export class PackageService {
 
   readonly top10TodayPackages = this.swimlanesStore.top10TodayPackages;
   readonly top10WeekPackages = this.swimlanesStore.top10WeekPackages;
+  readonly activeTop10TodayPackages = this.swimlanesStore.activeTop10TodayPackages;
+  readonly activeTop10WeekPackages = this.swimlanesStore.activeTop10WeekPackages;
+  readonly activeCategorySwimlanes = this.swimlanesStore.activeCategorySwimlanes;
   readonly recentlyAddedPackages = this.filterStore.recentlyAddedPackages;
   readonly trendingPackages = this.swimlanesStore.trendingPackages;
   readonly standaloneGames = this.swimlanesStore.standaloneGames;
@@ -969,10 +1261,34 @@ export class PackageService {
 
     // Proactively hydrate visible packages whenever the user searches, switches categories, filters by tag, or loads more
     effect(() => {
-      if (!this.hasActiveFilters()) return;
-      const visible = this.visiblePackages();
-      if (visible.length === 0) return;
-      this.prioritizePackagesForHydration(visible);
+      if (this.isSearchGridActive()) {
+        const visible = this.visiblePackages();
+        if (visible.length === 0) return;
+        this.prioritizePackagesForHydration(visible);
+        return;
+      }
+
+      const category = this.activeCategoryHub();
+      if (category === 'home') return;
+
+      const heroSlides = this.heroShowcasePackages();
+      for (const heroPkg of heroSlides) {
+        if (heroPkg && !heroPkg._promo && !heroPkg.video_url) {
+          this.ensureHeroSlideVideoHydrated(heroPkg);
+        }
+      }
+      const lanePackages = this.activeCategorySwimlanes()
+        .slice(0, 4)
+        .flatMap(lane => lane.packages.slice(0, 8));
+      const candidates = [
+        ...heroSlides,
+        ...this.activeTop10TodayPackages(),
+        ...this.activeTop10WeekPackages(),
+        ...lanePackages
+      ];
+      if (candidates.length > 0) {
+        this.prioritizePackagesForHydration(candidates.slice(0, 32));
+      }
     });
 
     // Ensure tags configured on active Promotional Package Rows are mirrored into availableTags and synced with ContentDB
@@ -982,6 +1298,29 @@ export class PackageService {
       if (promos.length > 0 && hasPkgs) {
         untracked(() => {
           this.syncClientPromotionRowTags(promos);
+        });
+      }
+    });
+
+    // Hydrate category-level ContentDB tag memberships when entering Games/Mods/Textures Hubs
+    effect(() => {
+      const hasPkgs = this.hasCatalogPackages();
+      const category = this.activeCategoryHub();
+      if (hasPkgs && (category === 'game' || category === 'mod' || category === 'txp')) {
+        untracked(() => {
+          void this.syncCategoryHubTagsIfNeeded(category);
+        });
+      }
+    });
+
+    // Hydrate individual selected tag membership if ContentDB bulk catalog lacked tags
+    effect(() => {
+      const hasPkgs = this.hasCatalogPackages();
+      const tag = this.selectedTag();
+      const type = this.selectedType();
+      if (hasPkgs && tag && tag !== 'all') {
+        untracked(() => {
+          void this.syncSingleTagMembershipIfNeeded(tag, type !== 'all' ? type : undefined);
         });
       }
     });
@@ -2061,7 +2400,7 @@ export class PackageService {
     if (this._showFavoritesOnly()) return '/';
     const type = this._selectedType();
     const source = this._selectedSource();
-    if (source === 'git' && type === 'all') return '/git';
+    if (source === 'git') return '/git';
     if (source === 'all') {
       if (type === 'game') return '/games';
       if (type === 'mod') return '/mods';
@@ -2085,7 +2424,9 @@ export class PackageService {
       tag: this._selectedTag() !== 'all' ? this._selectedTag() : null,
       game: this._selectedGame() !== 'all' ? this._selectedGame() : null,
       sort: this._sortBy() !== 'downloads' ? this._sortBy() : null,
-      favs: this._showFavoritesOnly() ? '1' : null
+      favs: this._showFavoritesOnly() ? '1' : null,
+      view: this._browseAllGrid() ? 'all' : null,
+      row: this._selectedSwimlane() || null
     };
   }
 
@@ -2156,6 +2497,9 @@ export class PackageService {
       const game = params.get('game') || 'all';
       const sort = (params.get('sort') as SortOption) || 'downloads';
       const favs = params.get('favs') === '1';
+      const viewAll = params.get('view') === 'all';
+      const rawRow = params.get('row')?.trim() || null;
+      const validRow = getCategorySwimlaneRuleById(rawRow)?.id ?? null;
 
       this._searchInput.set(q);
       this._searchQuery.set(q);
@@ -2165,6 +2509,8 @@ export class PackageService {
       this._selectedGame.set(game);
       this._sortBy.set(sort);
       this._showFavoritesOnly.set(favs);
+      this._browseAllGrid.set(viewAll);
+      this._selectedSwimlane.set(validRow);
     } else {
       this._searchInput.set('');
       this._searchQuery.set('');
@@ -2174,6 +2520,8 @@ export class PackageService {
       this._selectedGame.set('all');
       this._sortBy.set('downloads');
       this._showFavoritesOnly.set(false);
+      this._browseAllGrid.set(false);
+      this._selectedSwimlane.set(null);
     }
 
     if (path.startsWith('/package/') || path.startsWith('/packages/')) {
@@ -2464,7 +2812,11 @@ export class PackageService {
           const parsed: ContentDbTag[] = data
             .map((t: any) => ({
               name: String(t.name || t.id || '').trim(),
-              title: String(t.title || t.name || '').trim()
+              title: String(t.title || t.name || '').trim(),
+              ...(t.kind === 'category' || t.kind === 'feature' ? { kind: t.kind } : {}),
+              ...(Array.isArray(t.package_types) && t.package_types.length > 0
+                ? { package_types: t.package_types.map((pt: any) => String(pt || '').trim().toLowerCase()).filter(Boolean) }
+                : {})
             }))
             .filter(t => Boolean(t.name && t.title));
           if (parsed.length > 0) {
@@ -2925,7 +3277,15 @@ export class PackageService {
       const parsedTags: ContentDbTag[] = payload.tags
         .map((t: any) => ({
           name: String(t.name || t.id || '').trim(),
-          title: String(t.title || t.name || '').trim()
+          title: String(t.title || t.name || '').trim(),
+          ...(t.kind === 'category' || t.kind === 'feature' ? { kind: t.kind } : {}),
+          ...(Array.isArray(t.package_types) && t.package_types.length > 0
+            ? {
+                package_types: t.package_types
+                  .map((pt: any) => String(pt || '').trim().toLowerCase())
+                  .filter(Boolean)
+              }
+            : {})
         }))
         .filter(t => Boolean(t.name && t.title));
       if (parsedTags.length > 0) {
@@ -3646,23 +4006,30 @@ export class PackageService {
       }
     }
     const promoRowPkgs = this.activePromotionalRows().flatMap(row => row.packages.slice(0, 8));
-    const priorityCandidates: LuantiPackage[] = this.hasActiveFilters()
+    const priorityCandidates: LuantiPackage[] = this.isSearchGridActive()
       ? [
           ...this.visiblePackages(),
           ...heroSlides
         ]
-      : [
-          ...heroSlides,
-          ...promoRowPkgs,
-          ...this.recentlyAddedPackages().slice(0, 8),
-          ...this.trendingPackages().slice(0, 8),
-          ...this.top10TodayPackages(),
-          ...this.standaloneGames().slice(0, 8),
-          ...this.decentralizedGitPackages().slice(0, 8),
-          ...this.top10WeekPackages(),
-          ...this.automationMods().slice(0, 8),
-          ...this.texturePacks().slice(0, 8)
-        ];
+      : this.activeCategoryHub() === 'home'
+        ? [
+            ...heroSlides,
+            ...promoRowPkgs,
+            ...this.recentlyAddedPackages().slice(0, 8),
+            ...this.trendingPackages().slice(0, 8),
+            ...this.top10TodayPackages(),
+            ...this.standaloneGames().slice(0, 8),
+            ...this.decentralizedGitPackages().slice(0, 8),
+            ...this.top10WeekPackages(),
+            ...this.automationMods().slice(0, 8),
+            ...this.texturePacks().slice(0, 8)
+          ]
+        : [
+            ...heroSlides,
+            ...this.activeTop10TodayPackages(),
+            ...this.activeTop10WeekPackages(),
+            ...this.activeCategorySwimlanes().slice(0, 4).flatMap(lane => lane.packages.slice(0, 8))
+          ];
 
     const isUnitTestEnv =
       typeof (globalThis as any).__karma__ !== 'undefined' ||
@@ -4996,27 +5363,46 @@ export class PackageService {
   selectPrimaryNavTab(tab: 'all' | 'game' | 'mod' | 'txp' | 'git' | 'favorites'): void {
     this.saveCurrentCatalogScrollPosition();
     this.closeAllModals(false);
+    this._selectedSwimlane.set(null);
     if (tab === 'all') {
+      if (this.searchDebounceTimer) {
+        clearTimeout(this.searchDebounceTimer);
+      }
+      this._searchInput.set('');
+      this._searchQuery.set('');
       this._selectedType.set('all');
       this._selectedSource.set('all');
       this._selectedTag.set('all');
       this._selectedGame.set('all');
       this._sortBy.set('downloads');
       this._showFavoritesOnly.set(false);
+      this._browseAllGrid.set(false);
     } else if (tab === 'game' || tab === 'mod' || tab === 'txp') {
+      if (this.searchDebounceTimer) {
+        clearTimeout(this.searchDebounceTimer);
+      }
+      this._searchInput.set('');
+      this._searchQuery.set('');
       this._selectedType.set(tab);
       this._selectedSource.set('all');
+      this._selectedTag.set('all');
       this._selectedGame.set('all');
+      this._sortBy.set('downloads');
       this._showFavoritesOnly.set(false);
+      this._browseAllGrid.set(false);
     } else if (tab === 'git') {
-      const isAlreadyGit =
-        this._selectedSource() === 'git' &&
-        this._selectedType() === 'all' &&
-        !this._showFavoritesOnly();
+      if (this.searchDebounceTimer) {
+        clearTimeout(this.searchDebounceTimer);
+      }
+      this._searchInput.set('');
+      this._searchQuery.set('');
       this._selectedType.set('all');
-      this._selectedSource.set(isAlreadyGit ? 'all' : 'git');
+      this._selectedSource.set('git');
+      this._selectedTag.set('all');
       this._selectedGame.set('all');
+      this._sortBy.set('downloads');
       this._showFavoritesOnly.set(false);
+      this._browseAllGrid.set(false);
     } else if (tab === 'favorites') {
       const isAlreadyFavs =
         this._showFavoritesOnly() &&
@@ -5034,11 +5420,108 @@ export class PackageService {
       this._selectedSource.set('all');
       this._selectedTag.set('all');
       this._selectedGame.set('all');
+      this._browseAllGrid.set(false);
       this._showFavoritesOnly.set(!isAlreadyFavs);
     }
 
     this._visibleCount.set(PAGE_SIZE);
     this.syncQueryParamsToUrl(false, true);
+  }
+
+  enterBrowseAllGrid(): void {
+    this.saveCurrentCatalogScrollPosition();
+    this._selectedSwimlane.set(null);
+    this._browseAllGrid.set(true);
+    this._visibleCount.set(PAGE_SIZE);
+    this.syncQueryParamsToUrl(false, true);
+  }
+
+  exitToActiveCategoryHub(): void {
+    this.saveCurrentCatalogScrollPosition();
+    if (this.searchDebounceTimer) {
+      clearTimeout(this.searchDebounceTimer);
+    }
+    this._searchInput.set('');
+    this._searchQuery.set('');
+    this._selectedTag.set('all');
+    this._selectedGame.set('all');
+    this._sortBy.set('downloads');
+    this._showFavoritesOnly.set(false);
+    this._browseAllGrid.set(false);
+    this._selectedSwimlane.set(null);
+    if (this._selectedSource() === 'git' && this._selectedType() !== 'all') {
+      this._selectedType.set('all');
+    }
+    this._visibleCount.set(PAGE_SIZE);
+    this.syncQueryParamsToUrl(false, true);
+  }
+
+  executeCategorySwimlaneViewAll(action: CategorySwimlaneViewAllAction): void {
+    if (action.kind === 'row') {
+      if (!getCategorySwimlaneRuleById(action.rowId)) {
+        this.enterBrowseAllGrid();
+        return;
+      }
+      this.saveCurrentCatalogScrollPosition();
+      if (this.searchDebounceTimer) {
+        clearTimeout(this.searchDebounceTimer);
+      }
+      this._searchInput.set('');
+      this._searchQuery.set('');
+      this._selectedTag.set('all');
+      this._selectedGame.set('all');
+      this._showFavoritesOnly.set(false);
+      this._browseAllGrid.set(false);
+      this._selectedSwimlane.set(action.rowId);
+      this._visibleCount.set(PAGE_SIZE);
+      this.syncQueryParamsToUrl(false, true);
+      return;
+    }
+    if (action.kind === 'tag') {
+      this.setTagFilter(action.tag);
+      return;
+    }
+    if (action.kind === 'game') {
+      this.setGameFilter(action.game);
+      return;
+    }
+    if (action.kind === 'sort') {
+      if (action.sort === 'created') {
+        this.viewAllRecentlyAdded();
+      } else {
+        this.saveCurrentCatalogScrollPosition();
+        this._browseAllGrid.set(false);
+        this._sortBy.set(action.sort);
+        this._visibleCount.set(PAGE_SIZE);
+        this.syncQueryParamsToUrl(false, true);
+      }
+      return;
+    }
+    if (action.kind === 'type') {
+      this.saveCurrentCatalogScrollPosition();
+      this._selectedType.set(action.type);
+      this._browseAllGrid.set(false);
+      this._visibleCount.set(PAGE_SIZE);
+      this.syncQueryParamsToUrl(false, true);
+      return;
+    }
+    if (action.kind === 'query') {
+      this.saveCurrentCatalogScrollPosition();
+      if (this.searchDebounceTimer) {
+        clearTimeout(this.searchDebounceTimer);
+      }
+      this._searchInput.set(action.query);
+      this._searchQuery.set(action.query);
+      this._browseAllGrid.set(false);
+      this._visibleCount.set(PAGE_SIZE);
+      this.syncQueryParamsToUrl(false, true);
+      return;
+    }
+    if (action.kind === 'favorites') {
+      this.selectPrimaryNavTab('favorites');
+      return;
+    }
+    this.enterBrowseAllGrid();
   }
 
   /**
@@ -5069,6 +5552,8 @@ export class PackageService {
     this._selectedTag.set('all');
     this._selectedGame.set('all');
     this._showFavoritesOnly.set(false);
+    this._browseAllGrid.set(false);
+    this._selectedSwimlane.set(null);
     this._searchInput.set(clean);
     this._searchQuery.set(clean);
     this._visibleCount.set(PAGE_SIZE);
@@ -5104,6 +5589,8 @@ export class PackageService {
     this._selectedSource.set('all');
     this._selectedGame.set('all');
     this._showFavoritesOnly.set(false);
+    this._browseAllGrid.set(false);
+    this._selectedSwimlane.set(null);
     this._selectedTag.set(tag);
     this._visibleCount.set(PAGE_SIZE);
     this.seoService?.resetToHome();
@@ -5111,20 +5598,34 @@ export class PackageService {
   }
 
   setTagFilter(tag: string): void {
-    this.saveCurrentCatalogScrollPosition();
     const current = this._selectedTag();
+    const hadRowFilter = Boolean(this._selectedSwimlane());
+    if (tag === 'all' && current === 'all' && !hadRowFilter) return;
+    this.saveCurrentCatalogScrollPosition();
     const next = tag === 'all' ? 'all' : (current.toLowerCase() === tag.toLowerCase() ? 'all' : tag);
+    this._selectedSwimlane.set(null);
     this._selectedTag.set(next);
+    if (next !== 'all') {
+      this._browseAllGrid.set(false);
+    } else if (this.activeCategoryHub() !== 'home' && !this.isSearchGridActive()) {
+      this._browseAllGrid.set(true);
+    }
     this._visibleCount.set(PAGE_SIZE);
     this.syncQueryParamsToUrl(false, true);
   }
 
   setGameFilter(game: string): void {
-    this.saveCurrentCatalogScrollPosition();
     const clean = String(game || 'all').trim();
     const current = this._selectedGame();
+    if ((clean === 'all' || !clean) && current === 'all') return;
+    this.saveCurrentCatalogScrollPosition();
     const next = clean === 'all' || !clean ? 'all' : (current.toLowerCase() === clean.toLowerCase() ? 'all' : clean);
     this._selectedGame.set(next);
+    if (next !== 'all') {
+      this._browseAllGrid.set(false);
+    } else if (this.activeCategoryHub() !== 'home' && !this.isSearchGridActive()) {
+      this._browseAllGrid.set(true);
+    }
     this._visibleCount.set(PAGE_SIZE);
     this.syncQueryParamsToUrl(false, true);
   }
@@ -5157,6 +5658,8 @@ export class PackageService {
     this._selectedTag.set('all');
     this._selectedGame.set(clean);
     this._showFavoritesOnly.set(false);
+    this._browseAllGrid.set(false);
+    this._selectedSwimlane.set(null);
     this._visibleCount.set(PAGE_SIZE);
     this.seoService?.resetToHome();
     this.navigatePreservingScroll(['/'], undefined, true);
@@ -5164,7 +5667,11 @@ export class PackageService {
 
   setSortBy(sort: SortOption, updateUrl = true): void {
     if (this._sortBy() === sort) return;
+    const wasInCategoryGrid = this.activeCategoryHub() !== 'home' && this.isSearchGridActive();
     this._sortBy.set(sort);
+    if (wasInCategoryGrid && !this.isSearchGridActive()) {
+      this._browseAllGrid.set(true);
+    }
     this._visibleCount.set(PAGE_SIZE);
     if (updateUrl) {
       this.syncQueryParamsToUrl();
@@ -5178,11 +5685,11 @@ export class PackageService {
     }
     this._searchInput.set('');
     this._searchQuery.set('');
-    this._selectedType.set('all');
-    this._selectedSource.set('all');
     this._selectedTag.set('all');
     this._selectedGame.set('all');
     this._showFavoritesOnly.set(false);
+    this._browseAllGrid.set(false);
+    this._selectedSwimlane.set(null);
     this._sortBy.set('created');
     this._visibleCount.set(PAGE_SIZE);
     this.syncQueryParamsToUrl(false, true);
@@ -5205,6 +5712,8 @@ export class PackageService {
     this._selectedGame.set('all');
     this._sortBy.set('downloads');
     this._showFavoritesOnly.set(false);
+    this._browseAllGrid.set(false);
+    this._selectedSwimlane.set(null);
     this._visibleCount.set(PAGE_SIZE);
 
     if (navigateToRoot) {
@@ -5238,7 +5747,9 @@ export class PackageService {
             tag: null,
             game: null,
             sort: null,
-            favs: null
+            favs: null,
+            view: null,
+            row: null
           },
           replaceUrl: shouldReplace || sameAsDismissed
         });
@@ -8567,6 +9078,7 @@ export class PackageService {
       this._serverTop10Week.update(list => list.map(applyItemUpdate));
       this.ensureTagsRegisteredInAvailableTags([...updatedTags, ...updatedBadgeTags]);
       this.syncMetadataAndPackageTagsIntoAvailableTags();
+      this.invalidateClientCategoryTagCache(pkg.type);
 
       this.authService.clearAuthCache();
       this.authService.initAuth(true);
@@ -9957,6 +10469,7 @@ export class PackageService {
           if (!isPendingModeration) {
             const normalized = this.normalizePackage(result.package);
             this._packages.update(list => this.deduplicateCatalog([normalized, ...list]));
+            this.invalidateClientCategoryTagCache(normalized.type);
             this.ensureTagsRegisteredInAvailableTags([
               ...(normalized.tags || []),
               ...(normalized.badge_tags || []),

@@ -10,6 +10,7 @@ import { SortOption } from '../../core/models/package.model';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { ORGANIC_CODE_TAG } from '../../core/config/package-utils.config';
+import { getCategorySwimlaneRuleById } from '../../core/domain/category-swimlanes.domain';
 import { navigateSafePromoUrl } from '../../core/utils/promo-navigation';
 import {
   LucideSearchX,
@@ -21,7 +22,9 @@ import {
   LucideGitBranch,
   LucidePlus,
   LucideInfo,
-  LucideLeaf
+  LucideLeaf,
+  LucideLayoutGrid,
+  LucideArrowLeft
 } from '@lucide/angular';
 
 @Component({
@@ -43,16 +46,18 @@ import {
     LucideGitBranch,
     LucidePlus,
     LucideInfo,
-    LucideLeaf
+    LucideLeaf,
+    LucideLayoutGrid,
+    LucideArrowLeft
   ],
   template: `
-    @if (!packageService.hasActiveFilters()) {
+    @if (!packageService.isSearchGridActive() && (packageService.isLoading() || packageService.heroShowcasePackages().length > 0)) {
       <app-hero-billboard></app-hero-billboard>
     }
 
     @if (packageService.isLoading() && packageService.packages().length === 0) {
       <!-- Initial Page Load Skeleton Preloader (Hero + Tags + Swimlane Tiles) -->
-      @if (!packageService.hasActiveFilters()) {
+      @if (!packageService.isSearchGridActive()) {
         <!-- Skeleton Tags Bar -->
         <div class="max-w-[1760px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-14 mt-5">
           <div class="flex items-center gap-2 flex-wrap py-1">
@@ -147,7 +152,7 @@ import {
           </div>
         </div>
       }
-    } @else if (packageService.hasActiveFilters()) {
+    } @else if (packageService.isSearchGridActive()) {
       <!-- Active Search / Filtered Grid View (Paginated for 60fps Performance) -->
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 animate-in fade-in duration-200">
 
@@ -161,7 +166,7 @@ import {
             <button
               type="button"
               (click)="packageService.setTagFilter('all')"
-              [class]="packageService.selectedTag() === 'all' ? 'bg-sky-500/25 text-sky-300 border-sky-400/40' : 'glass-pill text-slate-300 hover:text-white'"
+              [class]="packageService.selectedTag() === 'all' && !packageService.selectedSwimlane() ? 'bg-sky-500/25 text-sky-300 border-sky-400/40' : 'glass-pill text-slate-300 hover:text-white'"
               class="px-3 py-1 rounded-full border text-xs font-semibold transition whitespace-nowrap flex-shrink-0 cursor-pointer">
               {{ 'catalog.allTags' | translate }}
             </button>
@@ -223,6 +228,10 @@ import {
             <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2 flex-wrap">
               @if (packageService.searchQuery()) {
                 <span>{{ 'catalog.resultsFor' | translate: { query: packageService.searchQuery() } }}</span>
+              } @else if (activeSwimlaneRowTitleKey(); as rowTitleKey) {
+                <span>{{ rowTitleKey | translate }}</span>
+              } @else if (packageService.selectedTag() !== 'all') {
+                <span>{{ packageService.getTagDisplayTitle(packageService.selectedTag()) }}</span>
               } @else {
                 <span>{{ 'catalog.filteredTitle' | translate }}</span>
               }
@@ -282,6 +291,16 @@ import {
                 <option value="title" class="bg-slate-900 text-white">{{ 'catalog.sortTitle' | translate }}</option>
               </select>
             </div>
+
+            @if (returnCategoryLabelKey(); as catLabelKey) {
+              <button
+                type="button"
+                (click)="packageService.exitToActiveCategoryHub()"
+                class="px-3 py-1.5 rounded-xl glass-btn-sky text-xs text-sky-200 hover:text-white font-semibold flex items-center gap-1.5 transition cursor-pointer">
+                <svg lucideArrowLeft class="w-3.5 h-3.5"></svg>
+                <span>{{ 'catalog.backToCategoryHub' | translate: { category: (catLabelKey | translate) } }}</span>
+              </button>
+            }
 
             <button
               type="button"
@@ -351,49 +370,72 @@ import {
 
       <!-- ContentDB & Custom Git Tags Quick-Filter Bar + Expandable Drawer -->
       <div class="relative z-10 max-w-[1760px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-14 mt-2.5 sm:mt-3 space-y-2">
-        <div class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5">
-          <div class="flex items-center gap-1.5 text-xs font-bold text-slate-400 pr-1 flex-shrink-0">
-            <svg lucideTag class="w-3.5 h-3.5 text-sky-400"></svg>
-            <span>{{ 'catalog.filterByTag' | translate }}</span>
-            <button
-              type="button"
-              (click)="$event.stopPropagation()"
-              [appTooltip]="'carousel.infoTags' | translate"
-              [appTooltipMultiline]="true"
-              appTooltipPlacement="top"
-              aria-label="How tags are curated"
-              class="w-6 h-6 rounded-full glass-pill text-slate-400 hover:text-sky-300 hover:border-sky-400/50 flex items-center justify-center transition cursor-help">
-              <svg lucideInfo class="w-3 h-3"></svg>
-            </button>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 py-0.5">
+          <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 text-xs font-bold text-slate-400 pr-1 flex-shrink-0">
+              <svg lucideTag class="w-3.5 h-3.5 text-sky-400"></svg>
+              <span>{{ 'catalog.filterByTag' | translate }}</span>
+              <button
+                type="button"
+                (click)="$event.stopPropagation()"
+                [appTooltip]="'carousel.infoTags' | translate"
+                [appTooltipMultiline]="true"
+                appTooltipPlacement="top"
+                aria-label="How tags are curated"
+                class="w-6 h-6 rounded-full glass-pill text-slate-400 hover:text-sky-300 hover:border-sky-400/50 flex items-center justify-center transition cursor-help">
+                <svg lucideInfo class="w-3 h-3"></svg>
+              </button>
+            </div>
+            <div
+              style="-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%); mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%);"
+              class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar min-w-0 flex-1 pr-5 py-0.5">
+              @for (tag of primaryTags(); track tag.name) {
+                <button
+                  type="button"
+                  (click)="packageService.setTagFilter(tag.name)"
+                  [appTooltip]="isOrganicCodeTag(tag.name) ? ('card.organicCodeTooltip' | translate) : ('modal.filterByTagTooltip' | translate:{ tag: tag.title })"
+                  class="px-3 py-1 rounded-full glass-pill hover:border-sky-400/40 text-slate-300 hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
+                  @if (isOrganicCodeTag(tag.name)) {
+                    <svg lucideLeaf class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0"></svg>
+                    <span>#{{ 'card.organicCodeLabel' | translate }}</span>
+                  } @else {
+                    <span>#{{ tag.title }}</span>
+                  }
+                </button>
+              }
+            </div>
           </div>
-          @for (tag of primaryTags(); track tag.name) {
-            <button
-              type="button"
-              (click)="packageService.setTagFilter(tag.name)"
-              [appTooltip]="isOrganicCodeTag(tag.name) ? ('card.organicCodeTooltip' | translate) : ('modal.filterByTagTooltip' | translate:{ tag: tag.title })"
-              class="px-3 py-1 rounded-full glass-pill hover:border-sky-400/40 text-slate-300 hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
-              @if (isOrganicCodeTag(tag.name)) {
-                <svg lucideLeaf class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0"></svg>
-                <span>#{{ 'card.organicCodeLabel' | translate }}</span>
-              } @else {
-                <span>#{{ tag.title }}</span>
+
+          @if (extraTags().length > 0 || (packageService.activeCategoryHub() !== 'home' && packageService.categoryScopedPackages().length > 0)) {
+            <div
+              data-testid="hub-tags-actions"
+              class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 flex-wrap sm:flex-nowrap">
+              @if (extraTags().length > 0) {
+                <button
+                  type="button"
+                  (click)="toggleTagsDrawer()"
+                  [class]="isTagsExpanded() ? 'bg-sky-500/20 text-sky-300 border-sky-400/40' : 'glass-pill text-sky-400 hover:text-sky-300'"
+                  class="px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-1 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
+                  @if (isTagsExpanded()) {
+                    <span>{{ 'catalog.lessTags' | translate }}</span>
+                    <svg lucideChevronUp class="w-3.5 h-3.5"></svg>
+                  } @else {
+                    <span>{{ 'catalog.moreTags' | translate: { count: extraTags().length } }}</span>
+                    <svg lucideChevronDown class="w-3.5 h-3.5"></svg>
+                  }
+                </button>
               }
-            </button>
-          }
-          @if (extraTags().length > 0) {
-            <button
-              type="button"
-              (click)="toggleTagsDrawer()"
-              [class]="isTagsExpanded() ? 'bg-sky-500/20 text-sky-300 border-sky-400/40' : 'glass-pill text-sky-400 hover:text-sky-300'"
-              class="px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-1 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
-              @if (isTagsExpanded()) {
-                <span>{{ 'catalog.lessTags' | translate }}</span>
-                <svg lucideChevronUp class="w-3.5 h-3.5"></svg>
-              } @else {
-                <span>{{ 'catalog.moreTags' | translate: { count: extraTags().length } }}</span>
-                <svg lucideChevronDown class="w-3.5 h-3.5"></svg>
+              @if (packageService.activeCategoryHub() !== 'home' && packageService.categoryScopedPackages().length > 0) {
+                <button
+                  type="button"
+                  data-testid="browse-all-category-btn"
+                  (click)="packageService.enterBrowseAllGrid()"
+                  class="px-3 py-1 rounded-full glass-btn-sky text-sky-200 hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
+                  <svg lucideLayoutGrid class="w-3.5 h-3.5 text-sky-300"></svg>
+                  <span>{{ 'catalog.browseAllCategory' | translate: { category: (activeCategoryLabelKey() | translate), count: packageService.categoryScopedPackages().length } }}</span>
+                </button>
               }
-            </button>
+            </div>
           }
         </div>
 
@@ -418,6 +460,7 @@ import {
       </div>
 
       <div class="relative z-10 mt-2 sm:mt-3 space-y-5 sm:space-y-8 pb-16">
+        @if (packageService.activeCategoryHub() === 'home') {
 
         <!-- Promotional Package Row(s) in 1st Place (e.g. Luanti Game Jam 2026 / Tag Showcase / Curated Spotlight) -->
         @for (promoRow of packageService.activePromotionalRows(); track promoRow.promotion.id) {
@@ -553,6 +596,86 @@ import {
             (viewAll)="packageService.selectPrimaryNavTab('txp')">
           </app-package-carousel>
         </div>
+
+        } @else {
+          <!-- Category Discovery Hub (Games / Mods / Texture Packs / Git Community) -->
+          @if (packageService.activeCategoryHub() === 'git' && packageService.categoryScopedPackages().length === 0) {
+            <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+              <div class="p-5 sm:p-6 rounded-2xl glass-panel flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex items-start sm:items-center gap-3.5">
+                  <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-400 flex-shrink-0">
+                    <svg lucideGitBranch class="w-5 h-5"></svg>
+                  </div>
+                  <div class="space-y-0.5">
+                    <h2 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                      <span>{{ 'carousel.freshGit' | translate }}</span>
+                      <button
+                        type="button"
+                        (click)="$event.stopPropagation()"
+                        [appTooltip]="'carousel.infoGit' | translate"
+                        [appTooltipMultiline]="true"
+                        appTooltipPlacement="top"
+                        aria-label="How Git Community Releases are built"
+                        class="w-6 h-6 rounded-full glass-pill text-slate-400 hover:text-sky-300 hover:border-sky-400/50 flex items-center justify-center transition cursor-help">
+                        <svg lucideInfo class="w-3.5 h-3.5"></svg>
+                      </button>
+                    </h2>
+                    <p class="text-xs text-slate-400">
+                      {{ 'catalog.emptyGitDesc' | translate }}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  (click)="packageService.openSubmitModal()"
+                  class="px-4 py-2.5 rounded-xl glass-btn-sky text-white font-bold text-xs flex items-center gap-2 whitespace-nowrap self-start sm:self-auto transition cursor-pointer">
+                  <svg lucidePlus class="w-4 h-4 text-amber-400"></svg>
+                  <span>{{ 'header.submitRepo' | translate }}</span>
+                </button>
+              </div>
+            </section>
+          } @else {
+            @for (lane of beforeTop10Swimlanes(); track lane.id) {
+              <app-package-carousel
+                [icon]="lane.icon"
+                [title]="lane.titleKey | translate"
+                [infoTooltip]="lane.infoTooltipKey | translate"
+                [packages]="lane.packages"
+                (viewAll)="packageService.executeCategorySwimlaneViewAll(lane.viewAllAction)">
+              </app-package-carousel>
+            }
+
+            <app-top10-row timeframe="today"></app-top10-row>
+
+            @for (lane of betweenTop10Swimlanes(); track lane.id) {
+              <div class="luanti-swimlane-offscreen">
+                <app-package-carousel
+                  [icon]="lane.icon"
+                  [title]="lane.titleKey | translate"
+                  [infoTooltip]="lane.infoTooltipKey | translate"
+                  [packages]="lane.packages"
+                  (viewAll)="packageService.executeCategorySwimlaneViewAll(lane.viewAllAction)">
+                </app-package-carousel>
+              </div>
+            }
+
+            <div class="luanti-swimlane-offscreen">
+              <app-top10-row timeframe="week"></app-top10-row>
+            </div>
+
+            @for (lane of afterTop10Swimlanes(); track lane.id) {
+              <div class="luanti-swimlane-offscreen">
+                <app-package-carousel
+                  [icon]="lane.icon"
+                  [title]="lane.titleKey | translate"
+                  [infoTooltip]="lane.infoTooltipKey | translate"
+                  [packages]="lane.packages"
+                  (viewAll)="packageService.executeCategorySwimlaneViewAll(lane.viewAllAction)">
+                </app-package-carousel>
+              </div>
+            }
+          }
+        }
 
       </div>
     }
@@ -690,16 +813,64 @@ export class CatalogComponent {
     return 'Luanti Hub (LuantiHub) — Open-Source Voxel Games, Mods & Texture Packs for Luanti';
   });
 
-  private readonly PRIMARY_TAG_LIMIT = 8;
+  private readonly PRIMARY_TAG_LIMIT_HOME = 8;
+  private readonly PRIMARY_TAG_LIMIT_CATEGORY = 6;
+
+  protected readonly primaryTagLimit = computed(() =>
+    this.packageService.activeCategoryHub() === 'home'
+      ? this.PRIMARY_TAG_LIMIT_HOME
+      : this.PRIMARY_TAG_LIMIT_CATEGORY
+  );
+
+  protected readonly activeCategoryLabelKey = computed<string>(() => {
+    switch (this.packageService.activeCategoryHub()) {
+      case 'game':
+        return 'header.filterGames';
+      case 'mod':
+        return 'header.filterMods';
+      case 'txp':
+        return 'header.filterTxp';
+      case 'git':
+        return 'header.filterGit';
+      default:
+        return 'header.filterAll';
+    }
+  });
+
+  protected readonly returnCategoryLabelKey = computed<string | null>(() => {
+    const hub = this.packageService.activeCategoryHub();
+    if (hub === 'game') return 'header.filterGames';
+    if (hub === 'mod') return 'header.filterMods';
+    if (hub === 'txp') return 'header.filterTxp';
+    if (hub === 'git' || this.packageService.selectedSource() === 'git') return 'header.filterGit';
+    return null;
+  });
+
+  protected readonly activeSwimlaneRowTitleKey = computed<string | null>(() => {
+    return getCategorySwimlaneRuleById(this.packageService.selectedSwimlane())?.titleKey ?? null;
+  });
+
+  protected readonly beforeTop10Swimlanes = computed(() =>
+    this.packageService.activeCategorySwimlanes().filter(l => l.placement === 'beforeTop10Today')
+  );
+
+  protected readonly betweenTop10Swimlanes = computed(() =>
+    this.packageService.activeCategorySwimlanes().filter(l => l.placement === 'betweenTop10')
+  );
+
+  protected readonly afterTop10Swimlanes = computed(() =>
+    this.packageService.activeCategorySwimlanes().filter(l => l.placement === 'afterTop10Week')
+  );
 
   readonly primaryTags = computed(() => {
-    const all = this.packageService.availableTags();
-    const top = all.slice(0, this.PRIMARY_TAG_LIMIT);
+    const all = this.packageService.categoryAvailableTags();
+    const limit = this.primaryTagLimit();
+    const top = all.slice(0, limit);
     const active = this.packageService.selectedTag().toLowerCase();
     if (active !== 'all' && !top.some(t => t.name.toLowerCase() === active)) {
       const activeObj = all.find(t => t.name.toLowerCase() === active);
       if (activeObj) {
-        return [...top.slice(0, this.PRIMARY_TAG_LIMIT - 1), activeObj];
+        return [...top.slice(0, limit - 1), activeObj];
       }
     }
     return top;
@@ -707,7 +878,7 @@ export class CatalogComponent {
 
   readonly extraTags = computed(() => {
     const primaryNames = new Set(this.primaryTags().map(t => t.name.toLowerCase()));
-    return this.packageService.availableTags().filter(t => !primaryNames.has(t.name.toLowerCase()));
+    return this.packageService.categoryAvailableTags().filter(t => !primaryNames.has(t.name.toLowerCase()));
   });
 
   toggleTagsDrawer(): void {

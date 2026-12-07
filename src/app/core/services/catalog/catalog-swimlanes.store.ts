@@ -8,6 +8,8 @@ import {
   PromotionalPackageRow,
   PromoRowIcon,
   PromoRowSortOption,
+  SortOption,
+  ThemeIconName,
   isRegisteredGitCommunityPackage
 } from '../../models/package.model';
 import { SettingsService } from '../settings.service';
@@ -16,10 +18,43 @@ import { TranslationService } from '../../i18n/translation.service';
 import { isPackageDeprecated } from '../../config/git-providers.config';
 import {
   computeDependencyPrioritizationMultiplier,
+  hasOrganicCodeTag,
   isApiOrLibraryPackage,
   isPrimarilyDependencyPackage
 } from '../../config/package-utils.config';
-import { CAROUSEL_CAP, CatalogFilterStore } from './catalog-filter.store';
+import {
+  CATEGORY_SWIMLANE_ROW_RULES,
+  CategoryHubContext,
+  CategorySwimlaneRowRule,
+  countPackageTagMatches,
+  hasAnyTagOrWholeWordKeyword,
+  matchesCategoryHub,
+  matchesCategorySwimlaneRule
+} from '../../domain/category-swimlanes.domain';
+import {
+  CAROUSEL_CAP,
+  CatalogFilterStore
+} from './catalog-filter.store';
+
+export type CategorySwimlaneViewAllAction =
+  | { kind: 'row'; rowId: string }
+  | { kind: 'tag'; tag: string }
+  | { kind: 'game'; game: string }
+  | { kind: 'sort'; sort: SortOption }
+  | { kind: 'type'; type: 'game' | 'mod' | 'txp' }
+  | { kind: 'query'; query: string }
+  | { kind: 'favorites' }
+  | { kind: 'browseAll' };
+
+export interface CategorySwimlane {
+  readonly id: string;
+  readonly icon: ThemeIconName;
+  readonly titleKey: string;
+  readonly infoTooltipKey: string;
+  readonly packages: LuantiPackage[];
+  readonly placement: 'beforeTop10Today' | 'betweenTop10' | 'afterTop10Week';
+  readonly viewAllAction: CategorySwimlaneViewAllAction;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -264,7 +299,209 @@ export class CatalogSwimlanesStore {
     return [...pinnedPackages, ...dynamicMatches];
   }
 
+  private buildHeroRankMaps(): {
+    todayRanks: Map<string, number>;
+    weekRanks: Map<string, number>;
+  } {
+    const todayRanks = new Map<string, number>();
+    for (const [idx, p] of this._serverTop10Today().entries()) {
+      const k = (p?.id || `${p?.author}/${p?.name}`).toLowerCase();
+      if (k) todayRanks.set(k, idx);
+    }
+    const weekRanks = new Map<string, number>();
+    for (const [idx, p] of this._serverTop10Week().entries()) {
+      const k = (p?.id || `${p?.author}/${p?.name}`).toLowerCase();
+      if (k) weekRanks.set(k, idx);
+    }
+    return { todayRanks, weekRanks };
+  }
+
+  private scoreHeroCandidate(
+    pkg: LuantiPackage,
+    todayRanks: Map<string, number>,
+    weekRanks: Map<string, number>,
+    nowMs: number
+  ): number {
+    let score = (pkg.score || 4.5) * 18;
+    score += Math.min(28, Math.log10((pkg.downloads || 1) + 1) * 5.8);
+    if (pkg.featured) score += 30;
+    const hasRealBanner = Boolean(pkg.banner && pkg.banner !== 'logo.svg' && pkg.banner !== pkg.thumbnail);
+    if (hasRealBanner) {
+      score += 22;
+    } else if (pkg.banner && pkg.banner !== 'logo.svg') {
+      score += 12;
+    }
+    if (pkg.source === 'git') score += 16;
+
+    const weekDl = Number(pkg.weekly_downloads || 0);
+    const dayDl = Number(pkg.daily_downloads || 0);
+    if (dayDl > 0 || weekDl > 0) {
+      score += Math.min(28, Math.log10(dayDl * 3 + weekDl + 1) * 9.5);
+    }
+    const weekViews = Number(pkg.weekly_views || 0);
+    if (weekViews > 0) {
+      score += Math.min(12, Math.log10(weekViews + 1) * 4.5);
+    }
+    if (pkg.conversion_rate !== undefined && pkg.conversion_rate > 0) {
+      score += Math.min(18, pkg.conversion_rate * 28);
+    }
+    if (pkg.favorites_count && pkg.favorites_count > 0) {
+      score += Math.min(10, Math.log10(pkg.favorites_count + 1) * 5);
+    }
+
+    const key = (pkg.id || `${pkg.author}/${pkg.name}`).toLowerCase();
+    const tRank = todayRanks.get(key);
+    if (tRank !== undefined) {
+      score += Math.max(22, 50 - tRank * 3);
+    } else {
+      const wRank = weekRanks.get(key);
+      if (wRank !== undefined) {
+        score += Math.max(14, 32 - wRank * 2);
+      }
+    }
+
+    if (pkg.updated_at) {
+      const updatedMs = Date.parse(String(pkg.updated_at)) || 0;
+      if (updatedMs > 0) {
+        const ageDays = (nowMs - updatedMs) / 86400000;
+        if (ageDays <= 7) score += 18;
+        else if (ageDays <= 30) score += 10;
+      }
+    }
+
+    const matchPct = this.getMatchScore(pkg);
+    score += Math.max(0, (matchPct - 75) * 0.85);
+
+    return score * computeDependencyPrioritizationMultiplier(pkg);
+  }
+
+  private rotateShowcaseDaily(showcase: LuantiPackage[]): LuantiPackage[] {
+    if (showcase.length <= 1) return showcase;
+    const now = new Date();
+    const dayOfYear = Math.floor((now.getTime() - Date.UTC(now.getFullYear(), 0, 0)) / 86400000);
+    const shift = dayOfYear % showcase.length;
+    return [...showcase.slice(shift), ...showcase.slice(0, shift)];
+  }
+
+  private selectDiverseHeroFromBuckets(
+    buckets: LuantiPackage[][],
+    sortedFallback: LuantiPackage[],
+    targetCount = 6
+  ): LuantiPackage[] {
+    const showcase: LuantiPackage[] = [];
+    const seenAuthors = new Set<string>();
+    const pickFirstDiverse = (candidates: LuantiPackage[], allowDuplicateAuthor = false): void => {
+      for (const pkg of candidates) {
+        if (!pkg || showcase.some(item => item.id === pkg.id)) continue;
+        const authorKey = String(pkg.author || '').toLowerCase();
+        if (!allowDuplicateAuthor && authorKey && seenAuthors.has(authorKey)) continue;
+        showcase.push(pkg);
+        if (authorKey) seenAuthors.add(authorKey);
+        return;
+      }
+    };
+
+    for (const bucket of buckets) {
+      pickFirstDiverse(bucket);
+      if (showcase.length >= targetCount) break;
+    }
+
+    if (showcase.length < targetCount) {
+      for (const p of sortedFallback) {
+        pickFirstDiverse([p], false);
+        if (showcase.length >= targetCount) break;
+      }
+      if (showcase.length < targetCount) {
+        for (const p of sortedFallback) {
+          pickFirstDiverse([p], true);
+          if (showcase.length >= targetCount) break;
+        }
+      }
+    }
+
+    return this.rotateShowcaseDaily(showcase);
+  }
+
   readonly heroShowcasePackages = computed<LuantiPackage[]>(() => {
+    const category = this.filterStore.activeCategoryHub();
+    const { todayRanks, weekRanks } = this.buildHeroRankMaps();
+    const nowMs = Date.now();
+
+    if (category !== 'home') {
+      // Category Hubs exclude Home promo slides & blog slides — strictly organic category packages.
+      const rawList = this.filterStore
+        ._packages()
+        .filter(
+          p =>
+            p.status !== 'delisted' &&
+            p.status !== 'flagged' &&
+            !isPackageDeprecated(p) &&
+            matchesCategoryHub(p, category)
+        );
+      if (rawList.length === 0) return [];
+      const nonDepList = rawList.filter(p => !isPrimarilyDependencyPackage(p));
+      const list = nonDepList.length > 0 ? nonDepList : rawList;
+
+      const heroScores = new Map<LuantiPackage, number>();
+      for (const pkg of list) {
+        heroScores.set(pkg, this.scoreHeroCandidate(pkg, todayRanks, weekRanks, nowMs));
+      }
+      const sortByHeroScore = (items: LuantiPackage[]): LuantiPackage[] =>
+        items.toSorted((a, b) => (heroScores.get(b) || 0) - (heroScores.get(a) || 0));
+
+      const sortedAll = sortByHeroScore(list);
+      let buckets: LuantiPackage[][] = [];
+
+      if (category === 'game') {
+        buckets = [
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['survival', 'crafting', 'sandbox_game'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['adventure_and_rpg', 'magic', 'mobs'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['multiplayer', 'combat', 'pvp', 'pve'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['puzzle', 'strategy', 'minigame', 'arcade', 'racing'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['gamejam', 'jam_game_2026', 'jam_game_2025', 'jam_game_2024', 'education'])),
+          sortedAll
+        ];
+      } else if (category === 'mod') {
+        buckets = [
+          sortedAll.filter(
+            p =>
+              hasAnyTagOrWholeWordKeyword(p, ['automation', 'circuits', 'technology', 'mesecons', 'pipe']) ||
+              p.name?.toLowerCase().includes('mesecon') ||
+              p.name?.toLowerCase().includes('pipe')
+          ),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['mobs', 'pve', 'mapgen', 'environment'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['combat', 'magic', 'tools', 'pvp'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['building', 'decorative', 'creative'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['survival', 'plants_and_farming', 'gui', 'hud', 'inventory'])),
+          sortedAll
+        ];
+      } else if (category === 'txp') {
+        buckets = [
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['32px', '64px', '128px', '256px', '512px', 'hd', 'realistic', 'pbr'], ['32px', '64px', '128px', 'hd', 'realistic'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['16px', '16x', '8px', 'pixel', 'retro', 'classic'], ['16px', '16x', 'pixel', 'retro'])),
+          sortedAll.filter(p => hasAnyTagOrWholeWordKeyword(p, ['cartoon', 'smooth', 'simple', 'stylized', 'minimal', 'fantasy', 'medieval', 'dark', 'sci-fi'], ['cartoon', 'smooth', 'stylized', 'fantasy', 'medieval'])),
+          sortedAll.filter(p => this.filterStore.doesPackageExplicitlyTargetGame(p, 'minetest_game')),
+          sortedAll.filter(
+            p =>
+              this.filterStore.doesPackageExplicitlyTargetGame(p, 'mineclone2') ||
+              this.filterStore.doesPackageExplicitlyTargetGame(p, 'mineclonia')
+          ),
+          sortedAll
+        ];
+      } else if (category === 'git') {
+        buckets = [
+          sortedAll.filter(p => p.type === 'game'),
+          sortedAll.filter(p => p.type === 'mod'),
+          sortedAll.filter(p => p.type === 'txp'),
+          sortedAll.filter(p => hasOrganicCodeTag(p)),
+          sortedAll.filter(p => !p.sources?.includes('official')),
+          sortedAll
+        ];
+      }
+
+      return this.selectDiverseHeroFromBuckets(buckets, sortedAll, 6);
+    }
+
     const promoSlides = this.activeHeroPromotions().map(promo => this.toPromotionSlidePackage(promo));
     const blogPost = this._latestBlogPost();
     const blogSlides = blogPost && blogPost.title && blogPost.url
@@ -276,75 +513,9 @@ export class CatalogSwimlanesStore {
     const nonDepList = rawList.filter(p => !isPrimarilyDependencyPackage(p));
     const list = nonDepList.length > 0 ? nonDepList : rawList;
 
-    const todayRanks = new Map<string, number>();
-    for (const [idx, p] of this._serverTop10Today().entries()) {
-      const k = (p?.id || `${p?.author}/${p?.name}`).toLowerCase();
-      if (k) todayRanks.set(k, idx);
-    }
-    const weekRanks = new Map<string, number>();
-    for (const [idx, p] of this._serverTop10Week().entries()) {
-      const k = (p?.id || `${p?.author}/${p?.name}`).toLowerCase();
-      if (k) weekRanks.set(k, idx);
-    }
-    const nowMs = Date.now();
-
-    const scoreItem = (pkg: LuantiPackage): number => {
-      let score = (pkg.score || 4.5) * 18;
-      score += Math.min(28, Math.log10((pkg.downloads || 1) + 1) * 5.8);
-      if (pkg.featured) score += 30;
-      const hasRealBanner = Boolean(pkg.banner && pkg.banner !== 'logo.svg' && pkg.banner !== pkg.thumbnail);
-      if (hasRealBanner) {
-        score += 22;
-      } else if (pkg.banner && pkg.banner !== 'logo.svg') {
-        score += 12;
-      }
-      if (pkg.source === 'git') score += 16;
-
-      const weekDl = Number(pkg.weekly_downloads || 0);
-      const dayDl = Number(pkg.daily_downloads || 0);
-      if (dayDl > 0 || weekDl > 0) {
-        score += Math.min(28, Math.log10(dayDl * 3 + weekDl + 1) * 9.5);
-      }
-      const weekViews = Number(pkg.weekly_views || 0);
-      if (weekViews > 0) {
-        score += Math.min(12, Math.log10(weekViews + 1) * 4.5);
-      }
-      if (pkg.conversion_rate !== undefined && pkg.conversion_rate > 0) {
-        score += Math.min(18, pkg.conversion_rate * 28);
-      }
-      if (pkg.favorites_count && pkg.favorites_count > 0) {
-        score += Math.min(10, Math.log10(pkg.favorites_count + 1) * 5);
-      }
-
-      const key = (pkg.id || `${pkg.author}/${pkg.name}`).toLowerCase();
-      const tRank = todayRanks.get(key);
-      if (tRank !== undefined) {
-        score += Math.max(22, 50 - tRank * 3);
-      } else {
-        const wRank = weekRanks.get(key);
-        if (wRank !== undefined) {
-          score += Math.max(14, 32 - wRank * 2);
-        }
-      }
-
-      if (pkg.updated_at) {
-        const updatedMs = Date.parse(String(pkg.updated_at)) || 0;
-        if (updatedMs > 0) {
-          const ageDays = (nowMs - updatedMs) / 86400000;
-          if (ageDays <= 7) score += 18;
-          else if (ageDays <= 30) score += 10;
-        }
-      }
-
-      const matchPct = this.getMatchScore(pkg);
-      score += Math.max(0, (matchPct - 75) * 0.85);
-
-      return score * computeDependencyPrioritizationMultiplier(pkg);
-    };
-
     const heroScores = new Map<LuantiPackage, number>();
     for (const pkg of list) {
-      heroScores.set(pkg, scoreItem(pkg));
+      heroScores.set(pkg, this.scoreHeroCandidate(pkg, todayRanks, weekRanks, nowMs));
     }
     const sortByHeroScore = (items: LuantiPackage[]): LuantiPackage[] =>
       items.toSorted((a, b) => (heroScores.get(b) || 0) - (heroScores.get(a) || 0));
@@ -370,47 +541,11 @@ export class CatalogSwimlanesStore {
       list.filter(p => p.type === 'mod' && !automationSet.has(p))
     );
 
-    const showcase: LuantiPackage[] = [];
-    const seenAuthors = new Set<string>();
-    const pickFirstDiverse = (candidates: LuantiPackage[], allowDuplicateAuthor = false): void => {
-      for (const pkg of candidates) {
-        if (!pkg || showcase.some(item => item.id === pkg.id)) continue;
-        const authorKey = String(pkg.author || '').toLowerCase();
-        if (!allowDuplicateAuthor && authorKey && seenAuthors.has(authorKey)) continue;
-        showcase.push(pkg);
-        if (authorKey) seenAuthors.add(authorKey);
-        return;
-      }
-    };
-
-    pickFirstDiverse(games);
-    pickFirstDiverse(automation);
-    pickFirstDiverse(gitMods);
-    pickFirstDiverse(games.slice(1));
-    pickFirstDiverse(textures);
-    pickFirstDiverse(topMods);
-
-    if (showcase.length < 6) {
-      const remaining = sortByHeroScore(list);
-      for (const p of remaining) {
-        pickFirstDiverse([p], false);
-        if (showcase.length >= 6) break;
-      }
-      if (showcase.length < 6) {
-        for (const p of remaining) {
-          pickFirstDiverse([p], true);
-          if (showcase.length >= 6) break;
-        }
-      }
-    }
-
-    let organicSlides = showcase;
-    if (showcase.length > 1) {
-      const now = new Date();
-      const dayOfYear = Math.floor((now.getTime() - Date.UTC(now.getFullYear(), 0, 0)) / 86400000);
-      const shift = dayOfYear % showcase.length;
-      organicSlides = [...showcase.slice(shift), ...showcase.slice(0, shift)];
-    }
+    const organicSlides = this.selectDiverseHeroFromBuckets(
+      [games, automation, gitMods, games.slice(1), textures, topMods],
+      sortByHeroScore(list),
+      6
+    );
 
     return [...pinnedSlides, ...organicSlides];
   });
@@ -707,7 +842,11 @@ export class CatalogSwimlanesStore {
     }
   }
 
-  private computeSwimlaneRelevance(pkg: LuantiPackage, nowMs = Date.now()): number {
+  private computeSwimlaneRelevance(
+    pkg: LuantiPackage,
+    nowMs = Date.now(),
+    ignoreDependencyPenalty = false
+  ): number {
     const dayDl = Number(pkg.daily_downloads || 0);
     const weekDl = Number(pkg.weekly_downloads || 0);
     const weekViews = Number(pkg.weekly_views || 0);
@@ -749,21 +888,26 @@ export class CatalogSwimlanesStore {
     const matchPct = this.getMatchScore(pkg);
     score += Math.max(0, (matchPct - 72) * 1.15);
 
-    return score * computeDependencyPrioritizationMultiplier(pkg);
+    return ignoreDependencyPenalty ? score : score * computeDependencyPrioritizationMultiplier(pkg);
   }
 
   private sortByRelevanceDesc(
     items: LuantiPackage[],
     limit = CAROUSEL_CAP,
-    bonusFn?: (pkg: LuantiPackage) => number
+    bonusFn?: (pkg: LuantiPackage) => number,
+    ignoreDependencyPenalty = false
   ): LuantiPackage[] {
-    const activeItems = items.filter(pkg => !isPackageDeprecated(pkg));
+    const activeItems = items.filter(
+      pkg => pkg.status !== 'delisted' && pkg.status !== 'flagged' && !isPackageDeprecated(pkg)
+    );
     if (activeItems.length === 0) return [];
     const nowMs = Date.now();
     return activeItems
       .map(pkg => ({
         pkg,
-        score: this.computeSwimlaneRelevance(pkg, nowMs) + (bonusFn ? bonusFn(pkg) : 0)
+        score:
+          this.computeSwimlaneRelevance(pkg, nowMs, ignoreDependencyPenalty) +
+          (bonusFn ? bonusFn(pkg) : 0)
       }))
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
@@ -845,18 +989,29 @@ export class CatalogSwimlanesStore {
     return this.applyTop10DiversityCap([...nonDepSorted, ...depSorted], 2);
   }
 
+  private readonly todayTop10FallbackScorer = (p: LuantiPackage): number =>
+    ((Number(p.daily_downloads || 0) * 180) +
+      (Number(p.weekly_downloads || 0) * 35) +
+      (Number(p.conversion_rate || 0) * 400) +
+      Number(p.contentdb_score || 0) +
+      ((p.score || 0) * 180) +
+      (p.source === 'git' ? 220 : 0)) *
+    computeDependencyPrioritizationMultiplier(p);
+
+  private readonly weekTop10FallbackScorer = (p: LuantiPackage): number =>
+    ((Number(p.weekly_downloads || 0) * 120) +
+      (Number(p.conversion_rate || 0) * 600) +
+      (p.downloads || 0) +
+      Number(p.contentdb_score || 0) * 2 +
+      ((p.score || 0) * 500) +
+      (p.featured ? 2500 : 0)) *
+    computeDependencyPrioritizationMultiplier(p);
+
   readonly top10TodayPackages = computed<LuantiPackage[]>(() => {
     return this.buildRankedTop10(
       this._serverTop10Today(),
       this.filterStore._packages(),
-      (p) =>
-        ((Number(p.daily_downloads || 0) * 180) +
-          (Number(p.weekly_downloads || 0) * 35) +
-          (Number(p.conversion_rate || 0) * 400) +
-          Number(p.contentdb_score || 0) +
-          ((p.score || 0) * 180) +
-          (p.source === 'git' ? 220 : 0)) *
-        computeDependencyPrioritizationMultiplier(p)
+      this.todayTop10FallbackScorer
     );
   });
 
@@ -864,15 +1019,74 @@ export class CatalogSwimlanesStore {
     return this.buildRankedTop10(
       this._serverTop10Week(),
       this.filterStore._packages(),
-      (p) =>
-        ((Number(p.weekly_downloads || 0) * 120) +
-          (Number(p.conversion_rate || 0) * 600) +
-          (p.downloads || 0) +
-          Number(p.contentdb_score || 0) * 2 +
-          ((p.score || 0) * 500) +
-          (p.featured ? 2500 : 0)) *
-        computeDependencyPrioritizationMultiplier(p)
+      this.weekTop10FallbackScorer
     );
+  });
+
+  private buildCategoryTop10(
+    serverList: LuantiPackage[],
+    category: CategoryHubContext,
+    fallbackScorer: (pkg: LuantiPackage) => number
+  ): LuantiPackage[] {
+    const allPackages = this.filterStore._packages();
+    const catalog = allPackages.filter(
+      pkg =>
+        pkg.status !== 'delisted' &&
+        pkg.status !== 'flagged' &&
+        !isPackageDeprecated(pkg) &&
+        matchesCategoryHub(pkg, category)
+    );
+    if (catalog.length === 0 && serverList.length === 0) return [];
+
+    // Build lookup from all packages so server Top 10 rows (which omit fields like author_id)
+    // inherit live catalog metadata BEFORE category filtering.
+    const byLowerId = new Map<string, LuantiPackage>();
+    for (const p of allPackages) {
+      byLowerId.set(p.id.toLowerCase(), p);
+    }
+
+    const hydratedServer = serverList
+      .map(item => {
+        const live = byLowerId.get(item.id.toLowerCase());
+        if (!live) return item;
+        return {
+          ...item,
+          ...live,
+          downloads: Math.max(live.downloads || 0, item.downloads || 0)
+        };
+      })
+      .filter(
+        pkg =>
+          pkg.status !== 'delisted' &&
+          pkg.status !== 'flagged' &&
+          !isPackageDeprecated(pkg) &&
+          matchesCategoryHub(pkg, category)
+      );
+
+    const nonDepServer = hydratedServer.filter(pkg => !isPrimarilyDependencyPackage(pkg));
+    const seenIds = new Set(nonDepServer.map(p => p.id.toLowerCase()));
+
+    const remainingCatalog = catalog
+      .filter(pkg => !seenIds.has(pkg.id.toLowerCase()))
+      .toSorted((a, b) => fallbackScorer(b) - fallbackScorer(a));
+
+    const nonDepRemaining = remainingCatalog.filter(pkg => !isPrimarilyDependencyPackage(pkg));
+    const depRemaining = remainingCatalog.filter(pkg => isPrimarilyDependencyPackage(pkg));
+
+    const combined = [...nonDepServer, ...nonDepRemaining, ...depRemaining];
+    return this.applyTop10DiversityCap(combined, 2);
+  }
+
+  readonly activeTop10TodayPackages = computed<LuantiPackage[]>(() => {
+    const category = this.filterStore.activeCategoryHub();
+    if (category === 'home') return this.top10TodayPackages();
+    return this.buildCategoryTop10(this._serverTop10Today(), category, this.todayTop10FallbackScorer);
+  });
+
+  readonly activeTop10WeekPackages = computed<LuantiPackage[]>(() => {
+    const category = this.filterStore.activeCategoryHub();
+    if (category === 'home') return this.top10WeekPackages();
+    return this.buildCategoryTop10(this._serverTop10Week(), category, this.weekTop10FallbackScorer);
   });
 
   readonly trendingPackages = computed(() => {
@@ -918,6 +1132,236 @@ export class CatalogSwimlanesStore {
     return this.sortByRelevanceDesc(
       this.filterStore._packages().filter(p => p.type === 'txp')
     );
+  });
+
+  private buildSwimlaneFromRule(pool: LuantiPackage[], rule: CategorySwimlaneRowRule): CategorySwimlane {
+    const explicitGameMatcher = (pkg: Partial<LuantiPackage>, gameSlug: string) =>
+      this.filterStore.doesPackageExplicitlyTargetGame(pkg, gameSlug);
+    const matched = pool.filter(pkg => matchesCategorySwimlaneRule(pkg, rule, explicitGameMatcher));
+    const bonusFn =
+      rule.id === 'git-originals'
+        ? (pkg: LuantiPackage) => (pkg.latest_commit_sha ? 8 : 0) + 6
+        : (pkg: LuantiPackage) => countPackageTagMatches(pkg, rule.tags) * 10;
+    const packages = this.sortByRelevanceDesc(
+      matched,
+      CAROUSEL_CAP,
+      bonusFn,
+      Boolean(rule.ignoreDependencyPenalty)
+    );
+    return {
+      id: rule.id,
+      icon: rule.icon,
+      titleKey: rule.titleKey,
+      infoTooltipKey: rule.infoTooltipKey,
+      packages,
+      placement: rule.placement,
+      viewAllAction:
+        rule.viewAllMode === 'tag' && rule.viewAllTag
+          ? { kind: 'tag', tag: rule.viewAllTag }
+          : { kind: 'row', rowId: rule.id }
+    };
+  }
+
+  private buildCategoryRecentlyAdded(pool: LuantiPackage[], category: CategoryHubContext): LuantiPackage[] {
+    const globalRecent = this.filterStore
+      .recentlyAddedPackages()
+      .filter(pkg => matchesCategoryHub(pkg, category));
+    if (globalRecent.length >= 8) {
+      return globalRecent.slice(0, CAROUSEL_CAP);
+    }
+
+    const seenIds = new Set(globalRecent.map(p => p.id.toLowerCase()));
+    const extraRecent = pool
+      .filter(pkg => !seenIds.has(pkg.id.toLowerCase()))
+      .map(pkg => ({
+        pkg,
+        createdMs: pkg.created_at ? Date.parse(String(pkg.created_at)) || 0 : 0,
+        updatedMs: this.filterStore.getCachedUpdatedMs(pkg)
+      }))
+      .filter(entry => entry.createdMs > 0 || entry.updatedMs > 0)
+      .sort(
+        (a, b) =>
+          b.createdMs - a.createdMs ||
+          b.updatedMs - a.updatedMs ||
+          (b.pkg.downloads || 0) - (a.pkg.downloads || 0)
+      )
+      .map(entry => entry.pkg);
+
+    return [...globalRecent, ...extraRecent].slice(0, CAROUSEL_CAP);
+  }
+
+  readonly activeCategorySwimlanes = computed<CategorySwimlane[]>(() => {
+    const category = this.filterStore.activeCategoryHub();
+    if (category === 'home') return [];
+
+    const pool = this.filterStore.categoryScopedPackages().filter(pkg => !isPackageDeprecated(pkg));
+    if (pool.length === 0) return [];
+
+    const recentlyAdded = this.buildCategoryRecentlyAdded(pool, category);
+    const recommended = this.recommendedFromFavorites()
+      .filter(pkg => matchesCategoryHub(pkg, category))
+      .slice(0, CAROUSEL_CAP);
+
+    const ruleLanes = CATEGORY_SWIMLANE_ROW_RULES.filter(r => r.category === category).map(rule =>
+      this.buildSwimlaneFromRule(pool, rule)
+    );
+
+    const lanes: CategorySwimlane[] = [];
+
+    if (category === 'game') {
+      lanes.push(
+        {
+          id: 'game-recently-added',
+          icon: 'sparkles',
+          titleKey: 'carousel.gamesRecentlyAdded',
+          infoTooltipKey: 'carousel.infoGamesRecentlyAdded',
+          packages: recentlyAdded,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'sort', sort: 'created' }
+        },
+        {
+          id: 'game-recommended',
+          icon: 'sparkles',
+          titleKey: 'carousel.gamesRecommended',
+          infoTooltipKey: 'carousel.infoRecommendedFavorites',
+          packages: recommended,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'favorites' }
+        },
+        ...ruleLanes
+      );
+    } else if (category === 'mod') {
+      lanes.push(
+        {
+          id: 'mod-recently-added',
+          icon: 'sparkles',
+          titleKey: 'carousel.modsRecentlyAdded',
+          infoTooltipKey: 'carousel.infoModsRecentlyAdded',
+          packages: recentlyAdded,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'sort', sort: 'created' }
+        },
+        {
+          id: 'mod-recommended',
+          icon: 'sparkles',
+          titleKey: 'carousel.modsRecommended',
+          infoTooltipKey: 'carousel.infoRecommendedFavorites',
+          packages: recommended,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'favorites' }
+        },
+        {
+          id: 'mod-trending',
+          icon: 'flame',
+          titleKey: 'carousel.modsTrending',
+          infoTooltipKey: 'carousel.infoModsTrending',
+          packages: this.trendingPackages(),
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'browseAll' }
+        },
+        ...ruleLanes
+      );
+    } else if (category === 'txp') {
+      lanes.push(
+        {
+          id: 'txp-recently-added',
+          icon: 'sparkles',
+          titleKey: 'carousel.texturesRecentlyAdded',
+          infoTooltipKey: 'carousel.infoTexturesRecentlyAdded',
+          packages: recentlyAdded,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'sort', sort: 'created' }
+        },
+        {
+          id: 'txp-recommended',
+          icon: 'sparkles',
+          titleKey: 'carousel.texturesRecommended',
+          infoTooltipKey: 'carousel.infoRecommendedFavorites',
+          packages: recommended,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'favorites' }
+        },
+        ...ruleLanes
+      );
+    } else if (category === 'git') {
+      const freshCommits = pool
+        .filter(pkg => this.filterStore.getCachedUpdatedMs(pkg) > 0)
+        .toSorted((a, b) => {
+          const timeDiff = this.filterStore.getCachedUpdatedMs(b) - this.filterStore.getCachedUpdatedMs(a);
+          if (timeDiff !== 0) return timeDiff;
+          return (b.downloads || 0) - (a.downloads || 0);
+        })
+        .slice(0, CAROUSEL_CAP);
+
+      lanes.push(
+        {
+          id: 'git-recently-published',
+          icon: 'sparkles',
+          titleKey: 'carousel.gitRecentlyPublished',
+          infoTooltipKey: 'carousel.infoGitRecentlyPublished',
+          packages: recentlyAdded,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'sort', sort: 'created' }
+        },
+        {
+          id: 'git-recommended',
+          icon: 'sparkles',
+          titleKey: 'carousel.gitRecommended',
+          infoTooltipKey: 'carousel.infoRecommendedFavorites',
+          packages: recommended,
+          placement: 'beforeTop10Today',
+          viewAllAction: { kind: 'favorites' }
+        },
+        {
+          id: 'git-games',
+          icon: 'gamepad',
+          titleKey: 'carousel.gitGames',
+          infoTooltipKey: 'carousel.infoGitGames',
+          packages: this.sortByRelevanceDesc(pool.filter(pkg => pkg.type === 'game')),
+          placement: 'betweenTop10',
+          viewAllAction: { kind: 'type', type: 'game' }
+        },
+        {
+          id: 'git-mods',
+          icon: 'cpu',
+          titleKey: 'carousel.gitMods',
+          infoTooltipKey: 'carousel.infoGitMods',
+          packages: this.sortByRelevanceDesc(pool.filter(pkg => pkg.type === 'mod')),
+          placement: 'betweenTop10',
+          viewAllAction: { kind: 'type', type: 'mod' }
+        },
+        {
+          id: 'git-textures',
+          icon: 'palette',
+          titleKey: 'carousel.gitTextures',
+          infoTooltipKey: 'carousel.infoGitTextures',
+          packages: this.sortByRelevanceDesc(pool.filter(pkg => pkg.type === 'txp')),
+          placement: 'betweenTop10',
+          viewAllAction: { kind: 'type', type: 'txp' }
+        },
+        {
+          id: 'git-organic-code',
+          icon: 'leaf',
+          titleKey: 'carousel.gitOrganicCode',
+          infoTooltipKey: 'carousel.infoGitOrganicCode',
+          packages: this.sortByRelevanceDesc(pool.filter(pkg => hasOrganicCodeTag(pkg))),
+          placement: 'afterTop10Week',
+          viewAllAction: { kind: 'tag', tag: 'organic_code' }
+        },
+        ...ruleLanes,
+        {
+          id: 'git-fresh-commits',
+          icon: 'terminal',
+          titleKey: 'carousel.gitFreshCommits',
+          infoTooltipKey: 'carousel.infoGitFreshCommits',
+          packages: freshCommits,
+          placement: 'afterTop10Week',
+          viewAllAction: { kind: 'sort', sort: 'updated' }
+        }
+      );
+    }
+
+    return lanes.filter(lane => lane.packages.length > 0);
   });
 
   readonly recommendedFromFavorites = computed<LuantiPackage[]>(() => {

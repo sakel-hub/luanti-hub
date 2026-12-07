@@ -160,6 +160,14 @@ export async function onRequestGet(context: {
   const encName = encodeURIComponent(name);
   const pkgId = `${author}/${name}`;
 
+  const scheduleBackground = (work: Promise<any>): Promise<void> => {
+    if (typeof context.waitUntil === 'function') {
+      context.waitUntil(work.catch(() => {}));
+      return Promise.resolve();
+    }
+    return work.then(() => {}).catch(() => {});
+  };
+
   const reqUrl = context.request ? new URL(context.request.url) : new URL(`https://luantihub.org/api/packages/${encAuthor}/${encName}/for-client/`);
   const noCache =
     reqUrl.searchParams.get('nocache') === '1' ||
@@ -183,7 +191,7 @@ export async function onRequestGet(context: {
     : null;
   if (cachedClient) {
     if (context.env.DB) {
-      await recordLuantiClientView(context.env.DB, context.request, pkgId);
+      await scheduleBackground(recordLuantiClientView(context.env.DB, context.request, pkgId));
     }
     return new Response(JSON.stringify(cachedClient), {
       headers: {
@@ -232,7 +240,7 @@ export async function onRequestGet(context: {
         });
       }
 
-      await recordLuantiClientView(context.env.DB, context.request, d1Pkg?.id || pkgId);
+      await scheduleBackground(recordLuantiClientView(context.env.DB, context.request, d1Pkg?.id || pkgId));
 
       const [dailySumRow, reviewRowsRes] = await Promise.all([
         context.env.DB.prepare(
@@ -438,25 +446,41 @@ export async function onRequestGet(context: {
       (d1Pkg.file_size && String(d1Pkg.file_size).trim() ? String(d1Pkg.file_size).trim() : null);
 
     if (d1Pkg.repo_url) {
-      const repoEstimate = await fetchRepoSizeEstimateFromUrl(
-        d1Pkg.repo_url,
-        d1Pkg.author_name || author,
-        d1Pkg.name || name,
-        {
-          defaultBranch: d1Pkg.default_branch || 'main',
-          packageType: d1Pkg.type || 'mod'
+      const targetRepoUrl = d1Pkg.repo_url;
+      const targetPkgId = d1Pkg.id;
+      const targetAuthor = d1Pkg.author_name || author;
+      const targetName = d1Pkg.name || name;
+      const targetBranch = d1Pkg.default_branch || 'main';
+      const targetType = d1Pkg.type || 'mod';
+      const prevSize = Number(d1Pkg.download_size || 0);
+      const refreshRepoSize = async (): Promise<void> => {
+        const repoEstimate = await fetchRepoSizeEstimateFromUrl(
+          targetRepoUrl,
+          targetAuthor,
+          targetName,
+          { defaultBranch: targetBranch, packageType: targetType }
+        );
+        if (repoEstimate && repoEstimate.downloadSize > 0) {
+          if (!resolvedSizeLabel) {
+            resolvedSizeLabel = repoEstimate.fileSize;
+          }
+          if (
+            context.env.DB &&
+            targetPkgId &&
+            (prevSize <= 0 || Math.abs(repoEstimate.downloadSize - prevSize) > Math.max(1024, prevSize * 0.05))
+          ) {
+            await context.env.DB.prepare(`
+              UPDATE packages
+              SET download_size = ?, file_size = ?
+              WHERE LOWER(id) = LOWER(?)
+            `).bind(repoEstimate.downloadSize, repoEstimate.fileSize, targetPkgId).run().catch(() => {});
+          }
         }
-      );
-      if (repoEstimate && repoEstimate.downloadSize > 0) {
-        const prevSize = Number(d1Pkg.download_size || 0);
-        resolvedSizeLabel = repoEstimate.fileSize;
-        if (context.env.DB && d1Pkg.id && (prevSize <= 0 || Math.abs(repoEstimate.downloadSize - prevSize) > Math.max(1024, prevSize * 0.05))) {
-          context.env.DB.prepare(`
-            UPDATE packages
-            SET download_size = ?, file_size = ?
-            WHERE LOWER(id) = LOWER(?)
-          `).bind(repoEstimate.downloadSize, repoEstimate.fileSize, d1Pkg.id).run().catch(() => {});
-        }
+      };
+      if (resolvedSizeLabel) {
+        await scheduleBackground(refreshRepoSize());
+      } else {
+        await refreshRepoSize();
       }
     }
 

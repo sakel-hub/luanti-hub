@@ -15,22 +15,24 @@ import {
   LucideGlobe,
   LucideLightbulb,
   LucideThumbsUp,
-  LucideThumbsDown
+  LucideThumbsDown,
+  LucideSwords,
+  LucidePuzzle,
+  LucideCompass,
+  LucideUsers,
+  LucideGraduationCap,
+  LucideWrench,
+  LucideTrees,
+  LucideBoxes,
+  LucideLeaf,
+  LucideLayers,
+  LucideShield,
+  LucideWandSparkles,
+  LucideTerminal
 } from '@lucide/angular';
-import { PromoRowIcon } from '../../core/models/package.model';
+import { PromoRowIcon, ThemeIconName } from '../../core/models/package.model';
 
-export type ThemeIconName =
-  | PromoRowIcon
-  | 'git'
-  | 'zap'
-  | 'cpu'
-  | 'palette'
-  | 'tag'
-  | 'pin'
-  | 'globe'
-  | 'lightbulb'
-  | 'thumbs-up'
-  | 'thumbs-down';
+export type { ThemeIconName };
 
 export interface ThemeIconOption {
   readonly value: PromoRowIcon;
@@ -68,7 +70,20 @@ export const THEME_ICON_COLORS: Readonly<Record<ThemeIconName, string>> = {
   globe: 'text-sky-400',
   lightbulb: 'text-amber-400',
   'thumbs-up': 'text-emerald-400',
-  'thumbs-down': 'text-rose-400'
+  'thumbs-down': 'text-rose-400',
+  swords: 'text-rose-400',
+  puzzle: 'text-indigo-400',
+  compass: 'text-teal-400',
+  users: 'text-sky-400',
+  'graduation-cap': 'text-emerald-400',
+  wrench: 'text-slate-300',
+  trees: 'text-emerald-400',
+  boxes: 'text-amber-400',
+  leaf: 'text-emerald-400',
+  layers: 'text-sky-400',
+  shield: 'text-emerald-400',
+  'wand-sparkles': 'text-purple-400',
+  terminal: 'text-amber-400'
 };
 
 @Component({
@@ -89,7 +104,20 @@ export const THEME_ICON_COLORS: Readonly<Record<ThemeIconName, string>> = {
     LucideGlobe,
     LucideLightbulb,
     LucideThumbsUp,
-    LucideThumbsDown
+    LucideThumbsDown,
+    LucideSwords,
+    LucidePuzzle,
+    LucideCompass,
+    LucideUsers,
+    LucideGraduationCap,
+    LucideWrench,
+    LucideTrees,
+    LucideBoxes,
+    LucideLeaf,
+    LucideLayers,
+    LucideShield,
+    LucideWandSparkles,
+    LucideTerminal
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
@@ -144,6 +172,45 @@ export const THEME_ICON_COLORS: Readonly<Record<ThemeIconName, string>> = {
       }
       @case ('thumbs-down') {
         <svg lucideThumbsDown [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('swords') {
+        <svg lucideSwords [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('puzzle') {
+        <svg lucidePuzzle [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('compass') {
+        <svg lucideCompass [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('users') {
+        <svg lucideUsers [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('graduation-cap') {
+        <svg lucideGraduationCap [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('wrench') {
+        <svg lucideWrench [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('trees') {
+        <svg lucideTrees [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('boxes') {
+        <svg lucideBoxes [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('leaf') {
+        <svg lucideLeaf [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('layers') {
+        <svg lucideLayers [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('shield') {
+        <svg lucideShield [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('wand-sparkles') {
+        <svg lucideWandSparkles [class]="resolvedClasses()" aria-hidden="true"></svg>
+      }
+      @case ('terminal') {
+        <svg lucideTerminal [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
     }
   `

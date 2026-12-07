@@ -25,53 +25,95 @@ import {
   stripAuthorDisplaySuffix
 } from '../../config/package-utils.config';
 
+import {
+  CategoryHubContext,
+  OFFICIAL_GAME_CATEGORY_TAGS,
+  OFFICIAL_TXP_RESOLUTION_TAGS,
+  getCategorySwimlaneRuleById,
+  matchesCategoryHub,
+  matchesCategorySwimlaneRule
+} from '../../domain/category-swimlanes.domain';
+
+const GAME_CATEGORY_TAG_SET = new Set(OFFICIAL_GAME_CATEGORY_TAGS.map(t => t.toLowerCase()));
+const TXP_RESOLUTION_TAG_SET = new Set(OFFICIAL_TXP_RESOLUTION_TAGS.map(t => t.toLowerCase()));
+const GAME_CATEGORY_ORDER = new Map(
+  OFFICIAL_GAME_CATEGORY_TAGS.map((t, idx) => [t.toLowerCase(), idx])
+);
+const TXP_RESOLUTION_ORDER = new Map(
+  OFFICIAL_TXP_RESOLUTION_TAGS.map((t, idx) => [t.toLowerCase(), idx])
+);
+
 export const PAGE_SIZE = 32;
 export const CAROUSEL_CAP = 24;
 
+export type { CategoryHubContext };
+
 export const DEFAULT_CONTENTDB_TAGS: ContentDbTag[] = [
   ...LUANTIHUB_BADGE_TAGS.map(b => ({ name: b.name, title: b.title })),
-  { name: 'adventure_and_rpg', title: 'Adventure / RPG' },
+  { name: 'category_survival', title: 'Survival Sandbox', kind: 'category', package_types: ['game'] },
+  { name: 'category_creative', title: 'Creative & Building', kind: 'category', package_types: ['game'] },
+  { name: 'category_adventure', title: 'Adventure & RPG', kind: 'category', package_types: ['game'] },
+  { name: 'category_puzzle', title: 'Puzzle', kind: 'category', package_types: ['game'] },
+  { name: 'category_action', title: 'Action & Combat', kind: 'category', package_types: ['game'] },
+  { name: 'category_multiplayer', title: 'Multiplayer & Party', kind: 'category', package_types: ['game'] },
+  { name: 'category_arcade', title: 'Arcade & Racing', kind: 'category', package_types: ['game'] },
+  { name: 'category_learning', title: 'Learning', kind: 'category', package_types: ['game'] },
+  { name: 'category_strategy', title: 'Strategy & Simulation', kind: 'category', package_types: ['game'] },
+  { name: 'category_dev_tools', title: 'Developer Tools', kind: 'category', package_types: ['game'] },
+  { name: 'less_than_px', title: '<16px', kind: 'feature', package_types: ['txp'] },
+  { name: '16px', title: '16px', kind: 'feature', package_types: ['txp'] },
+  { name: '32px', title: '32px', kind: 'feature', package_types: ['txp'] },
+  { name: '64px', title: '64px', kind: 'feature', package_types: ['txp'] },
+  { name: '128px', title: '128px+', kind: 'feature', package_types: ['txp'] },
+  { name: 'adventure__rpg', title: 'Adventure / RPG' },
   { name: 'building', title: 'Building' },
+  { name: 'building_mechanics', title: 'Building Mechanics and Tools' },
   { name: 'chat', title: 'Chat / Commands' },
-  { name: 'combat', title: 'Combat' },
-  { name: 'Crafting', title: 'Crafting' },
+  { name: 'commerce', title: 'Commerce / Economy' },
+  { name: 'crafting', title: 'Crafting' },
   { name: 'creative', title: 'Creative' },
-  { name: 'custom', title: 'Custom' },
+  { name: 'custom_mapgen', title: 'Custom mapgen' },
   { name: 'decorative', title: 'Decorative' },
+  { name: 'developer_tools', title: 'Developer Tools' },
   { name: 'education', title: 'Education' },
-  { name: 'environment', title: 'Environment' },
+  { name: 'environment', title: 'Environment / Weather' },
+  { name: 'food', title: 'Food / Drinks' },
   { name: 'gamejam', title: 'Game Jam' },
   { name: 'gui', title: 'GUI' },
   { name: 'hud', title: 'HUD' },
   { name: 'inventory', title: 'Inventory' },
-  { name: 'jam_combat_2022', title: 'Combat Jam 2022' },
-  { name: 'jam_game_2021', title: 'Game Jam 2021' },
-  { name: 'jam_game_2022', title: 'Game Jam 2022' },
-  { name: 'jam_game_2023', title: 'Game Jam 2023' },
-  { name: 'jam_game_2024', title: 'Game Jam 2024' },
-  { name: 'jam_game_2025', title: 'Game Jam 2025' },
-  { name: 'jam_game_2026', title: 'Game Jam 2026' },
-  { name: 'library', title: 'Library / API' },
-  { name: 'magic', title: 'Magic' },
-  { name: 'mapgen', title: 'Mapgen' },
-  { name: 'minigame', title: 'Minigame' },
+  { name: 'jam_combat_mod', title: 'Jam / Combat 2020' },
+  { name: 'jam_game_2021', title: 'Jam / Game 2021' },
+  { name: 'jam_game_2022', title: 'Jam / Game 2022' },
+  { name: 'jam_game_2023', title: 'Jam / Game 2023' },
+  { name: 'jam_game_2024', title: 'Jam / Game 2024' },
+  { name: 'jam_game_2025', title: 'Jam / Game 2025' },
+  { name: 'jam_game_2026', title: 'Jam / Game 2026' },
+  { name: 'library', title: 'API / Library' },
+  { name: 'magic', title: 'Magic / Enchanting' },
+  { name: 'mapgen', title: 'Mapgen / Biomes / Decoration' },
+  { name: 'mini-game', title: 'Mini-game' },
   { name: 'mobs', title: 'Mobs / Animals / NPCs' },
-  { name: 'multiplayer', title: 'Multiplayer' },
-  { name: 'plants_and_farming', title: 'Plants & Farming' },
-  { name: 'player_effects', title: 'Player Effects' },
+  { name: 'multiplayer', title: 'Multiplayer-focused' },
+  { name: 'oneofakind__original', title: 'One-of-a-kind / Original' },
+  { name: 'plants_and_farming', title: 'Plants and Farming' },
+  { name: 'player_effects', title: 'Player Effects / Power Ups' },
   { name: 'puzzle', title: 'Puzzle' },
-  { name: 'pve', title: 'PvE' },
-  { name: 'pvp', title: 'PvP' },
-  { name: 'sandbox_game', title: 'Sandbox Game' },
-  { name: 'singleplayer', title: 'Singleplayer' },
-  { name: 'sound_music', title: 'Sound / Music' },
+  { name: 'pve', title: 'Player vs Environment (PvE)' },
+  { name: 'pvp', title: 'Player vs Player (PvP)' },
+  { name: 'server_tools', title: 'Server Moderation and Tools' },
+  { name: 'shooter', title: 'Shooter' },
+  { name: 'simulation', title: 'Sims' },
+  { name: 'singleplayer', title: 'Singleplayer-focused' },
+  { name: 'sound_music', title: 'Sounds / Music' },
+  { name: 'sports', title: 'Sports' },
   { name: 'storage', title: 'Storage' },
+  { name: 'strategy_rts', title: 'Strategy / RTS' },
   { name: 'survival', title: 'Survival' },
-  { name: 'technology', title: 'Technology' },
-  { name: 'tools', title: 'Tools / Weapons' },
+  { name: 'technology', title: 'Machines / Electronics' },
+  { name: 'tools', title: 'Tools / Weapons / Armor' },
   { name: 'transport', title: 'Transport' },
-  { name: 'voxel', title: 'Voxel' },
-  { name: 'world_maintenance', title: 'World Maintenance' }
+  { name: 'world_tools', title: 'World Maintenance and Tools' }
 ];
 
 export function formatTagDisplayTitle(tagName: string): string {
@@ -107,6 +149,8 @@ export class CatalogFilterStore {
   readonly _availableTags = signal<ContentDbTag[]>(DEFAULT_CONTENTDB_TAGS);
   readonly _sortBy = signal<SortOption>('downloads');
   readonly _showFavoritesOnly = signal<boolean>(false);
+  readonly _browseAllGrid = signal<boolean>(false);
+  readonly _selectedSwimlane = signal<string | null>(null);
   readonly _visibleCount = signal<number>(PAGE_SIZE);
   readonly _serverRecentlyAdded = signal<LuantiPackage[]>([]);
 
@@ -125,12 +169,90 @@ export class CatalogFilterStore {
   readonly availableEngineVersions = signal(LUANTIHUB_ENGINE_VERSIONS).asReadonly();
   readonly sortBy = this._sortBy.asReadonly();
   readonly showFavoritesOnly = this._showFavoritesOnly.asReadonly();
+  readonly browseAllGrid = this._browseAllGrid.asReadonly();
+  readonly selectedSwimlane = this._selectedSwimlane.asReadonly();
   readonly visibleCount = this._visibleCount.asReadonly();
 
   readonly selectableGenreTags = computed<ContentDbTag[]>(() => {
     const badgeNames = new Set(LUANTIHUB_BADGE_TAGS.map(b => b.name.toLowerCase()));
     return this._availableTags().filter(t => !badgeNames.has(t.name.toLowerCase()));
   });
+
+  getSelectableTagsForPackageType(
+    pkgType?: string | null,
+    selectedTags: readonly string[] = []
+  ): ContentDbTag[] {
+    const base = this.selectableGenreTags();
+    const cleanType = String(pkgType || '').trim().toLowerCase();
+    if (!cleanType || cleanType === 'all') {
+      return base;
+    }
+
+    const selectedLower = new Set(
+      (Array.isArray(selectedTags) ? selectedTags : [])
+        .map(t => String(t || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    let filtered = base.filter(tag => {
+      const lower = tag.name.toLowerCase();
+      if (selectedLower.has(lower)) return true;
+      if (cleanType === 'game') {
+        if (TXP_RESOLUTION_TAG_SET.has(lower)) return false;
+        if (tag.package_types && tag.package_types.length > 0 && !tag.package_types.includes('game')) {
+          return false;
+        }
+        return true;
+      }
+      if (cleanType === 'mod' || cleanType === 'modpack') {
+        if (GAME_CATEGORY_TAG_SET.has(lower) || TXP_RESOLUTION_TAG_SET.has(lower)) return false;
+        if (tag.package_types && tag.package_types.length > 0 && !tag.package_types.includes(cleanType)) {
+          return false;
+        }
+        return true;
+      }
+      if (cleanType === 'txp') {
+        if (GAME_CATEGORY_TAG_SET.has(lower)) return false;
+        if (tag.package_types && tag.package_types.length > 0 && !tag.package_types.includes('txp')) {
+          return false;
+        }
+        return true;
+      }
+      return true;
+    });
+
+    if (cleanType === 'game') {
+      const categoryTitles = new Set(
+        filtered
+          .filter(t => GAME_CATEGORY_TAG_SET.has(t.name.toLowerCase()))
+          .map(t => t.title.trim().toLowerCase())
+      );
+      filtered = filtered.filter(t => {
+        const lower = t.name.toLowerCase();
+        if (GAME_CATEGORY_TAG_SET.has(lower) || selectedLower.has(lower)) return true;
+        return !categoryTitles.has(t.title.trim().toLowerCase());
+      });
+    }
+
+    return [...filtered].sort((a, b) => {
+      const lowerA = a.name.toLowerCase();
+      const lowerB = b.name.toLowerCase();
+      if (cleanType === 'game') {
+        const orderA = GAME_CATEGORY_ORDER.get(lowerA);
+        const orderB = GAME_CATEGORY_ORDER.get(lowerB);
+        if (orderA !== undefined && orderB !== undefined) return orderA - orderB;
+        if (orderA !== undefined) return -1;
+        if (orderB !== undefined) return 1;
+      } else if (cleanType === 'txp') {
+        const orderA = TXP_RESOLUTION_ORDER.get(lowerA);
+        const orderB = TXP_RESOLUTION_ORDER.get(lowerB);
+        if (orderA !== undefined && orderB !== undefined) return orderA - orderB;
+        if (orderA !== undefined) return -1;
+        if (orderB !== undefined) return 1;
+      }
+      return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+    });
+  }
 
   readonly hasCatalogPackages = computed(() => this._packages().length > 0);
 
@@ -144,6 +266,158 @@ export class CatalogFilterStore {
       this._sortBy() === 'created' ||
       this._showFavoritesOnly()
     );
+  });
+
+  readonly activeCategoryHub = computed<CategoryHubContext>(() => {
+    const source = this._selectedSource();
+    const type = this._selectedType();
+    if (source === 'git' && type === 'all') return 'git';
+    if (source === 'all' && (type === 'game' || type === 'mod' || type === 'txp')) {
+      return type;
+    }
+    return 'home';
+  });
+
+  readonly isSearchGridActive = computed<boolean>(() => {
+    return (
+      this._browseAllGrid() ||
+      Boolean(this._selectedSwimlane()) ||
+      this._searchQuery().trim().length > 0 ||
+      this._selectedTag() !== 'all' ||
+      this._selectedGame() !== 'all' ||
+      this._sortBy() !== 'downloads' ||
+      this._showFavoritesOnly() ||
+      (this._selectedSource() !== 'all' && this._selectedSource() !== 'git') ||
+      (this._selectedSource() === 'git' && this._selectedType() !== 'all')
+    );
+  });
+
+  readonly categoryScopedPackages = computed<LuantiPackage[]>(() => {
+    const category = this.activeCategoryHub();
+    return this._packages().filter(
+      pkg =>
+        pkg.status !== 'delisted' &&
+        pkg.status !== 'flagged' &&
+        matchesCategoryHub(pkg, category)
+    );
+  });
+
+  readonly categoryAvailableTags = computed<ContentDbTag[]>(() => {
+    const category = this.activeCategoryHub();
+    const allTags = this._availableTags();
+    if (category === 'home') return allTags;
+
+    const scoped = this.categoryScopedPackages();
+    const freq = new Map<string, number>();
+    for (const pkg of scoped) {
+      const seenInPkg = new Set<string>();
+      for (const t of pkg.tags || []) {
+        const lower = String(t || '').trim().toLowerCase();
+        if (lower && !seenInPkg.has(lower)) {
+          seenInPkg.add(lower);
+          freq.set(lower, (freq.get(lower) || 0) + 1);
+        }
+      }
+      for (const bt of pkg.badge_tags || []) {
+        const lower = String(bt || '').trim().toLowerCase();
+        if (lower && !seenInPkg.has(lower)) {
+          seenInPkg.add(lower);
+          freq.set(lower, (freq.get(lower) || 0) + 1);
+        }
+      }
+      if (hasOrganicCodeTag(pkg) && !seenInPkg.has(ORGANIC_CODE_TAG)) {
+        seenInPkg.add(ORGANIC_CODE_TAG);
+        freq.set(ORGANIC_CODE_TAG, (freq.get(ORGANIC_CODE_TAG) || 0) + 1);
+      }
+    }
+
+    const activeLower = this._selectedTag().toLowerCase();
+    const isSelected = (lower: string) => activeLower !== 'all' && lower === activeLower;
+
+    const isAllowedForCategory = (tag: ContentDbTag): boolean => {
+      const lower = tag.name.toLowerCase();
+      if (isSelected(lower)) return true;
+
+      if (category === 'game') {
+        if (TXP_RESOLUTION_TAG_SET.has(lower)) return false;
+        if (tag.package_types && tag.package_types.length > 0 && !tag.package_types.includes('game')) {
+          return false;
+        }
+        return true;
+      }
+
+      if (category === 'mod') {
+        if (GAME_CATEGORY_TAG_SET.has(lower) || TXP_RESOLUTION_TAG_SET.has(lower)) return false;
+        if (tag.package_types && tag.package_types.length > 0 && !tag.package_types.includes('mod')) {
+          return false;
+        }
+        return true;
+      }
+
+      if (category === 'txp') {
+        if (GAME_CATEGORY_TAG_SET.has(lower)) return false;
+        if (tag.package_types && tag.package_types.length > 0 && !tag.package_types.includes('txp')) {
+          return false;
+        }
+        return true;
+      }
+
+      return true;
+    };
+
+    if (scoped.length === 0) {
+      return allTags.filter(isAllowedForCategory);
+    }
+
+    let filtered = allTags.filter(t => {
+      if (!isAllowedForCategory(t)) return false;
+      const lower = t.name.toLowerCase();
+      if (isSelected(lower)) return true;
+      if (category === 'game' && GAME_CATEGORY_TAG_SET.has(lower)) {
+        return true;
+      }
+      return (freq.get(lower) || 0) > 0;
+    });
+
+    if (category === 'game') {
+      const includedCategoryTitles = new Set(
+        filtered
+          .filter(t => GAME_CATEGORY_TAG_SET.has(t.name.toLowerCase()))
+          .map(t => t.title.trim().toLowerCase())
+      );
+      filtered = filtered.filter(t => {
+        const lower = t.name.toLowerCase();
+        if (GAME_CATEGORY_TAG_SET.has(lower) || isSelected(lower)) return true;
+        return !includedCategoryTitles.has(t.title.trim().toLowerCase());
+      });
+    }
+
+    if (filtered.length === 0) {
+      return allTags.filter(isAllowedForCategory);
+    }
+
+    return filtered.sort((a, b) => {
+      const lowerA = a.name.toLowerCase();
+      const lowerB = b.name.toLowerCase();
+
+      if (category === 'game') {
+        const orderA = GAME_CATEGORY_ORDER.get(lowerA);
+        const orderB = GAME_CATEGORY_ORDER.get(lowerB);
+        if (orderA !== undefined && orderB !== undefined) return orderA - orderB;
+        if (orderA !== undefined) return -1;
+        if (orderB !== undefined) return 1;
+      } else if (category === 'txp') {
+        const orderA = TXP_RESOLUTION_ORDER.get(lowerA);
+        const orderB = TXP_RESOLUTION_ORDER.get(lowerB);
+        if (orderA !== undefined && orderB !== undefined) return orderA - orderB;
+        if (orderA !== undefined) return -1;
+        if (orderB !== undefined) return 1;
+      }
+
+      const countDiff = (freq.get(lowerB) || 0) - (freq.get(lowerA) || 0);
+      if (countDiff !== 0) return countDiff;
+      return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+    });
   });
 
   readonly authorBaseDisplayMap = computed<Map<string, string>>(() => {
@@ -392,9 +666,17 @@ export class CatalogFilterStore {
 
     const terms = q ? q.split(/\s+/).filter(Boolean) : [];
     const tagKeyword = tag !== 'all' ? tag.replace(/_/g, ' ') : '';
+    const activeRowRule = getCategorySwimlaneRuleById(this._selectedSwimlane());
+    const explicitGameMatcher = (p: Partial<LuantiPackage>, gameSlug: string) =>
+      this.doesPackageExplicitlyTargetGame(p, gameSlug);
 
     const filtered = this._packages().filter(pkg => {
       if (pkg.status === 'delisted' || pkg.status === 'flagged') return false;
+      if (activeRowRule) {
+        if (isPackageDeprecated(pkg)) return false;
+        if (!matchesCategoryHub(pkg, activeRowRule.category)) return false;
+        if (!matchesCategorySwimlaneRule(pkg, activeRowRule, explicitGameMatcher)) return false;
+      }
       if (favSet && !favSet.has(pkg.id.toLowerCase()) && !favSet.has(pkg.name.toLowerCase())) {
         return false;
       }
@@ -425,10 +707,14 @@ export class CatalogFilterStore {
           const hasExactTag =
             pkg.tags?.some(t => t.toLowerCase() === tag || t.toLowerCase() === tagKeyword) ||
             pkg.badge_tags?.some(bt => bt.toLowerCase() === tag || bt.toLowerCase() === tagKeyword);
-          const matchesSearchBlob = Boolean(
-            pkg._searchBlob && (pkg._searchBlob.includes(tag) || pkg._searchBlob.includes(tagKeyword))
-          );
-          if (!hasExactTag && !matchesSearchBlob) return false;
+          if (tag.startsWith('category_')) {
+            if (!hasExactTag) return false;
+          } else {
+            const matchesSearchBlob = Boolean(
+              pkg._searchBlob && (pkg._searchBlob.includes(tag) || pkg._searchBlob.includes(tagKeyword))
+            );
+            if (!hasExactTag && !matchesSearchBlob) return false;
+          }
         }
       }
 

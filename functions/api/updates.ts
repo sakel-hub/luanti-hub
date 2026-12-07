@@ -6,6 +6,7 @@ import {
   invalidateEdgeCacheKeys,
   UPDATES_EDGE_CACHE_KEY,
   UPDATES_D1_OVERLAY_CACHE_KEY,
+  UPDATES_EPOCH_CACHE_KEY,
   computeLuantiClientReleaseId,
   sanitizeLuantiEngineQueryParams,
   normalizeLuantiBaseAuthor,
@@ -42,28 +43,64 @@ export async function onRequestGet(context: {
     reqUrl?.searchParams.get('nocache') === 'true' ||
     (context.request?.headers?.get('Cache-Control') || '').toLowerCase().includes('no-cache');
 
-  if (!hasVersionFilter && !noCache && !context._internalSwrRebuild) {
-    const swrUpdates = await readEdgeCacheJsonSwr<Record<string, number>>(
-      edgeCacheKey,
-      context.waitUntil,
-      async () => {
-        await onRequestGet({
-          request: context.request,
-          env,
-          waitUntil: context.waitUntil,
-          _internalSwrRebuild: true
+  const versionedEdgeCacheKey = hasVersionFilter
+    ? `${edgeCacheKey}?v=${encodeURIComponent(versionQuery)}`
+    : null;
+  let currentUpdatesEpoch: number | null = null;
+
+  if (!noCache && !context._internalSwrRebuild) {
+    if (versionedEdgeCacheKey) {
+      const epVal = await readEdgeCacheJson<number>(UPDATES_EPOCH_CACHE_KEY).catch(() => null);
+      if (typeof epVal === 'number' && epVal > 0) {
+        currentUpdatesEpoch = epVal;
+        const swrVersioned = await readEdgeCacheJsonSwr<{ __ep: number; data: Record<string, number> }>(
+          versionedEdgeCacheKey,
+          context.waitUntil,
+          async () => {
+            await onRequestGet({
+              request: context.request,
+              env,
+              waitUntil: context.waitUntil,
+              _internalSwrRebuild: true
+            });
+          },
+          (entry) =>
+            Boolean(entry && entry.__ep === currentUpdatesEpoch && entry.data && typeof entry.data === 'object')
+        );
+        if (swrVersioned?.data?.data) {
+          return new Response(JSON.stringify(swrVersioned.data.data), {
+            headers: {
+              'Content-Type': 'application/json',
+              'Access-Control-Allow-Origin': '*',
+              'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+              'X-LuantiHub-Cache': swrVersioned.hitType
+            }
+          });
+        }
+      }
+    } else {
+      const swrUpdates = await readEdgeCacheJsonSwr<Record<string, number>>(
+        edgeCacheKey,
+        context.waitUntil,
+        async () => {
+          await onRequestGet({
+            request: context.request,
+            env,
+            waitUntil: context.waitUntil,
+            _internalSwrRebuild: true
+          });
+        }
+      );
+      if (swrUpdates?.data && typeof swrUpdates.data === 'object') {
+        return new Response(JSON.stringify(swrUpdates.data), {
+          headers: {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+            'X-LuantiHub-Cache': swrUpdates.hitType
+          }
         });
       }
-    );
-    if (swrUpdates?.data && typeof swrUpdates.data === 'object') {
-      return new Response(JSON.stringify(swrUpdates.data), {
-        headers: {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
-          'X-LuantiHub-Cache': swrUpdates.hitType
-        }
-      });
     }
   }
 
@@ -278,16 +315,34 @@ export async function onRequestGet(context: {
   ).catch(() => false);
 
   if (jamDidSyncD1) {
-    await invalidateEdgeCacheKeys([UPDATES_D1_OVERLAY_CACHE_KEY]).catch(() => {});
+    await invalidateEdgeCacheKeys(
+      [UPDATES_D1_OVERLAY_CACHE_KEY, UPDATES_EDGE_CACHE_KEY, UPDATES_EPOCH_CACHE_KEY],
+      { includeGlobalCatalog: false }
+    ).catch(() => {});
+    currentUpdatesEpoch = null;
   } else if (!noCache && !cachedD1Overlay?.d1Rows && env.DB) {
     await writeEdgeCacheJson(UPDATES_D1_OVERLAY_CACHE_KEY, { d1Rows }, 180).catch(() => {});
   }
 
-  if (!noCache && !hasVersionFilter) {
-    if (upstreamUpdates && typeof upstreamUpdates === 'object') {
-      await writeEdgeCacheJson(edgeCacheKey, merged, 180, 420);
+  if (!noCache) {
+    const ttlSec = upstreamUpdates && typeof upstreamUpdates === 'object' ? 180 : 15;
+    const swrSec = upstreamUpdates && typeof upstreamUpdates === 'object' ? 420 : 0;
+    if (versionedEdgeCacheKey) {
+      let writeEpoch =
+        currentUpdatesEpoch ||
+        (await readEdgeCacheJson<number>(UPDATES_EPOCH_CACHE_KEY).catch(() => null));
+      if (!writeEpoch) {
+        writeEpoch = Date.now();
+        await writeEdgeCacheJson(UPDATES_EPOCH_CACHE_KEY, writeEpoch, 86400).catch(() => {});
+      }
+      await writeEdgeCacheJson(
+        versionedEdgeCacheKey,
+        { __ep: writeEpoch, data: merged },
+        ttlSec,
+        swrSec
+      );
     } else {
-      await writeEdgeCacheJson(edgeCacheKey, merged, 15, 0);
+      await writeEdgeCacheJson(edgeCacheKey, merged, ttlSec, swrSec);
     }
   }
 

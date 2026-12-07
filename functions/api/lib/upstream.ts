@@ -18,10 +18,12 @@ import {
   normalizeGitRepoInputUrl,
   BOOT_CATALOG_EDGE_CACHE_KEY,
   IN_GAME_CATALOG_CACHE_PREFIX,
+  IN_GAME_CATALOG_EPOCH_KEY,
   FOR_CLIENT_CACHE_PREFIX,
   PKG_DEPS_CACHE_PREFIX,
   UPDATES_EDGE_CACHE_KEY,
   UPDATES_D1_OVERLAY_CACHE_KEY,
+  UPDATES_EPOCH_CACHE_KEY,
   PACKAGE_DETAIL_CACHE_VERSION,
   AUTHOR_PROFILE_CACHE_PREFIX,
   PACKAGE_REVIEWS_CACHE_PREFIX,
@@ -74,10 +76,12 @@ export {
   normalizeGitRepoInputUrl,
   BOOT_CATALOG_EDGE_CACHE_KEY,
   IN_GAME_CATALOG_CACHE_PREFIX,
+  IN_GAME_CATALOG_EPOCH_KEY,
   FOR_CLIENT_CACHE_PREFIX,
   PKG_DEPS_CACHE_PREFIX,
   UPDATES_EDGE_CACHE_KEY,
   UPDATES_D1_OVERLAY_CACHE_KEY,
+  UPDATES_EPOCH_CACHE_KEY,
   PACKAGE_DETAIL_CACHE_VERSION,
   AUTHOR_PROFILE_CACHE_PREFIX,
   PACKAGE_REVIEWS_CACHE_PREFIX,
@@ -468,50 +472,79 @@ export async function fetchUpstreamJsonCached<T = any>(
     lastKnownActivePromotions = Array.isArray(rows) ? [...rows] : null;
   }
 
-export const DEFAULT_CONTENTDB_TAGS: Array<{ name: string; title: string }> = [
+export interface UnifiedCatalogTag {
+  name: string;
+  title: string;
+  kind?: 'category' | 'feature';
+  package_types?: string[];
+}
+
+export const DEFAULT_CONTENTDB_TAGS: UnifiedCatalogTag[] = [
   { name: 'organic_code', title: '100% Organic Code' },
-  { name: 'adventure_and_rpg', title: 'Adventure / RPG' },
+  { name: 'category_survival', title: 'Survival Sandbox', kind: 'category', package_types: ['game'] },
+  { name: 'category_creative', title: 'Creative & Building', kind: 'category', package_types: ['game'] },
+  { name: 'category_adventure', title: 'Adventure & RPG', kind: 'category', package_types: ['game'] },
+  { name: 'category_puzzle', title: 'Puzzle', kind: 'category', package_types: ['game'] },
+  { name: 'category_action', title: 'Action & Combat', kind: 'category', package_types: ['game'] },
+  { name: 'category_multiplayer', title: 'Multiplayer & Party', kind: 'category', package_types: ['game'] },
+  { name: 'category_arcade', title: 'Arcade & Racing', kind: 'category', package_types: ['game'] },
+  { name: 'category_learning', title: 'Learning', kind: 'category', package_types: ['game'] },
+  { name: 'category_strategy', title: 'Strategy & Simulation', kind: 'category', package_types: ['game'] },
+  { name: 'category_dev_tools', title: 'Developer Tools', kind: 'category', package_types: ['game'] },
+  { name: 'less_than_px', title: '<16px', kind: 'feature', package_types: ['txp'] },
+  { name: '16px', title: '16px', kind: 'feature', package_types: ['txp'] },
+  { name: '32px', title: '32px', kind: 'feature', package_types: ['txp'] },
+  { name: '64px', title: '64px', kind: 'feature', package_types: ['txp'] },
+  { name: '128px', title: '128px+', kind: 'feature', package_types: ['txp'] },
+  { name: 'adventure__rpg', title: 'Adventure / RPG' },
   { name: 'building', title: 'Building' },
+  { name: 'building_mechanics', title: 'Building Mechanics and Tools' },
   { name: 'chat', title: 'Chat / Commands' },
-  { name: 'combat', title: 'Combat' },
+  { name: 'commerce', title: 'Commerce / Economy' },
   { name: 'crafting', title: 'Crafting' },
   { name: 'creative', title: 'Creative' },
-  { name: 'custom', title: 'Custom' },
+  { name: 'custom_mapgen', title: 'Custom mapgen' },
   { name: 'decorative', title: 'Decorative' },
+  { name: 'developer_tools', title: 'Developer Tools' },
   { name: 'education', title: 'Education' },
-  { name: 'environment', title: 'Environment' },
+  { name: 'environment', title: 'Environment / Weather' },
+  { name: 'food', title: 'Food / Drinks' },
   { name: 'gamejam', title: 'Game Jam' },
   { name: 'gui', title: 'GUI' },
   { name: 'hud', title: 'HUD' },
   { name: 'inventory', title: 'Inventory' },
-  { name: 'jam_combat_2022', title: 'Combat Jam 2022' },
-  { name: 'jam_game_2021', title: 'Game Jam 2021' },
-  { name: 'jam_game_2022', title: 'Game Jam 2022' },
-  { name: 'jam_game_2023', title: 'Game Jam 2023' },
-  { name: 'jam_game_2024', title: 'Game Jam 2024' },
-  { name: 'jam_game_2025', title: 'Game Jam 2025' },
-  { name: 'jam_game_2026', title: 'Game Jam 2026' },
-  { name: 'library', title: 'Library / API' },
-  { name: 'magic', title: 'Magic' },
-  { name: 'mapgen', title: 'Mapgen' },
-  { name: 'minigame', title: 'Minigame' },
+  { name: 'jam_combat_mod', title: 'Jam / Combat 2020' },
+  { name: 'jam_game_2021', title: 'Jam / Game 2021' },
+  { name: 'jam_game_2022', title: 'Jam / Game 2022' },
+  { name: 'jam_game_2023', title: 'Jam / Game 2023' },
+  { name: 'jam_game_2024', title: 'Jam / Game 2024' },
+  { name: 'jam_game_2025', title: 'Jam / Game 2025' },
+  { name: 'jam_game_2026', title: 'Jam / Game 2026' },
+  { name: 'library', title: 'API / Library' },
+  { name: 'magic', title: 'Magic / Enchanting' },
+  { name: 'mapgen', title: 'Mapgen / Biomes / Decoration' },
+  { name: 'mini-game', title: 'Mini-game' },
   { name: 'mobs', title: 'Mobs / Animals / NPCs' },
-  { name: 'multiplayer', title: 'Multiplayer' },
+  { name: 'multiplayer', title: 'Multiplayer-focused' },
+  { name: 'oneofakind__original', title: 'One-of-a-kind / Original' },
   { name: 'plants_and_farming', title: 'Plants and Farming' },
-  { name: 'player_effects', title: 'Player Effects' },
+  { name: 'player_effects', title: 'Player Effects / Power Ups' },
   { name: 'puzzle', title: 'Puzzle' },
-  { name: 'pve', title: 'PvE' },
-  { name: 'pvp', title: 'PvP' },
-  { name: 'sandbox_game', title: 'Sandbox Game' },
-  { name: 'singleplayer', title: 'Singleplayer' },
-  { name: 'sound_music', title: 'Sound / Music' },
+  { name: 'pve', title: 'Player vs Environment (PvE)' },
+  { name: 'pvp', title: 'Player vs Player (PvP)' },
+  { name: 'server_tools', title: 'Server Moderation and Tools' },
+  { name: 'shooter', title: 'Shooter' },
+  { name: 'simulation', title: 'Sims' },
+  { name: 'singleplayer', title: 'Singleplayer-focused' },
+  { name: 'sound_music', title: 'Sounds / Music' },
+  { name: 'sports', title: 'Sports' },
   { name: 'storage', title: 'Storage' },
+  { name: 'strategy_rts', title: 'Strategy / RTS' },
   { name: 'survival', title: 'Survival' },
-  { name: 'technology', title: 'Technology' },
-  { name: 'tools', title: 'Tools / Weapons' },
+  { name: 'technology', title: 'Machines / Electronics' },
+  { name: 'tools', title: 'Tools / Weapons / Armor' },
   { name: 'transport', title: 'Transport' },
-  { name: 'voxel', title: 'Voxel' },
-  { name: 'world_maintenance', title: 'World Maintenance' }
+  { name: 'world_tools', title: 'World Maintenance and Tools' }
 ];
 
 export function formatTagTitle(tagName: string): string {
@@ -1080,7 +1113,7 @@ export async function upsertMetadataOptions(
       }
     }
     if (category === 'badge_tags') {
-      await invalidateEdgeCacheKeys(['/__unified_tags_v1', '/__unified_tags_v2']);
+      await invalidateEdgeCacheKeys(['/__unified_tags_v1', '/__unified_tags_v2', '/__unified_tags_v3']);
     }
   } catch {
     // Non-blocking option persistence
@@ -1166,7 +1199,7 @@ export async function upsertCustomAppTags(
         throw err;
       }
     }
-    await invalidateEdgeCacheKeys(['/__unified_tags_v1', '/__unified_tags_v2']);
+    await invalidateEdgeCacheKeys(['/__unified_tags_v1', '/__unified_tags_v2', '/__unified_tags_v3']);
   } catch {
     // Non-blocking tag persistence
   }
@@ -1175,35 +1208,47 @@ export async function upsertCustomAppTags(
 /**
  * Merges ContentDB `/api/tags/`, D1 `tags` mirror, `LUANTIHUB_BADGE_TAGS`, D1 `package_metadata_options`,
  * active D1 `packages` metadata tags, and `DEFAULT_CONTENTDB_TAGS` into a single ContentDB-agnostic tag list.
- * Caches the unified tag list in Edge Cache (`/__unified_tags_v2`) and mirrors newly discovered tags into D1.
+ * Caches the unified tag list in Edge Cache (`/__unified_tags_v3`) and mirrors newly discovered tags into D1.
  */
 export async function getUnifiedCatalogTags(
   db?: any,
   upstreamTagsInput?: any[] | null
-): Promise<Array<{ name: string; title: string }>> {
-  const cacheKey = '/__unified_tags_v2';
-  const cached = await readEdgeCacheJson<Array<{ name: string; title: string }>>(cacheKey);
+): Promise<UnifiedCatalogTag[]> {
+  const cacheKey = '/__unified_tags_v3';
+  const cached = await readEdgeCacheJson<UnifiedCatalogTag[]>(cacheKey);
   if (Array.isArray(cached) && cached.length > 0 && upstreamTagsInput === undefined) {
     return cached;
   }
 
-  const tagMap = new Map<string, { name: string; title: string }>();
+  const tagMap = new Map<string, UnifiedCatalogTag>();
   const knownBadgeTitles = new Map(
     LUANTIHUB_BADGE_TAGS.map((b) => [b.name.toLowerCase(), b.title])
   );
-  const addTag = (nameRaw: string, titleRaw?: string) => {
+  const addTag = (
+    nameRaw: string,
+    titleRaw?: string,
+    kindRaw?: string,
+    packageTypesRaw?: any
+  ) => {
     const name = String(nameRaw || '').trim();
     if (!name) return;
     const lower = name.toLowerCase();
     if (['git', 'github', 'codeberg', 'mesehub', 'gitlab', 'bitbucket', 'contentdb', 'mod', 'game', 'txp', 'modpack'].includes(lower)) {
       return;
     }
-    const title = String(titleRaw || '').trim() || knownBadgeTitles.get(lower) || formatTagTitle(name);
-    if (!tagMap.has(lower)) {
-      tagMap.set(lower, { name, title });
-    } else if (titleRaw && String(titleRaw).trim()) {
-      tagMap.set(lower, { name, title: String(titleRaw).trim() });
-    }
+    const existing = tagMap.get(lower);
+    const title = String(titleRaw || '').trim() || existing?.title || knownBadgeTitles.get(lower) || formatTagTitle(name);
+    const kind: 'category' | 'feature' | undefined =
+      kindRaw === 'category' || kindRaw === 'feature' ? kindRaw : existing?.kind;
+    const package_types: string[] | undefined = Array.isArray(packageTypesRaw)
+      ? Array.from(new Set(packageTypesRaw.map((pt: any) => String(pt || '').trim().toLowerCase()).filter(Boolean)))
+      : existing?.package_types;
+    tagMap.set(lower, {
+      name,
+      title,
+      ...(kind ? { kind } : {}),
+      ...(package_types && package_types.length > 0 ? { package_types } : {})
+    });
   };
 
   for (const badgeTag of LUANTIHUB_BADGE_TAGS) {
@@ -1211,13 +1256,13 @@ export async function getUnifiedCatalogTags(
   }
 
   for (const defTag of DEFAULT_CONTENTDB_TAGS) {
-    addTag(defTag.name, defTag.title);
+    addTag(defTag.name, defTag.title, defTag.kind, defTag.package_types);
   }
 
   const existingD1Tags = new Map<string, string>();
   if (Array.isArray(cached) && cached.length > 0) {
     for (const c of cached) {
-      if (c?.name) addTag(c.name, c.title);
+      if (c?.name) addTag(c.name, c.title, c.kind, c.package_types);
     }
   } else if (db) {
     try {
@@ -1282,7 +1327,7 @@ export async function getUnifiedCatalogTags(
       const n = String(t?.name || t?.id || '').trim();
       const ti = String(t?.title || t?.name || '').trim();
       if (n && ti) {
-        addTag(n, ti);
+        addTag(n, ti, t?.kind, t?.package_types);
         normalizedUpstream.push({ name: n, title: ti });
       }
     }
@@ -1307,6 +1352,291 @@ export async function getUnifiedCatalogTags(
   );
   await writeEdgeCacheJson(cacheKey, sortedResult, 3600);
   return sortedResult;
+}
+
+const CATEGORY_HUB_SYNC_TAGS: Readonly<Record<'game' | 'txp' | 'mod', readonly string[]>> = {
+  game: [
+    'category_survival',
+    'category_creative',
+    'category_adventure',
+    'category_puzzle',
+    'category_action',
+    'category_multiplayer',
+    'category_arcade',
+    'category_learning',
+    'category_strategy',
+    'category_dev_tools'
+  ],
+  txp: ['16px', '32px', '64px', '128px', 'less_than_px', 'gui', 'hud', 'sound_music'],
+  mod: [
+    'technology',
+    'mobs',
+    'mapgen',
+    'building',
+    'building_mechanics',
+    'magic',
+    'tools',
+    'survival',
+    'plants_and_farming',
+    'gui',
+    'hud',
+    'inventory',
+    'storage',
+    'server_tools',
+    'world_tools',
+    'library',
+    'developer_tools'
+  ]
+};
+
+/**
+ * Builds and Edge-caches a lightweight tag-to-package-ID index for a primary Category Hub
+ * (`game`, `txp`, `mod`) using:
+ *   1. D1 `promo_tag_packages` (ContentDB-agnostic offline mirror)
+ *   2. D1 `packages.tags` (author-edited & Git-submitted source of truth)
+ *   3. Upstream ContentDB `/packages/?type=<category>&tag=<tag>&fmt=vcs` (persisted back into D1)
+ */
+export async function getCategoryTagIndex(
+  category: 'game' | 'txp' | 'mod',
+  db?: any
+): Promise<{ index: 'game' | 'txp' | 'mod'; tagMap: Record<string, string[]> }> {
+  const cacheKey = `/__category_tag_index_v1_${category}`;
+  const cached = await readEdgeCacheJson<{ index: 'game' | 'txp' | 'mod'; tagMap: Record<string, string[]> }>(
+    cacheKey
+  );
+  if (cached && cached.index === category && cached.tagMap) {
+    return cached;
+  }
+
+  const targetTags = CATEGORY_HUB_SYNC_TAGS[category] || [];
+  const targetTagByLower = new Map(targetTags.map((t) => [t.toLowerCase(), t]));
+  const tagMapSets = new Map<string, Set<string>>();
+  const ensureTagSet = (canonicalTag: string): Set<string> => {
+    let set = tagMapSets.get(canonicalTag);
+    if (!set) {
+      set = new Set<string>();
+      tagMapSets.set(canonicalTag, set);
+    }
+    return set;
+  };
+  const addMembership = (rawTag: string, rawPkgId: string): void => {
+    const canonicalTag = targetTagByLower.get(String(rawTag || '').trim().toLowerCase());
+    const lowerId = String(rawPkgId || '').trim().toLowerCase();
+    if (!canonicalTag || !lowerId) return;
+    ensureTagSet(canonicalTag).add(lowerId);
+  };
+
+  const existingD1Pairs = new Set<string>();
+  const authorCategoryManagedIds = new Set<string>();
+
+  // Layer 1 & 2: D1 `promo_tag_packages` + D1 `packages.tags` (ContentDB-agnostic & author-first)
+  if (db && targetTags.length > 0) {
+    try {
+      const lowerTags = targetTags.map((t) => t.toLowerCase());
+      const placeholders = lowerTags.map(() => '?').join(', ');
+      const [promoRes, d1PkgRes] = await Promise.all([
+        db
+          .prepare(
+            `SELECT tag_name, package_id FROM promo_tag_packages WHERE LOWER(tag_name) IN (${placeholders}) LIMIT 4000`
+          )
+          .bind(...lowerTags)
+          .all()
+          .catch(() => null),
+        db
+          .prepare(
+            `SELECT id, author_name, name, tags FROM packages WHERE status = 'active' AND type = ? AND tags IS NOT NULL AND tags != '' AND tags != '[]' LIMIT 1500`
+          )
+          .bind(category)
+          .all()
+          .catch(() => null)
+      ]);
+
+      if (Array.isArray(promoRes?.results)) {
+        for (const r of promoRes.results) {
+          if (!r?.tag_name || !r?.package_id) continue;
+          const lowerTag = String(r.tag_name).trim().toLowerCase();
+          const lowerId = String(r.package_id).trim().toLowerCase();
+          if (!lowerTag || !lowerId) continue;
+          existingD1Pairs.add(`${lowerTag}::${lowerId}`);
+          addMembership(lowerTag, lowerId);
+        }
+      }
+
+      if (Array.isArray(d1PkgRes?.results)) {
+        for (const row of d1PkgRes.results) {
+          const lowerId = String(
+            row?.id || (row?.author_name && row?.name ? `${row.author_name}/${row.name}` : '')
+          )
+            .trim()
+            .toLowerCase();
+          if (!lowerId) continue;
+          const parsedTags = parseJsonArray(row?.tags)
+            .map((t: any) => String(t || '').trim().toLowerCase())
+            .filter(Boolean);
+          const pkgTagSet = new Set(parsedTags);
+          const hasAuthorCategoryTag =
+            category === 'game' && parsedTags.some((t) => t.startsWith('category_') && targetTagByLower.has(t));
+
+          if (hasAuthorCategoryTag) {
+            authorCategoryManagedIds.add(lowerId);
+            // Author-edited D1 `category_*` tags override stale `promo_tag_packages` entries
+            for (const tag of targetTags) {
+              if (tag.startsWith('category_') && !pkgTagSet.has(tag.toLowerCase())) {
+                tagMapSets.get(tag)?.delete(lowerId);
+              }
+            }
+          }
+
+          for (const t of parsedTags) {
+            addMembership(t, lowerId);
+          }
+        }
+      }
+    } catch {
+      // Ignore D1 errors when table is uninitialized
+    }
+  }
+
+  // Layer 3: Upstream ContentDB `/packages/?type=<category>&tag=<tag>&fmt=vcs`, persisted to D1
+  const d1UpsertPairs: Array<{ tag: string; pkgId: string }> = [];
+  const queuedUpsertKeys = new Set<string>();
+
+  await Promise.all(
+    targetTags.map(async (tag) => {
+      const list = await fetchUpstreamJsonCached<any[]>(
+        `/packages/?type=${category}&tag=${encodeURIComponent(tag)}&fmt=vcs`,
+        21600
+      ).catch(() => null);
+      if (!Array.isArray(list)) return;
+      const lowerTag = tag.toLowerCase();
+      for (const item of list) {
+        if (!item?.author || !item?.name) continue;
+        const canonicalId = `${item.author}/${item.name}`;
+        const lowerId = canonicalId.toLowerCase();
+        if (lowerTag.startsWith('category_') && authorCategoryManagedIds.has(lowerId)) {
+          continue;
+        }
+        addMembership(tag, lowerId);
+        const pairKey = `${lowerTag}::${lowerId}`;
+        if (!existingD1Pairs.has(pairKey) && !queuedUpsertKeys.has(pairKey)) {
+          queuedUpsertKeys.add(pairKey);
+          d1UpsertPairs.push({ tag, pkgId: canonicalId });
+        }
+      }
+    })
+  );
+
+  if (db && d1UpsertPairs.length > 0) {
+    const runUpsert = async () => {
+      const stmts = d1UpsertPairs.slice(0, 200).map((pair) =>
+        db
+          .prepare(`
+            INSERT INTO promo_tag_packages (tag_name, package_id, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(tag_name, package_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
+          `)
+          .bind(pair.tag, pair.pkgId)
+      );
+      if (typeof db.batch === 'function') {
+        await db.batch(stmts);
+      } else {
+        for (const s of stmts) {
+          await s.run();
+        }
+      }
+    };
+
+    try {
+      await runUpsert();
+    } catch (err: any) {
+      if (/no such table|no such column/i.test(String(err?.message || ''))) {
+        await ensurePromotionAndTagTables(db, true);
+        await runUpsert().catch(() => {});
+      }
+    }
+  }
+
+  const tagMap: Record<string, string[]> = {};
+  for (const tag of targetTags) {
+    const set = tagMapSets.get(tag);
+    if (set && set.size > 0) {
+      tagMap[tag] = Array.from(set);
+    }
+  }
+
+  const payload = { index: category, tagMap };
+  const hasAnyMatches = Object.values(tagMap).some((ids) => ids.length > 0);
+  if (hasAnyMatches) {
+    await writeEdgeCacheJson(cacheKey, payload, 21600).catch(() => {});
+  }
+  return payload;
+}
+
+/**
+ * Keeps D1 `promo_tag_packages` in sync when an author edits a package's custom tags
+ * so removed category/feature tags do not linger and newly selected tags are immediately indexed.
+ */
+export async function reconcilePackageCategoryTagMemberships(
+  db: any,
+  packageId: string,
+  packageType: string,
+  customTags: string[]
+): Promise<void> {
+  if (!db || !packageId) return;
+  const cleanType = String(packageType || '').trim().toLowerCase() as 'game' | 'txp' | 'mod';
+  const managedTags = CATEGORY_HUB_SYNC_TAGS[cleanType];
+  if (!managedTags || managedTags.length === 0) return;
+
+  const selectedLower = new Set(
+    (Array.isArray(customTags) ? customTags : [])
+      .map((t) => String(t || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const managedLower = managedTags.map((t) => t.toLowerCase());
+  const tagsToRemove = managedLower.filter((t) => !selectedLower.has(t));
+  const tagsToAdd = managedTags.filter((t) => selectedLower.has(t.toLowerCase()));
+
+  const runReconcile = async () => {
+    const stmts: any[] = [];
+    if (tagsToRemove.length > 0) {
+      const placeholders = tagsToRemove.map(() => '?').join(', ');
+      stmts.push(
+        db
+          .prepare(
+            `DELETE FROM promo_tag_packages WHERE LOWER(package_id) = LOWER(?) AND LOWER(tag_name) IN (${placeholders})`
+          )
+          .bind(packageId, ...tagsToRemove)
+      );
+    }
+    for (const tag of tagsToAdd) {
+      stmts.push(
+        db
+          .prepare(`
+            INSERT INTO promo_tag_packages (tag_name, package_id, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(tag_name, package_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
+          `)
+          .bind(tag, packageId)
+      );
+    }
+    if (stmts.length === 0) return;
+    if (typeof db.batch === 'function') {
+      await db.batch(stmts);
+    } else {
+      for (const s of stmts) {
+        await s.run();
+      }
+    }
+  };
+
+  try {
+    await runReconcile();
+  } catch (err: any) {
+    if (/no such table|no such column/i.test(String(err?.message || ''))) {
+      await ensurePromotionAndTagTables(db, true);
+      await runReconcile().catch(() => {});
+    }
+  }
 }
 
 /**

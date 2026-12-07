@@ -150,7 +150,7 @@ import {
               href="/games"
               (click)="selectNavTab('game', $event)"
               [appTooltip]="'header.filterGames' | translate"
-              [class]="selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucideGamepad2 class="w-3.5 h-3.5 text-emerald-400"></svg>
               <span>{{ 'header.filterGames' | translate }}</span>
@@ -160,7 +160,7 @@ import {
               href="/mods"
               (click)="selectNavTab('mod', $event)"
               [appTooltip]="'header.filterMods' | translate"
-              [class]="selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucideCpu class="w-3.5 h-3.5 text-sky-400"></svg>
               <span>{{ 'header.filterMods' | translate }}</span>
@@ -170,7 +170,7 @@ import {
               href="/texture-packs"
               (click)="selectNavTab('txp', $event)"
               [appTooltip]="'header.filterTxp' | translate"
-              [class]="selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucidePalette class="w-3.5 h-3.5 text-purple-400"></svg>
               <span>{{ 'header.filterTxp' | translate }}</span>
@@ -545,7 +545,7 @@ import {
         <a
           href="/games"
           (click)="selectNavTab('game', $event)"
-          [class]="selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucideGamepad2 class="w-3.5 h-3.5 text-emerald-400"></svg>
           <span>{{ 'header.filterGames' | translate }}</span>
@@ -554,7 +554,7 @@ import {
         <a
           href="/mods"
           (click)="selectNavTab('mod', $event)"
-          [class]="selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucideCpu class="w-3.5 h-3.5 text-sky-400"></svg>
           <span>{{ 'header.filterMods' | translate }}</span>
@@ -563,7 +563,7 @@ import {
         <a
           href="/texture-packs"
           (click)="selectNavTab('txp', $event)"
-          [class]="selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucidePalette class="w-3.5 h-3.5 text-purple-400"></svg>
           <span>{{ 'header.filterTxp' | translate }}</span>

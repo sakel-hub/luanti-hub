@@ -47,6 +47,7 @@ import {
   toProxiedGitImageIfNeeded,
   mergeScreenshotsPreferringGit,
   upsertCustomAppTags,
+  reconcilePackageCategoryTagMemberships,
   upsertMetadataOptions,
   resolveBadgeTagItemsForCatalog,
   LUANTIHUB_BADGE_TAGS,
@@ -1856,7 +1857,7 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
       : [];
     const cdbTags = cdbMeta?.tags || [];
     const customTags = Array.isArray(userSubmittedTags)
-      ? userSubmittedTags.map(t => String(t).trim().toLowerCase().replace(/[^a-z0-9_/-]/g, '')).filter(Boolean)
+      ? userSubmittedTags.map(t => String(t).trim().toLowerCase().replace(/[^a-z0-9_/-]/g, '')).filter(Boolean).slice(0, 8)
       : [];
 
     const title =
@@ -2696,6 +2697,12 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
 
       if (mergedTags.length > 0) {
         await upsertCustomAppTags(context.env.DB, mergedTags, 'custom');
+        await reconcilePackageCategoryTagMemberships(
+          context.env.DB,
+          packageId,
+          packageType,
+          mergedTags
+        ).catch(() => {});
       }
 
       if (resolvedBadgeTags.length > 0) {

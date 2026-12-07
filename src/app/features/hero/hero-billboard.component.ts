@@ -16,7 +16,7 @@ import {
 import { LowerCasePipe } from '@angular/common';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { PackageService } from '../../core/services/package.service';
+import { CategoryHubContext, PackageService } from '../../core/services/package.service';
 import { AuthService } from '../../core/services/auth.service';
 import { LuantiPackage, hasComplementaryContentDbSource } from '../../core/models/package.model';
 import { selectSharpPackageBanner } from '../../core/config/git-providers.config';
@@ -187,7 +187,7 @@ export const HERO_VIDEO_SLIDE_DURATION_MS = 24000;
                           type="button"
                           (click)="$event.stopPropagation()"
                           [attr.tabindex]="idx === currentIndex() ? null : -1"
-                          [appTooltip]="'carousel.infoHero' | translate"
+                          [appTooltip]="heroInfoTooltipKey() | translate"
                           [appTooltipMultiline]="true"
                           appTooltipPlacement="right"
                           aria-label="How this showcase is curated"
@@ -475,6 +475,20 @@ export class HeroBillboardComponent implements OnInit, AfterViewInit, OnDestroy 
   readonly heroVideoPlayers = viewChildren(PreviewVideoPlayerComponent);
 
   readonly showcase = this.packageService.heroShowcasePackages;
+  readonly heroInfoTooltipKey = computed<string>(() => {
+    switch (this.packageService.activeCategoryHub()) {
+      case 'game':
+        return 'carousel.infoHeroGames';
+      case 'mod':
+        return 'carousel.infoHeroMods';
+      case 'txp':
+        return 'carousel.infoHeroTextures';
+      case 'git':
+        return 'carousel.infoHeroGit';
+      default:
+        return 'carousel.infoHero';
+    }
+  });
   readonly currentIndex = signal<number>(0);
   readonly isPaused = signal<boolean>(false);
   readonly activeGlowBuffer = signal<0 | 1>(0);
@@ -534,6 +548,7 @@ export class HeroBillboardComponent implements OnInit, AfterViewInit, OnDestroy 
   );
 
   private activeSlidePkgId: string | null = null;
+  private lastCategoryHub: CategoryHubContext = this.packageService.activeCategoryHub();
   private seenPromoIds = new Set<string>();
   private autoSlideTimer: ReturnType<typeof setTimeout> | null = null;
   private videoActivationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -568,7 +583,22 @@ export class HeroBillboardComponent implements OnInit, AfterViewInit, OnDestroy 
 
   constructor() {
     effect(() => {
+      const category = this.packageService.activeCategoryHub();
       const list = this.showcase();
+      if (category !== this.lastCategoryHub) {
+        this.lastCategoryHub = category;
+        this.activeSlidePkgId = list[0]?.id || null;
+        this.currentIndex.set(0);
+        this.lastGlowSrc = '';
+        this.isHeroVideoMuted.set(true);
+        this.isHeroVideoUserPaused.set(false);
+        this.clearAllMountedVideos();
+        this.lastHandledSlidePkg = null;
+        this.lastHandledSlideId = null;
+        this.lastHandledSlideVideoUrl = null;
+        this.restartAutoSlide();
+        return;
+      }
       if (list.length === 0) {
         this.activeSlidePkgId = null;
         return;
