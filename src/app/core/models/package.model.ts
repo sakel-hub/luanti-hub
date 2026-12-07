@@ -857,7 +857,7 @@ export function hasComplementaryContentDbSource(
 /**
  * Returns true when a package is owned by a registered Luanti Hub user (a non-`ext_` D1 user ID).
  */
-export function hasRegisteredLuantiHubAuthor(
+function hasRegisteredLuantiHubAuthor(
   pkg?: { author_id?: string | null } | null
 ): boolean {
   const id = String(pkg?.author_id || '').trim();

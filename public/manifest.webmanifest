@@ -51,21 +51,21 @@
       "short_name": "Browse",
       "description": "Explore trending mods, games, and texture packs",
       "url": "/",
-      "icons": [{ "src": "icons/icon-96x96.png", "sizes": "96x96" }]
+      "icons": [{ "src": "/icons/icon-96x96.png", "sizes": "96x96" }]
     },
     {
       "name": "Submit Git Package",
       "short_name": "Submit",
       "description": "Publish a mod or game from a Git repository",
       "url": "/submit",
-      "icons": [{ "src": "icons/icon-96x96.png", "sizes": "96x96" }]
+      "icons": [{ "src": "/icons/icon-96x96.png", "sizes": "96x96" }]
     },
     {
       "name": "In-Game Setup Guide",
       "short_name": "In-Game URL",
       "description": "Configure Luanti luanti.conf to install mods in-game",
       "url": "/setup",
-      "icons": [{ "src": "icons/icon-96x96.png", "sizes": "96x96" }]
+      "icons": [{ "src": "/icons/icon-96x96.png", "sizes": "96x96" }]
     }
   ],
   "screenshots": [

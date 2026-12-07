@@ -362,18 +362,15 @@ export async function fetchJam2026BrewsCached(
     }
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3500);
   try {
     const res = await fetch(JAM_2026_BREWS_URL, {
       method: 'GET',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(3500),
       headers: {
         Accept: 'application/json',
         'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)'
       }
     });
-    clearTimeout(timeoutId);
 
     if (!res.ok) {
       const fallback = await readEdgeCacheJson<Jam2026NormalizedPackage[]>(JAM_2026_FALLBACK_CACHE_KEY);
@@ -402,7 +399,6 @@ export async function fetchJam2026BrewsCached(
 
     return normalized;
   } catch {
-    clearTimeout(timeoutId);
     const fallback = await readEdgeCacheJson<Jam2026NormalizedPackage[]>(JAM_2026_FALLBACK_CACHE_KEY).catch(() => null);
     return Array.isArray(fallback) ? fallback : [];
   }

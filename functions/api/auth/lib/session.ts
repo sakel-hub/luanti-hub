@@ -234,18 +234,26 @@ export function invalidateCachedAuthMePayload(userId?: string): void {
   isolateUserProfileCache.delete(userId);
 }
 
+const utf8Encoder = new TextEncoder();
+const utf8DecoderStrict = new TextDecoder('utf-8', { fatal: true });
+
 function encodeUtf8Base64(str: string): string {
-  try {
-    return btoa(unescape(encodeURIComponent(str)));
-  } catch {
-    return btoa(str);
+  const bytes = utf8Encoder.encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
   }
+  return btoa(binary);
 }
 
 function decodeUtf8Base64(b64: string): string {
   const raw = atob(b64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    bytes[i] = raw.charCodeAt(i) & 0xff;
+  }
   try {
-    return decodeURIComponent(escape(raw));
+    return utf8DecoderStrict.decode(bytes);
   } catch {
     return raw;
   }
@@ -1322,26 +1330,19 @@ export async function verifyProviderToken(
     authHeaderValue: string,
     useAnubisBridge = false
   ): Promise<Response> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROVIDER_VERIFY_TIMEOUT_MS);
-    try {
-      const reqInit: RequestInit = {
-        method: 'GET',
-        headers: { ...baseHeaders, Authorization: authHeaderValue },
-        redirect: 'error',
-        cache: 'no-store',
-        signal: controller.signal
-      };
-      const res = useAnubisBridge
-        ? await fetchWithAnubisSupport(url, reqInit, {
-            maxRedirects: 0,
-            allowHost: h => h === 'git.minetest.land'
-          })
-        : await fetch(url, reqInit);
-      return res;
-    } finally {
-      clearTimeout(timer);
-    }
+    const reqInit: RequestInit = {
+      method: 'GET',
+      headers: { ...baseHeaders, Authorization: authHeaderValue },
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(PROVIDER_VERIFY_TIMEOUT_MS)
+    };
+    return useAnubisBridge
+      ? await fetchWithAnubisSupport(url, reqInit, {
+          maxRedirects: 0,
+          allowHost: h => h === 'git.minetest.land'
+        })
+      : await fetch(url, reqInit);
   };
 
   const matchesExpectedHandle = (actualUsername: string): boolean => {

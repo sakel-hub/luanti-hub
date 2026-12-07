@@ -33,7 +33,10 @@ export const ru: TranslationDictionary = {
     reportIssue: 'Сообщить об ошибке / Отзыв',
     reportIssueTooltip: 'Сообщить об ошибке или предложить функцию на GitHub',
     reload: 'Обновить',
-    clearCacheConfirm: 'Очистить все кэшированные файлы, Service Workers и перезагрузить LuantiHub?'
+    clearCacheConfirm: 'Очистить все кэшированные файлы, Service Workers и перезагрузить LuantiHub?',
+    navigateBack: 'Назад',
+    navigateForward: 'Вперёд',
+    clearSearch: 'Очистить поиск'
   },
   hero: {
     featuredBadge: '#1 Рекомендуемый Пакет',
@@ -85,7 +88,9 @@ export const ru: TranslationDictionary = {
     promoCuratedTitle: 'В Центре Внимания Сообщества',
     promoCuratedSubtitle: 'Избранные пакеты и главные новинки сообщества на LuantiHub.',
     promoEmptyTitle: 'Прием Работ Скоро Откроется',
-    promoEmptyDesc: 'Новые пакеты для этого события появятся здесь автоматически сразу после публикации в ContentDB или LuantiHub.'
+    promoEmptyDesc: 'Новые пакеты для этого события появятся здесь автоматически сразу после публикации в ContentDB или LuantiHub.',
+    recommendedFavorites: 'Рекомендации на основе избранного',
+    infoRecommendedFavorites: 'Персональные рекомендации на основе ваших избранных пакетов в LuantiHub, общих тегов, зависимостей и совместимых игр.'
   },
   catalog: {
     resultsFor: 'Результаты для «{query}»',
@@ -108,7 +113,13 @@ export const ru: TranslationDictionary = {
     allTags: 'Все теги',
     moreTags: '+{count} тегов',
     lessTags: 'Скрыть',
-    emptyGitDesc: 'Просматривайте пакеты сообщества из репозиториев Codeberg, MeseHub, GitLab и GitHub или добавьте свой собственный.'
+    emptyGitDesc: 'Просматривайте пакеты сообщества из репозиториев Codeberg, MeseHub, GitLab и GitHub или добавьте свой собственный.',
+    hideWipLabel: 'Скрыть WIP/Устаревшие',
+    hideWipTooltip: 'Скрыть пакеты в разработке (WIP) и устаревшие пакеты',
+    safeFilterLabel: 'Безопасный фильтр',
+    safeFilterTooltip: 'Скрыть пакеты с предупреждениями о взрослом контенте',
+    gameLabel: 'Игра:',
+    allGames: 'Все игры'
   },
   card: {
     downloads: 'загрузок',
@@ -413,7 +424,9 @@ export const ru: TranslationDictionary = {
     pkgSyncingBadge: 'Проверка Git...',
     pkgSyncedBadge: 'Git проверен и привязан',
     pkgSyncFailedBadge: 'Git-репозиторий недоступен (404) — см. Мои жалобы',
-    syncGitSuccessToast: 'Ваши Git-репозитории проверены и привязаны!'
+    syncGitSuccessToast: 'Ваши Git-репозитории проверены и привязаны!',
+    editTagsTooltip: 'Редактировать теги',
+    delistPackageTooltip: 'Снять с публикации или удалить пакет'
   },
   setup: {
     title: 'Использование LuantiHub в Игре',

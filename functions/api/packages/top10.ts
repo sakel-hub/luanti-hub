@@ -356,7 +356,7 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
         const sharedEdgeRatings = await readSharedEdgeRatingsMap().catch(() => ({} as Record<string, any>));
 
         // Sort upstream candidates by real downloads / score (with dependency dampening) for remaining slots
-        const sortedUpstream = [...upstreamData].sort((a, b) => {
+        const sortedUpstream = upstreamData.toSorted((a, b) => {
           const multA = computeDependencyPrioritizationMultiplier(a);
           const multB = computeDependencyPrioritizationMultiplier(b);
           if (timeframe === 'today') {

@@ -1,4 +1,5 @@
 import { ErrorHandler, inject, Injectable, InjectionToken } from '@angular/core';
+import { isAbortOrTimeoutError } from '../domain/timeout-signal.domain';
 
 export const CHUNK_RELOAD_STORAGE_KEY = 'lh_chunk_reload_v1';
 export const CHUNK_RELOAD_COOLDOWN_MS = 60_000;
@@ -61,11 +62,7 @@ export class GlobalErrorHandler implements ErrorHandler {
   }
 
   private isAbortError(error: unknown): boolean {
-    if (!error || typeof error !== 'object') {
-      return false;
-    }
-    const name = 'name' in error ? String((error as { name?: unknown }).name || '') : '';
-    return name === 'AbortError';
+    return isAbortOrTimeoutError(error);
   }
 
   private extractMessage(error: unknown): string {

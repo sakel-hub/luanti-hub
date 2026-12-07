@@ -1,6 +1,4 @@
 import { Component, ChangeDetectionStrategy, computed, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { HeroBillboardComponent } from '../hero/hero-billboard.component';
 import { PackageCarouselComponent } from '../carousel/package-carousel.component';
@@ -12,6 +10,7 @@ import { SortOption } from '../../core/models/package.model';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { ORGANIC_CODE_TAG } from '../../core/config/package-utils.config';
+import { navigateSafePromoUrl } from '../../core/utils/promo-navigation';
 import {
   LucideSearchX,
   LucideX,
@@ -27,11 +26,8 @@ import {
 
 @Component({
   selector: 'app-catalog',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
-    FormsModule,
     HeroBillboardComponent,
     PackageCarouselComponent,
     PackageCardComponent,
@@ -242,27 +238,29 @@ import {
             <button
               type="button"
               (click)="settingsService.hideWipDeprecated.set(!settingsService.hideWipDeprecated())"
+              [attr.aria-pressed]="settingsService.hideWipDeprecated()"
               [class]="settingsService.hideWipDeprecated() ? 'px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs font-bold transition cursor-pointer' : 'px-3 py-1.5 rounded-xl glass-panel text-slate-400 hover:text-white text-xs font-medium transition cursor-pointer'"
-              title="Hide Work-in-Progress & Deprecated packages">
-              Hide WIP/Deprecated
+              [appTooltip]="'catalog.hideWipTooltip' | translate">
+              {{ 'catalog.hideWipLabel' | translate }}
             </button>
 
             <button
               type="button"
               (click)="settingsService.hideContentWarnings.set(!settingsService.hideContentWarnings())"
+              [attr.aria-pressed]="settingsService.hideContentWarnings()"
               [class]="settingsService.hideContentWarnings() ? 'px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/50 text-rose-200 text-xs font-bold transition cursor-pointer' : 'px-3 py-1.5 rounded-xl glass-panel text-slate-400 hover:text-white text-xs font-medium transition cursor-pointer'"
-              title="Hide packages with mature content warnings">
-              Safe Filter
+              [appTooltip]="'catalog.safeFilterTooltip' | translate">
+              {{ 'catalog.safeFilterLabel' | translate }}
             </button>
 
             <div class="flex items-center gap-2 glass-panel rounded-xl px-3 py-1.5 text-xs">
-              <span class="text-slate-400 font-medium">Game:</span>
+              <span class="text-slate-400 font-medium">{{ 'catalog.gameLabel' | translate }}</span>
               <select
-                [ngModel]="packageService.selectedGame()"
-                (ngModelChange)="packageService.setGameFilter($event)"
+                [value]="packageService.selectedGame()"
+                (change)="packageService.setGameFilter($any($event.target).value)"
                 aria-label="Filter by compatible game"
                 class="bg-transparent text-white font-bold focus:outline-none cursor-pointer">
-                <option value="all" class="bg-slate-900 text-white">All Games</option>
+                <option value="all" class="bg-slate-900 text-white">{{ 'catalog.allGames' | translate }}</option>
                 @for (g of packageService.availableGames(); track g.name) {
                   <option [value]="g.name" class="bg-slate-900 text-white">{{ g.title }}</option>
                 }
@@ -273,8 +271,8 @@ import {
               <svg lucideSlidersHorizontal class="w-3.5 h-3.5 text-sky-400"></svg>
               <span class="text-slate-400 font-medium">{{ 'catalog.sortBy' | translate }}:</span>
               <select
-                [ngModel]="packageService.sortBy()"
-                (ngModelChange)="onSortChange($event)"
+                [value]="packageService.sortBy()"
+                (change)="onSortChange($any($event.target).value)"
                 aria-label="Sort packages"
                 class="bg-transparent text-white font-bold focus:outline-none cursor-pointer">
                 <option value="downloads" class="bg-slate-900 text-white">{{ 'catalog.sortDownloads' | translate }}</option>
@@ -450,8 +448,8 @@ import {
         @if (packageService.recommendedFromFavorites().length > 0) {
           <app-package-carousel
             icon="sparkles"
-            title="Recommended From Your Favorites"
-            infoTooltip="Personalized recommendations based on your Luanti Hub Favorites, shared tags, dependencies, and compatible games."
+            [title]="'carousel.recommendedFavorites' | translate"
+            [infoTooltip]="'carousel.infoRecommendedFavorites' | translate"
             [packages]="packageService.recommendedFromFavorites()"
             (viewAll)="packageService.selectPrimaryNavTab('favorites')">
           </app-package-carousel>
@@ -469,81 +467,92 @@ import {
         <!-- Netflix Featured Row 1: Top 10 Packages (Today) -->
         <app-top10-row timeframe="today"></app-top10-row>
 
+        <!-- Below-the-fold Swimlanes: Deferred paint/layout via content-visibility: auto -->
         <!-- Swimlane 2: Standalone Voxel Games -->
-        <app-package-carousel
-          icon="gamepad"
-          [title]="'carousel.standaloneGames' | translate"
-          [infoTooltip]="'carousel.infoGames' | translate"
-          [packages]="packageService.standaloneGames()"
-          (viewAll)="packageService.selectPrimaryNavTab('game')">
-        </app-package-carousel>
+        <div class="luanti-swimlane-offscreen">
+          <app-package-carousel
+            icon="gamepad"
+            [title]="'carousel.standaloneGames' | translate"
+            [infoTooltip]="'carousel.infoGames' | translate"
+            [packages]="packageService.standaloneGames()"
+            (viewAll)="packageService.selectPrimaryNavTab('game')">
+          </app-package-carousel>
+        </div>
 
         <!-- Swimlane 3: Community Git Packages (Only shows real Git Community submissions, or a clean CTA when none submitted yet) -->
-        @if (packageService.decentralizedGitPackages().length > 0) {
-          <app-package-carousel
-            icon="git"
-            [title]="'carousel.freshGit' | translate"
-            [infoTooltip]="'carousel.infoGit' | translate"
-            [packages]="packageService.decentralizedGitPackages()"
-            (viewAll)="packageService.selectPrimaryNavTab('git')">
-          </app-package-carousel>
-        } @else {
-          <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2">
-            <div class="p-5 sm:p-6 rounded-2xl glass-panel flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div class="flex items-start sm:items-center gap-3.5">
-                <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-400 flex-shrink-0">
-                  <svg lucideGitBranch class="w-5 h-5"></svg>
+        <div class="luanti-swimlane-offscreen">
+          @if (packageService.decentralizedGitPackages().length > 0) {
+            <app-package-carousel
+              icon="git"
+              [title]="'carousel.freshGit' | translate"
+              [infoTooltip]="'carousel.infoGit' | translate"
+              [packages]="packageService.decentralizedGitPackages()"
+              (viewAll)="packageService.selectPrimaryNavTab('git')">
+            </app-package-carousel>
+          } @else {
+            <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2">
+              <div class="p-5 sm:p-6 rounded-2xl glass-panel flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex items-start sm:items-center gap-3.5">
+                  <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-400 flex-shrink-0">
+                    <svg lucideGitBranch class="w-5 h-5"></svg>
+                  </div>
+                  <div class="space-y-0.5">
+                    <h2 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                      <span>{{ 'carousel.freshGit' | translate }}</span>
+                      <button
+                        type="button"
+                        (click)="$event.stopPropagation()"
+                        [appTooltip]="'carousel.infoGit' | translate"
+                        [appTooltipMultiline]="true"
+                        appTooltipPlacement="top"
+                        aria-label="How Git Community Releases are built"
+                        class="w-6 h-6 rounded-full glass-pill text-slate-400 hover:text-sky-300 hover:border-sky-400/50 flex items-center justify-center transition cursor-help">
+                        <svg lucideInfo class="w-3.5 h-3.5"></svg>
+                      </button>
+                    </h2>
+                    <p class="text-xs text-slate-400">
+                      {{ 'catalog.emptyGitDesc' | translate }}
+                    </p>
+                  </div>
                 </div>
-                <div class="space-y-0.5">
-                  <h2 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                    <span>{{ 'carousel.freshGit' | translate }}</span>
-                    <button
-                      type="button"
-                      (click)="$event.stopPropagation()"
-                      [appTooltip]="'carousel.infoGit' | translate"
-                      [appTooltipMultiline]="true"
-                      appTooltipPlacement="top"
-                      aria-label="How Git Community Releases are built"
-                      class="w-6 h-6 rounded-full glass-pill text-slate-400 hover:text-sky-300 hover:border-sky-400/50 flex items-center justify-center transition cursor-help">
-                      <svg lucideInfo class="w-3.5 h-3.5"></svg>
-                    </button>
-                  </h2>
-                  <p class="text-xs text-slate-400">
-                    {{ 'catalog.emptyGitDesc' | translate }}
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  (click)="packageService.openSubmitModal()"
+                  class="px-4 py-2.5 rounded-xl glass-btn-sky text-white font-bold text-xs flex items-center gap-2 whitespace-nowrap self-start sm:self-auto transition cursor-pointer">
+                  <svg lucidePlus class="w-4 h-4 text-amber-400"></svg>
+                  <span>{{ 'header.submitRepo' | translate }}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                (click)="packageService.openSubmitModal()"
-                class="px-4 py-2.5 rounded-xl glass-btn-sky text-white font-bold text-xs flex items-center gap-2 whitespace-nowrap self-start sm:self-auto transition cursor-pointer">
-                <svg lucidePlus class="w-4 h-4 text-amber-400"></svg>
-                <span>{{ 'header.submitRepo' | translate }}</span>
-              </button>
-            </div>
-          </section>
-        }
+            </section>
+          }
+        </div>
 
         <!-- Netflix Featured Row 2: Top 10 Packages (This Week) -->
-        <app-top10-row timeframe="week"></app-top10-row>
+        <div class="luanti-swimlane-offscreen">
+          <app-top10-row timeframe="week"></app-top10-row>
+        </div>
 
         <!-- Swimlane 4: Essential Mods & Addons -->
-        <app-package-carousel
-          icon="cpu"
-          [title]="'carousel.automation' | translate"
-          [infoTooltip]="'carousel.infoAutomation' | translate"
-          [packages]="packageService.automationMods()"
-          (viewAll)="packageService.setTagFilter('technology')">
-        </app-package-carousel>
+        <div class="luanti-swimlane-offscreen">
+          <app-package-carousel
+            icon="cpu"
+            [title]="'carousel.automation' | translate"
+            [infoTooltip]="'carousel.infoAutomation' | translate"
+            [packages]="packageService.automationMods()"
+            (viewAll)="packageService.setTagFilter('technology')">
+          </app-package-carousel>
+        </div>
 
         <!-- Swimlane 5: High-Definition Texture Packs -->
-        <app-package-carousel
-          icon="palette"
-          [title]="'carousel.texturePacks' | translate"
-          [infoTooltip]="'carousel.infoTextures' | translate"
-          [packages]="packageService.texturePacks()"
-          (viewAll)="packageService.selectPrimaryNavTab('txp')">
-        </app-package-carousel>
+        <div class="luanti-swimlane-offscreen">
+          <app-package-carousel
+            icon="palette"
+            [title]="'carousel.texturePacks' | translate"
+            [infoTooltip]="'carousel.infoTextures' | translate"
+            [packages]="packageService.texturePacks()"
+            (viewAll)="packageService.selectPrimaryNavTab('txp')">
+          </app-package-carousel>
+        </div>
 
       </div>
     }
@@ -729,38 +738,7 @@ export class CatalogComponent {
       return;
     }
 
-    let targetPath = raw;
-    if (raw.startsWith('//') || raw.startsWith('/\\') || /^(?:javascript|data|vbscript):/i.test(raw)) {
-      return;
-    }
-    if (typeof window !== 'undefined' && (raw.startsWith('https://') || raw.startsWith('http://'))) {
-      try {
-        const parsed = new URL(raw);
-        if (parsed.origin === window.location.origin) {
-          targetPath = parsed.pathname + parsed.search + parsed.hash;
-        } else if (parsed.protocol === 'https:') {
-          window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
-          return;
-        } else {
-          return;
-        }
-      } catch {
-        return;
-      }
-    }
-
-    if (!targetPath.startsWith('/')) {
-      targetPath = `/${targetPath}`;
-    }
-    if (targetPath.startsWith('//') || targetPath.startsWith('/\\')) {
-      return;
-    }
-
-    if (this.router) {
-      this.router.navigateByUrl(targetPath).catch(() => {});
-    } else if (typeof window !== 'undefined') {
-      window.location.href = targetPath;
-    }
+    navigateSafePromoUrl(raw, this.router);
   }
 
   onSeoNavClick(event: MouseEvent, target: 'game' | 'mod' | 'txp' | 'git' | 'setup' | 'submit'): void {

@@ -77,39 +77,34 @@ export async function probePackageGitOnline(
     u => /^https?:\/\//i.test(u) && !isUntrustedTunnelOrPrivateHost(u)
   );
   for (const url of uniqueUrls) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2500);
+    const signal = AbortSignal.timeout(2500);
     try {
       const res = await fetchWithAnubisSupport(url, {
         method: 'HEAD',
         redirect: 'follow',
-        signal: ctrl.signal,
+        signal,
         headers: {
           'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)'
         }
       });
       if (res.ok) {
-        clearTimeout(timer);
         return { online: true, checkedUrl: url };
       }
       if (res.status === 405 || res.status === 403 || res.status === 501) {
         const getRes = await fetchWithAnubisSupport(url, {
           method: 'GET',
           redirect: 'follow',
-          signal: ctrl.signal,
+          signal,
           headers: {
             'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)'
           }
         });
         if (getRes.ok) {
-          clearTimeout(timer);
           return { online: true, checkedUrl: url };
         }
       }
     } catch {
       // Try next candidate
-    } finally {
-      clearTimeout(timer);
     }
   }
 

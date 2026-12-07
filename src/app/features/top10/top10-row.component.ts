@@ -1,16 +1,15 @@
 import {
   Component,
   ChangeDetectionStrategy,
-  Input,
-  inject,
-  ViewChild,
   ElementRef,
-  AfterViewInit,
   OnDestroy,
+  input,
+  inject,
+  viewChild,
   signal,
-  computed
+  computed,
+  effect
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { PackageService } from '../../core/services/package.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { LuantiPackage } from '../../core/models/package.model';
@@ -32,10 +31,8 @@ import {
 
 @Component({
   selector: 'app-top10-row',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     ImgFallbackDirective,
     TooltipDirective,
     CompactNumberPipe,
@@ -50,13 +47,13 @@ import {
   ],
   template: `
     @if (rowPackages().length > 0) {
-      <section class="py-6 space-y-3 select-none overflow-hidden max-w-full" [attr.aria-label]="'Top 10 Packages (' + timeframe + ')'">
+      <section class="py-6 space-y-3 select-none overflow-hidden max-w-full" [attr.aria-label]="'Top 10 Packages (' + timeframe() + ')'">
 
         <!-- Row Header: Dedicated Timeframe Title & Carousel Scroll Arrows (No Pill Switch) -->
         <div class="max-w-[1760px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-14 flex items-center justify-between gap-4 flex-wrap">
           <div class="flex items-center gap-3">
             <div
-              [class]="timeframe === 'today' ? 'glass-badge-amber text-amber-400' : 'glass-badge-rose text-rose-400'"
+              [class]="timeframe() === 'today' ? 'glass-badge-amber text-amber-400' : 'glass-badge-rose text-rose-400'"
               class="w-8 h-8 rounded-lg flex items-center justify-center">
               <svg lucideTrophy class="w-4 h-4"></svg>
             </div>
@@ -64,14 +61,14 @@ import {
               <h2 class="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-2.5">
                 <span>{{ 'carousel.top10Title' | translate }}</span>
                 <span
-                  [class]="timeframe === 'today' ? 'glass-badge-amber text-amber-300' : 'glass-badge-rose text-rose-300'"
+                  [class]="timeframe() === 'today' ? 'glass-badge-amber text-amber-300' : 'glass-badge-rose text-rose-300'"
                   class="text-xs font-semibold px-2.5 py-0.5 rounded-full">
-                  {{ timeframe === 'today' ? ('carousel.top10Today' | translate) : ('carousel.top10Week' | translate) }}
+                  {{ timeframe() === 'today' ? ('carousel.top10Today' | translate) : ('carousel.top10Week' | translate) }}
                 </span>
                 <button
                   type="button"
                   (click)="$event.stopPropagation()"
-                  [appTooltip]="timeframe === 'today' ? ('carousel.infoTop10Today' | translate) : ('carousel.infoTop10Week' | translate)"
+                  [appTooltip]="timeframe() === 'today' ? ('carousel.infoTop10Today' | translate) : ('carousel.infoTop10Week' | translate)"
                   [appTooltipMultiline]="true"
                   appTooltipPlacement="top"
                   aria-label="How this Top 10 ranking is built"
@@ -119,15 +116,11 @@ import {
           (scroll)="onTrackScroll()"
           tabindex="0"
           role="region"
-          [attr.aria-label]="'Top 10 packages list (' + timeframe + ')'"
+          [attr.aria-label]="'Top 10 packages list (' + timeframe() + ')'"
           class="flex items-end gap-3 sm:gap-5 overflow-x-auto px-6 sm:px-10 lg:px-14 py-6 no-scrollbar scroll-smooth">
           @for (pkg of rowPackages(); track pkg.id; let idx = $index) {
-            <div
-              (click)="openDetails(pkg)"
-              role="button"
-              tabindex="0"
-              (keydown.enter)="openDetails(pkg)"
-              (keydown.space)="openDetails(pkg)"
+            <article
+              (click)="onCardSurfaceClick($event, pkg)"
               class="relative flex items-end flex-shrink-0 group cursor-pointer transition-transform duration-300 hover:-translate-y-2 focus:outline-none">
               <span class="sr-only">#{{ idx + 1 }}</span>
 
@@ -138,12 +131,12 @@ import {
                 style="-webkit-mask-image: linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 48%, rgba(0,0,0,0.35) 82%, rgba(0,0,0,0.04) 100%); mask-image: linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 48%, rgba(0,0,0,0.35) 82%, rgba(0,0,0,0.04) 100%);"
                 class="h-44 sm:h-56 md:h-60 w-auto -mr-6 sm:-mr-8 md:-mr-9 z-0 pointer-events-none select-none flex-shrink-0 overflow-visible">
                 <defs>
-                  <linearGradient [attr.id]="'rank-grad-' + timeframe + '-' + idx" x1="0%" y1="0%" x2="100%" y2="25%">
+                  <linearGradient [attr.id]="'rank-grad-' + timeframe() + '-' + idx" x1="0%" y1="0%" x2="100%" y2="25%">
                     <stop offset="0%" stop-color="#1e293b" stop-opacity="0.95" />
                     <stop offset="55%" stop-color="#0f172a" stop-opacity="0.7" />
                     <stop offset="100%" stop-color="#020617" stop-opacity="0.08" />
                   </linearGradient>
-                  <linearGradient [attr.id]="'rank-stroke-' + timeframe + '-' + idx" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <linearGradient [attr.id]="'rank-stroke-' + timeframe() + '-' + idx" x1="0%" y1="0%" x2="100%" y2="0%">
                     <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.95" />
                     <stop offset="55%" stop-color="#64748b" stop-opacity="0.65" />
                     <stop offset="92%" stop-color="#334155" stop-opacity="0.15" />
@@ -153,8 +146,8 @@ import {
                 <path
                   fill-rule="evenodd"
                   [attr.d]="rankNumerals[idx]?.d"
-                  [attr.fill]="'url(#rank-grad-' + timeframe + '-' + idx + ')'"
-                  [attr.stroke]="'url(#rank-stroke-' + timeframe + '-' + idx + ')'"
+                  [attr.fill]="'url(#rank-grad-' + timeframe() + '-' + idx + ')'"
+                  [attr.stroke]="'url(#rank-stroke-' + timeframe() + '-' + idx + ')'"
                   stroke-width="8"
                   stroke-linejoin="miter"
                   stroke-miterlimit="10"
@@ -164,7 +157,7 @@ import {
               </svg>
 
               <!-- Portrait Poster Card -->
-              <div class="relative w-32 h-48 sm:w-40 sm:h-60 md:w-44 md:h-64 rounded-2xl glass-card group-hover:border-rose-500/70 shadow-2xl overflow-hidden z-10 flex flex-col justify-end transition-all">
+              <div class="relative w-32 h-48 sm:w-40 sm:h-60 md:w-44 md:h-64 rounded-2xl glass-card group-hover:border-rose-500/70 shadow-2xl overflow-hidden z-10 flex flex-col justify-end transition-[transform,border-color,box-shadow]">
 
                 <!-- High-Resolution Poster Image -->
                 <img
@@ -228,7 +221,7 @@ import {
                     <a
                       [href]="getPackageUrl(pkg)"
                       (click)="onTitleLinkClick($event, pkg)"
-                      class="text-inherit hover:text-rose-300 no-underline focus:outline-none">
+                      class="text-inherit hover:text-rose-300 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 rounded">
                       {{ pkg.title }}
                     </a>
                   </h3>
@@ -240,7 +233,7 @@ import {
 
               </div>
 
-            </div>
+            </article>
           }
         </div>
 
@@ -248,8 +241,8 @@ import {
     }
   `
 })
-export class Top10RowComponent implements AfterViewInit, OnDestroy {
-  @Input() timeframe: 'today' | 'week' = 'today';
+export class Top10RowComponent implements OnDestroy {
+  readonly timeframe = input<'today' | 'week'>('today');
 
   readonly packageService = inject(PackageService);
   readonly settingsService = inject(SettingsService);
@@ -259,12 +252,12 @@ export class Top10RowComponent implements AfterViewInit, OnDestroy {
   }
 
   readonly rowPackages = computed<LuantiPackage[]>(() => {
-    return this.timeframe === 'today'
+    return this.timeframe() === 'today'
       ? this.packageService.top10TodayPackages()
       : this.packageService.top10WeekPackages();
   });
 
-  @ViewChild('trackRef') trackRef!: ElementRef<HTMLDivElement>;
+  readonly trackRef = viewChild<ElementRef<HTMLDivElement>>('trackRef');
 
   readonly isScrollable = signal<boolean>(false);
   readonly canScrollLeft = signal<boolean>(false);
@@ -335,16 +328,30 @@ export class Top10RowComponent implements AfterViewInit, OnDestroy {
   private readonly resizeHandler = () => this.updateScrollState();
 
   private scrollRafId: number | null = null;
+  private scrollUpdateTimer: ReturnType<typeof setTimeout> | null = null;
 
-  ngAfterViewInit(): void {
-    setTimeout(() => this.updateScrollState(), 100);
-
+  constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.resizeHandler, { passive: true });
     }
+    effect(() => {
+      this.rowPackages();
+      this.trackRef();
+      if (this.scrollUpdateTimer !== null) {
+        clearTimeout(this.scrollUpdateTimer);
+      }
+      this.scrollUpdateTimer = setTimeout(() => {
+        this.scrollUpdateTimer = null;
+        this.updateScrollState();
+      }, 100);
+    });
   }
 
   ngOnDestroy(): void {
+    if (this.scrollUpdateTimer !== null) {
+      clearTimeout(this.scrollUpdateTimer);
+      this.scrollUpdateTimer = null;
+    }
     if (this.scrollRafId !== null) {
       cancelAnimationFrame(this.scrollRafId);
       this.scrollRafId = null;
@@ -364,12 +371,18 @@ export class Top10RowComponent implements AfterViewInit, OnDestroy {
   }
 
   private updateScrollState(): void {
-    if (!this.trackRef?.nativeElement) return;
-    const el = this.trackRef.nativeElement;
+    const el = this.trackRef()?.nativeElement;
+    if (!el) return;
     const scrollable = el.scrollWidth > el.clientWidth + 5;
     this.isScrollable.set(scrollable);
     this.canScrollLeft.set(el.scrollLeft > 10);
     this.canScrollRight.set(el.scrollLeft < (el.scrollWidth - el.clientWidth - 10));
+  }
+
+  onCardSurfaceClick(event: MouseEvent, pkg: LuantiPackage): void {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('a, button')) return;
+    this.openDetails(pkg);
   }
 
   openDetails(pkg: LuantiPackage): void {
@@ -408,15 +421,15 @@ export class Top10RowComponent implements AfterViewInit, OnDestroy {
   }
 
   scrollLeft(): void {
-    if (!this.trackRef?.nativeElement) return;
-    const el = this.trackRef.nativeElement;
+    const el = this.trackRef()?.nativeElement;
+    if (!el) return;
     const distance = Math.max(300, el.clientWidth * 0.75);
     el.scrollBy({ left: -distance, behavior: 'smooth' });
   }
 
   scrollRight(): void {
-    if (!this.trackRef?.nativeElement) return;
-    const el = this.trackRef.nativeElement;
+    const el = this.trackRef()?.nativeElement;
+    if (!el) return;
     const distance = Math.max(300, el.clientWidth * 0.75);
     el.scrollBy({ left: distance, behavior: 'smooth' });
   }

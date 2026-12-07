@@ -1,5 +1,5 @@
-import { Injectable, signal, effect } from '@angular/core';
-import { enqueueBackgroundSyncMutation } from './pwa.service';
+import { Injectable, computed, effect, signal } from '@angular/core';
+import { enqueueBackgroundSyncMutation } from '../utils/background-sync-outbox';
 
 @Injectable({
   providedIn: 'root'
@@ -17,6 +17,9 @@ export class SettingsService {
   readonly hideWipDeprecated = signal<boolean>(false);
   readonly hideContentWarnings = signal<boolean>(false);
   readonly favorites = signal<string[]>([]);
+  readonly favoriteSet = computed<Set<string>>(
+    () => new Set(this.favorites().map(id => id.toLowerCase()))
+  );
   readonly downloadedPackages = signal<Record<string, number>>({});
   readonly recentlyViewedPackages = signal<string[]>([]);
   readonly notificationsEnabled = signal<boolean>(false);
@@ -39,31 +42,35 @@ export class SettingsService {
   constructor() {
     this.loadSettings();
 
-    // Auto-persist whenever signals change
+    // Auto-persist each setting slice independently to avoid rewriting unrelated localStorage keys
+    this.persistKeyEffect('lh_contentdb_url', () => this.contentDbUrl());
+    this.persistKeyEffect('lh_preferred_engine', () => this.preferredEngine());
+    this.persistKeyEffect('lh_preferred_game', () => this.preferredGame());
+    this.persistKeyEffect('lh_hide_wip_deprecated', () => String(this.hideWipDeprecated()));
+    this.persistKeyEffect('lh_hide_content_warnings', () => String(this.hideContentWarnings()));
+    this.persistKeyEffect('lh_favorites', () => JSON.stringify(this.favorites()));
+    this.persistKeyEffect('lh_downloaded_packages', () => JSON.stringify(this.downloadedPackages()));
+    this.persistKeyEffect('lh_recently_viewed_v1', () => JSON.stringify(this.recentlyViewedPackages()));
+    this.persistKeyEffect('lh_notification_prefs', () =>
+      JSON.stringify({
+        enabled: this.notificationsEnabled(),
+        moderation: this.notifyModeration(),
+        adminQueue: this.notifyAdminQueue(),
+        appUpdates: this.notifyAppUpdates(),
+        newGitPackages: this.notifyNewGitPackages(),
+        packageUpdates: this.notifyPackageUpdates(),
+        promotions: this.notifyPromotions(),
+        newReviews: this.notifyNewReviews()
+      })
+    );
+    this.persistKeyEffect('lh_client_id', () => this.clientId());
+  }
+
+  private persistKeyEffect(storageKey: string, readValue: () => string): void {
     effect(() => {
+      const serialized = readValue();
       try {
-        localStorage.setItem('lh_contentdb_url', this.contentDbUrl());
-        localStorage.setItem('lh_preferred_engine', this.preferredEngine());
-        localStorage.setItem('lh_preferred_game', this.preferredGame());
-        localStorage.setItem('lh_hide_wip_deprecated', String(this.hideWipDeprecated()));
-        localStorage.setItem('lh_hide_content_warnings', String(this.hideContentWarnings()));
-        localStorage.setItem('lh_favorites', JSON.stringify(this.favorites()));
-        localStorage.setItem('lh_downloaded_packages', JSON.stringify(this.downloadedPackages()));
-        localStorage.setItem('lh_recently_viewed_v1', JSON.stringify(this.recentlyViewedPackages()));
-        localStorage.setItem(
-          'lh_notification_prefs',
-          JSON.stringify({
-            enabled: this.notificationsEnabled(),
-            moderation: this.notifyModeration(),
-            adminQueue: this.notifyAdminQueue(),
-            appUpdates: this.notifyAppUpdates(),
-            newGitPackages: this.notifyNewGitPackages(),
-            packageUpdates: this.notifyPackageUpdates(),
-            promotions: this.notifyPromotions(),
-            newReviews: this.notifyNewReviews()
-          })
-        );
-        localStorage.setItem('lh_client_id', this.clientId());
+        localStorage.setItem(storageKey, serialized);
       } catch {
         // LocalStorage disabled or quota exceeded
       }
@@ -255,8 +262,7 @@ export class SettingsService {
 
   isFavorite(packageId: string): boolean {
     if (!packageId) return false;
-    const lowerTarget = packageId.toLowerCase();
-    return this.favorites().some(id => id.toLowerCase() === lowerTarget);
+    return this.favoriteSet().has(packageId.toLowerCase());
   }
 
   private reconcileWithPendingLocalFavoriteOps(candidates: string[]): string[] {

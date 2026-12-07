@@ -5,20 +5,20 @@ import {
   signal,
   computed,
   effect,
+  viewChild,
+  viewChildren,
   OnInit,
   AfterViewInit,
   OnDestroy,
   NgZone,
-  ViewChild,
-  ViewChildren,
-  ElementRef,
-  QueryList
+  ElementRef
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { LowerCasePipe } from '@angular/common';
 import { Router } from '@angular/router';
 import { PackageService } from '../../core/services/package.service';
 import { LuantiPackage, hasComplementaryContentDbSource } from '../../core/models/package.model';
 import { selectSharpPackageBanner } from '../../core/config/git-providers.config';
+import { navigateSafePromoUrl } from '../../core/utils/promo-navigation';
 import { ImgFallbackDirective } from '../../shared/directives/img-fallback.directive';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { CompactNumberPipe } from '../../shared/pipes/compact-number.pipe';
@@ -37,10 +37,9 @@ import {
 
 @Component({
   selector: 'app-hero-billboard',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
+    LowerCasePipe,
     ImgFallbackDirective,
     TooltipDirective,
     CompactNumberPipe,
@@ -376,9 +375,9 @@ export class HeroBillboardComponent implements OnInit, AfterViewInit, OnDestroy 
   private readonly router = inject(Router, { optional: true });
   private readonly ngZone = inject(NgZone);
 
-  @ViewChild('glowCanvasA') glowCanvasARef?: ElementRef<HTMLCanvasElement>;
-  @ViewChild('glowCanvasB') glowCanvasBRef?: ElementRef<HTMLCanvasElement>;
-  @ViewChildren('slideImg') slideImgRefs?: QueryList<ElementRef<HTMLImageElement>>;
+  readonly glowCanvasARef = viewChild<ElementRef<HTMLCanvasElement>>('glowCanvasA');
+  readonly glowCanvasBRef = viewChild<ElementRef<HTMLCanvasElement>>('glowCanvasB');
+  readonly slideImgRefs = viewChildren<ElementRef<HTMLImageElement>>('slideImg');
 
   readonly showcase = this.packageService.heroShowcasePackages;
   readonly currentIndex = signal<number>(0);
@@ -453,7 +452,7 @@ export class HeroBillboardComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   syncActiveSlideGlow(): void {
-    const slides = this.slideImgRefs?.toArray() || [];
+    const slides = this.slideImgRefs();
     const activeIdx = this.currentIndex();
     const activeSlideImg = slides[activeIdx]?.nativeElement;
     if (activeSlideImg) {
@@ -468,8 +467,8 @@ export class HeroBillboardComponent implements OnInit, AfterViewInit, OnDestroy 
     const isFirstPaint = this.lastGlowSrc === '';
     const targetBuffer: 0 | 1 = isFirstPaint ? 0 : (this.activeGlowBuffer() === 0 ? 1 : 0);
     const canvas = targetBuffer === 0
-      ? this.glowCanvasARef?.nativeElement
-      : this.glowCanvasBRef?.nativeElement;
+      ? this.glowCanvasARef()?.nativeElement
+      : this.glowCanvasBRef()?.nativeElement;
     if (!canvas || typeof canvas.getContext !== 'function') return false;
     try {
       const ctx = canvas.getContext('2d');
@@ -525,40 +524,7 @@ export class HeroBillboardComponent implements OnInit, AfterViewInit, OnDestroy 
       this.packageService.openBlogArticleModal(undefined, slideBanner);
       return;
     }
-    if (!raw) return;
-
-    let targetPath = raw;
-    if (raw.startsWith('//') || raw.startsWith('/\\') || /^(?:javascript|data|vbscript):/i.test(raw)) {
-      return;
-    }
-    if (typeof window !== 'undefined' && (raw.startsWith('https://') || raw.startsWith('http://'))) {
-      try {
-        const parsed = new URL(raw);
-        if (parsed.origin === window.location.origin) {
-          targetPath = parsed.pathname + parsed.search + parsed.hash;
-        } else if (parsed.protocol === 'https:') {
-          window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
-          return;
-        } else {
-          return;
-        }
-      } catch {
-        return;
-      }
-    }
-
-    if (!targetPath.startsWith('/')) {
-      targetPath = `/${targetPath}`;
-    }
-    if (targetPath.startsWith('//') || targetPath.startsWith('/\\')) {
-      return;
-    }
-
-    if (this.router) {
-      this.router.navigateByUrl(targetPath).catch(() => {});
-    } else if (typeof window !== 'undefined') {
-      window.location.href = targetPath;
-    }
+    navigateSafePromoUrl(raw, this.router);
   }
 
   ngOnInit(): void {

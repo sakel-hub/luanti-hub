@@ -2,21 +2,20 @@ import {
   Component,
   ChangeDetectionStrategy,
   Input,
-  ViewChild,
+  viewChild,
   ElementRef,
   NgZone,
   inject,
   signal,
   computed,
   effect,
-  HostListener,
   OnInit,
   OnChanges,
   AfterViewInit,
   OnDestroy,
   SecurityContext
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { DatePipe, SlicePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { marked } from 'marked';
@@ -47,6 +46,7 @@ import { PwaService } from '../../core/services/pwa.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ImgFallbackDirective } from '../../shared/directives/img-fallback.directive';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
+import { OverlayFocusDirective } from '../../shared/directives/overlay-focus.directive';
 import { CompactNumberPipe } from '../../shared/pipes/compact-number.pipe';
 import { PackageBadgesComponent } from '../../shared/components/package-badges.component';
 import { DownloadAnalyticsChartComponent } from '../../shared/components/download-analytics-chart.component';
@@ -91,13 +91,17 @@ import {
 
 @Component({
   selector: 'app-package-detail-modal',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:keydown)': 'handleWindowKeyDown($event)'
+  },
   imports: [
-    CommonModule,
+    DatePipe,
+    SlicePipe,
     FormsModule,
     ImgFallbackDirective,
     TooltipDirective,
+    OverlayFocusDirective,
     CompactNumberPipe,
     PackageBadgesComponent,
     DownloadAnalyticsChartComponent,
@@ -147,8 +151,9 @@ import {
         class="z-50 flex items-center justify-center p-0 sm:p-4 overflow-y-auto luanti-modal-backdrop">
 
         <div
+          appOverlayFocus
           (click)="$event.stopPropagation()"
-          class="relative w-full max-w-5xl xl:max-w-[1120px] max-h-screen sm:max-h-[94vh] glass-modal rounded-none sm:rounded-3xl overflow-hidden flex flex-col luanti-dialog-panel my-auto">
+          class="relative w-full max-w-5xl xl:max-w-[1120px] max-h-screen sm:max-h-[94vh] glass-modal rounded-none sm:rounded-3xl overflow-hidden flex flex-col luanti-dialog-panel my-auto focus:outline-none">
 
           <div
             #modalScrollContainer
@@ -2801,9 +2806,9 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   });
 
   // Lazy-Loaded "Similar Packages" & "Community Reviews" sentinels
-  @ViewChild('modalScrollContainer') modalScrollContainerRef?: ElementRef<HTMLDivElement>;
-  @ViewChild('similarSectionSentinel') similarSentinelRef?: ElementRef<HTMLElement>;
-  @ViewChild('reviewsSectionSentinel') reviewsSentinelRef?: ElementRef<HTMLElement>;
+  readonly modalScrollContainerRef = viewChild<ElementRef<HTMLDivElement>>('modalScrollContainer');
+  readonly similarSentinelRef = viewChild<ElementRef<HTMLElement>>('similarSectionSentinel');
+  readonly reviewsSentinelRef = viewChild<ElementRef<HTMLElement>>('reviewsSectionSentinel');
   readonly isSimilarNearViewport = signal<boolean>(false);
   readonly isReviewsNearViewport = signal<boolean>(false);
   private similarObserver: IntersectionObserver | null = null;
@@ -2822,8 +2827,8 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   readonly activeBannerUrl = signal<string | null>(null);
 
   // Media Carousel, Video Player & Zoom Lightbox state
-  @ViewChild('mediaThumbStrip') mediaThumbStripRef?: ElementRef<HTMLDivElement>;
-  @ViewChild('lightboxViewport') lightboxViewportRef?: ElementRef<HTMLDivElement>;
+  readonly mediaThumbStripRef = viewChild<ElementRef<HTMLDivElement>>('mediaThumbStrip');
+  readonly lightboxViewportRef = viewChild<ElementRef<HTMLDivElement>>('lightboxViewport');
   readonly mediaCarouselIndex = signal<number>(0);
   readonly isVideoPlaying = signal<boolean>(false);
   readonly lightboxImageUrl = signal<string | null>(null);
@@ -3498,7 +3503,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     block: ScrollLogicalPosition = 'start'
   ): void {
     const apply = () => {
-      const container = this.modalScrollContainerRef?.nativeElement;
+      const container = this.modalScrollContainerRef()?.nativeElement;
       const targetEl =
         typeof targetOrSelector === 'string'
           ? (container?.querySelector(targetOrSelector) as HTMLElement | null)
@@ -3570,7 +3575,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
         this.activeTab.set('releases');
         this.releasesPage.set(1);
       }
-      this.scrollElementIntoModalContainer(this.reviewsSentinelRef?.nativeElement, 'start');
+      this.scrollElementIntoModalContainer(this.reviewsSentinelRef()?.nativeElement, 'start');
     }
     if (this.activeFocusRequest) {
       this.fulfillActiveFocusRequest();
@@ -3618,11 +3623,11 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
         }
         if (!req.reviewId || !this.isLoadingReviews()) {
           this.activeFocusRequest = null;
-          this.scrollElementIntoModalContainer(this.reviewsSentinelRef?.nativeElement, 'start');
+          this.scrollElementIntoModalContainer(this.reviewsSentinelRef()?.nativeElement, 'start');
         }
       } else if (!this.isLoadingReviews()) {
         this.activeFocusRequest = null;
-        this.scrollElementIntoModalContainer(this.reviewsSentinelRef?.nativeElement, 'start');
+        this.scrollElementIntoModalContainer(this.reviewsSentinelRef()?.nativeElement, 'start');
       }
       return;
     }
@@ -3668,7 +3673,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
           }
           this.scrollElementIntoModalContainer('[data-release-idx="branch-fallback"]', 'nearest');
         } else {
-          this.scrollElementIntoModalContainer(this.reviewsSentinelRef?.nativeElement, 'start');
+          this.scrollElementIntoModalContainer(this.reviewsSentinelRef()?.nativeElement, 'start');
         }
       }
     }
@@ -3694,7 +3699,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   }
 
   scrollModalToTop(): void {
-    const scrollEl = this.modalScrollContainerRef?.nativeElement;
+    const scrollEl = this.modalScrollContainerRef()?.nativeElement;
     this.lastKnownScrollTop = 0;
     this.showModalBackToTop.set(false);
     this.persistCurrentViewState();
@@ -3722,7 +3727,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   private restoreSavedScrollPosition(targetScrollTop: number): void {
     this.lastKnownScrollTop = targetScrollTop;
     const applyScroll = () => {
-      const scrollEl = this.modalScrollContainerRef?.nativeElement;
+      const scrollEl = this.modalScrollContainerRef()?.nativeElement;
       if (scrollEl && targetScrollTop > 0) {
         scrollEl.scrollTop = targetScrollTop;
       }
@@ -3817,7 +3822,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
 
   private setupPassiveScrollListener(): void {
     this.teardownPassiveScrollListener();
-    const container = this.modalScrollContainerRef?.nativeElement;
+    const container = this.modalScrollContainerRef()?.nativeElement;
     if (!container) return;
 
     this.ngZone.runOutsideAngular(() => {
@@ -3851,7 +3856,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   }
 
   onModalContainerScroll(): void {
-    const container = this.modalScrollContainerRef?.nativeElement;
+    const container = this.modalScrollContainerRef()?.nativeElement;
     if (container) {
       this.lastKnownScrollTop = container.scrollTop;
       this.updateModalBackToTopState(container.scrollTop, container);
@@ -3870,7 +3875,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     this.disconnectSimilarObserver();
     if (this.isSimilarNearViewport()) return;
 
-    const sentinel = this.similarSentinelRef?.nativeElement;
+    const sentinel = this.similarSentinelRef()?.nativeElement;
     if (!sentinel) return;
 
     if (typeof IntersectionObserver === 'undefined') {
@@ -3878,7 +3883,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       return;
     }
 
-    const rootEl = this.modalScrollContainerRef?.nativeElement || null;
+    const rootEl = this.modalScrollContainerRef()?.nativeElement || null;
     this.similarObserver = new IntersectionObserver(
       entries => {
         if (entries.some(e => e.isIntersecting || e.intersectionRatio > 0)) {
@@ -3919,7 +3924,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       return;
     }
 
-    const sentinel = this.reviewsSentinelRef?.nativeElement;
+    const sentinel = this.reviewsSentinelRef()?.nativeElement;
     if (!sentinel) return;
 
     if (typeof IntersectionObserver === 'undefined') {
@@ -3927,7 +3932,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       return;
     }
 
-    const rootEl = this.modalScrollContainerRef?.nativeElement || null;
+    const rootEl = this.modalScrollContainerRef()?.nativeElement || null;
     try {
       const sentinelRect = sentinel.getBoundingClientRect();
       const rootRect = rootEl ? rootEl.getBoundingClientRect() : null;
@@ -4003,7 +4008,6 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       });
   }
 
-  @HostListener('window:keydown', ['$event'])
   handleWindowKeyDown(event: KeyboardEvent): void {
     if (!this.lightboxImageUrl()) return;
     if (event.key === 'ArrowLeft') {
@@ -4098,7 +4102,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       this.activeTab.set('reviews');
       this.releasesPage.set(1);
       this.reviewsPage.set(1);
-      const scrollEl = this.modalScrollContainerRef?.nativeElement;
+      const scrollEl = this.modalScrollContainerRef()?.nativeElement;
       if (scrollEl) {
         if (typeof scrollEl.scrollTo === 'function') {
           scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
@@ -4135,7 +4139,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       this.fulfillActiveFocusRequest();
     }
 
-    if (this.isReviewsNearViewport() || !this.reviewsSentinelRef?.nativeElement) {
+    if (this.isReviewsNearViewport() || !this.reviewsSentinelRef()?.nativeElement) {
       this.triggerReviewsLoad();
     } else {
       this.setupReviewsIntersectionObserver();
@@ -4194,7 +4198,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   }
 
   private scrollActiveThumbnailIntoView(idx: number): void {
-    const strip = this.mediaThumbStripRef?.nativeElement;
+    const strip = this.mediaThumbStripRef()?.nativeElement;
     if (!strip) return;
     const btn = strip.querySelector(`[data-thumb-idx="${idx}"]`) as HTMLElement | null;
     if (!btn) return;
@@ -4288,7 +4292,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     this.isLightboxDragging.set(false);
     if (willZoomIn) {
       setTimeout(() => {
-        const vp = this.lightboxViewportRef?.nativeElement;
+        const vp = this.lightboxViewportRef()?.nativeElement;
         if (!vp) return;
         const maxLeft = Math.max(0, vp.scrollWidth - vp.clientWidth);
         const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
@@ -4300,7 +4304,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
 
   onLightboxMouseDown(event: MouseEvent): void {
     if (!this.isLightboxZoomed() || event.button !== 0) return;
-    const vp = this.lightboxViewportRef?.nativeElement;
+    const vp = this.lightboxViewportRef()?.nativeElement;
     if (!vp) return;
     this.isLightboxDragging.set(true);
     this.lightboxDragMoved = false;
@@ -4312,7 +4316,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
 
   onLightboxMouseMove(event: MouseEvent): void {
     if (!this.isLightboxDragging() || !this.isLightboxZoomed()) return;
-    const vp = this.lightboxViewportRef?.nativeElement;
+    const vp = this.lightboxViewportRef()?.nativeElement;
     if (!vp) return;
     const dx = event.clientX - this.lightboxDragStartX;
     const dy = event.clientY - this.lightboxDragStartY;
@@ -4410,7 +4414,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     this.lightboxTouchStartY = touch.clientY;
     this.lightboxDragMoved = false;
     if (this.isLightboxZoomed() && (!event.touches || event.touches.length <= 1)) {
-      const vp = this.lightboxViewportRef?.nativeElement;
+      const vp = this.lightboxViewportRef()?.nativeElement;
       if (vp) {
         this.lightboxDragScrollLeft = vp.scrollLeft;
         this.lightboxDragScrollTop = vp.scrollTop;
@@ -4429,7 +4433,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       this.lightboxDragMoved = true;
     }
     if (this.lightboxDragMoved) {
-      const vp = this.lightboxViewportRef?.nativeElement;
+      const vp = this.lightboxViewportRef()?.nativeElement;
       if (vp) {
         if (event.cancelable) {
           event.preventDefault();

@@ -2,7 +2,6 @@ import { Pipe, PipeTransform } from '@angular/core';
 
 @Pipe({
   name: 'compactNumber',
-  standalone: true,
   pure: true
 })
 export class CompactNumberPipe implements PipeTransform {

@@ -1,23 +1,23 @@
-import { Component, ChangeDetectionStrategy, OnDestroy, inject, signal, effect, ViewChild, ElementRef } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { Component, ChangeDetectionStrategy, OnDestroy, inject, signal, effect, viewChild, ElementRef } from '@angular/core';
+import { FormField, FormRoot, form, required } from '@angular/forms/signals';
 import { AuthService } from '../../core/services/auth.service';
 import { GitProvider } from '../../core/models/package.model';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { FrostedPreloaderComponent } from '../../shared/components/frosted-preloader.component';
+import { OverlayFocusDirective } from '../../shared/directives/overlay-focus.directive';
 import { LucideX, LucideChevronRight, LucideChevronDown, LucideGitBranch, LucideGlobe, LucideUser, LucideInfo, LucideKeyRound, LucideShieldCheck } from '@lucide/angular';
 
 @Component({
   selector: 'app-auth-modal',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
-    FormsModule,
+    FormField,
+    FormRoot,
     TranslatePipe,
     TooltipDirective,
     FrostedPreloaderComponent,
+    OverlayFocusDirective,
     LucideX,
     LucideChevronRight,
     LucideChevronDown,
@@ -37,8 +37,9 @@ import { LucideX, LucideChevronRight, LucideChevronDown, LucideGitBranch, Lucide
       class="z-50 flex items-center justify-center p-4 overflow-y-auto luanti-modal-backdrop">
 
       <div
+        appOverlayFocus
         (click)="$event.stopPropagation()"
-        class="w-full max-w-md glass-modal rounded-3xl p-6 sm:p-7 space-y-5 luanti-dialog-panel my-auto">
+        class="w-full max-w-md glass-modal rounded-3xl p-6 sm:p-7 space-y-5 luanti-dialog-panel my-auto focus:outline-none">
 
         <!-- Header -->
         <div class="flex items-center justify-between border-b border-white/10 pb-4">
@@ -223,7 +224,7 @@ import { LucideX, LucideChevronRight, LucideChevronDown, LucideGitBranch, Lucide
           </div>
 
           @if (isDirectSignInExpanded()) {
-            <form (ngSubmit)="onDirectSignIn()" class="px-4 pb-4 pt-2 border-t border-white/10 space-y-3.5 animate-in fade-in duration-150">
+            <form [formRoot]="directLoginForm" (submit)="$event.preventDefault(); onDirectSignIn()" class="px-4 pb-4 pt-2 border-t border-white/10 space-y-3.5 animate-in fade-in duration-150">
               <!-- Field 1: Provider & Username -->
               <div class="space-y-1.5">
                 <label for="auth-handle-input" class="block text-[11px] font-semibold text-slate-300">
@@ -231,8 +232,8 @@ import { LucideX, LucideChevronRight, LucideChevronDown, LucideGitBranch, Lucide
                 </label>
                 <div class="flex gap-2">
                   <select
-                    [ngModel]="authService.selectedProvider()"
-                    (ngModelChange)="authService.setSelectedProvider($event)"
+                    [value]="authService.selectedProvider()"
+                    (change)="authService.setSelectedProvider($any($event.target).value)"
                     name="selectedProvider"
                     aria-label="Select forge provider"
                     class="glass-input rounded-xl px-2.5 py-2 text-xs text-white font-semibold focus:outline-none cursor-pointer">
@@ -246,9 +247,7 @@ import { LucideX, LucideChevronRight, LucideChevronDown, LucideGitBranch, Lucide
                     #handleInputEl
                     id="auth-handle-input"
                     type="text"
-                    [(ngModel)]="handleInput"
-                    name="handleInput"
-                    required
+                    [formField]="directLoginForm.handleInput"
                     autocomplete="off"
                     autocapitalize="off"
                     autocorrect="off"
@@ -285,9 +284,7 @@ import { LucideX, LucideChevronRight, LucideChevronDown, LucideGitBranch, Lucide
                   #tokenInputEl
                   id="auth-token-input"
                   type="password"
-                  [(ngModel)]="tokenInput"
-                  name="tokenInput"
-                  required
+                  [formField]="directLoginForm.tokenInput"
                   autocomplete="off"
                   autocapitalize="off"
                   autocorrect="off"
@@ -336,11 +333,29 @@ import { LucideX, LucideChevronRight, LucideChevronDown, LucideGitBranch, Lucide
 export class AuthModalComponent implements OnDestroy {
   readonly authService = inject(AuthService);
 
-  @ViewChild('handleInputEl') handleInputEl?: ElementRef<HTMLInputElement>;
-  @ViewChild('tokenInputEl') tokenInputEl?: ElementRef<HTMLInputElement>;
+  readonly handleInputEl = viewChild<ElementRef<HTMLInputElement>>('handleInputEl');
+  readonly tokenInputEl = viewChild<ElementRef<HTMLInputElement>>('tokenInputEl');
 
-  handleInput = '';
-  tokenInput = '';
+  readonly directLoginModel = signal({ handleInput: '', tokenInput: '' });
+  readonly directLoginForm = form(this.directLoginModel, path => {
+    required(path.handleInput);
+    required(path.tokenInput);
+  });
+
+  get handleInput(): string {
+    return this.directLoginModel().handleInput;
+  }
+  set handleInput(value: string) {
+    this.directLoginModel.update(m => ({ ...m, handleInput: value }));
+  }
+
+  get tokenInput(): string {
+    return this.directLoginModel().tokenInput;
+  }
+  set tokenInput(value: string) {
+    this.directLoginModel.update(m => ({ ...m, tokenInput: value }));
+  }
+
   readonly localError = signal<string | null>(null);
   readonly isDirectSignInExpanded = signal<boolean>(
     this.authService.authError() === 'oauth_not_configured' || this.authService.expandDirectSignInOnOpen()
@@ -351,7 +366,7 @@ export class AuthModalComponent implements OnDestroy {
       if (this.authService.expandDirectSignInOnOpen() || this.authService.authError() === 'oauth_not_configured') {
         this.isDirectSignInExpanded.set(true);
         setTimeout(() => {
-          this.handleInputEl?.nativeElement?.focus({ preventScroll: true });
+          this.handleInputEl()?.nativeElement?.focus({ preventScroll: true });
         }, 0);
       }
     });
@@ -363,8 +378,9 @@ export class AuthModalComponent implements OnDestroy {
 
   private clearSensitiveTokenFromMemory(): void {
     this.tokenInput = '';
-    if (this.tokenInputEl?.nativeElement) {
-      this.tokenInputEl.nativeElement.value = '';
+    const tokenEl = this.tokenInputEl()?.nativeElement;
+    if (tokenEl) {
+      tokenEl.value = '';
     }
   }
 
@@ -393,7 +409,7 @@ export class AuthModalComponent implements OnDestroy {
       await this.onDirectSignIn();
     } else {
       setTimeout(() => {
-        this.handleInputEl?.nativeElement?.focus({ preventScroll: true });
+        this.handleInputEl()?.nativeElement?.focus({ preventScroll: true });
       }, 0);
     }
   }

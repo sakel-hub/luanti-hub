@@ -5,6 +5,11 @@ import {
   writeEdgeCacheJson
 } from '../api/lib/upstream';
 import { normalizeContentDbProfilePicUrl } from '../api/auth/lib/session';
+import { serializeSafeJsonLd } from '../../src/app/core/domain/safe-json.domain';
+import {
+  normalizeBaseAuthorHandle,
+  resolveCanonicalAuthorIdentity
+} from '../../src/app/core/domain/author-identity.domain';
 
 interface Env {
   DB?: any;
@@ -124,20 +129,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function serializeInlineScriptJson(data: unknown): string {
-  return JSON.stringify(data)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-}
-
-export function normalizeBaseAuthorHandle(rawAuthor: string): string {
-  return String(rawAuthor || '')
-    .trim()
-    .replace(/[-_](?:hub|git|dev|lab|mods?)$/i, '');
-}
+export { normalizeBaseAuthorHandle };
 
 export function resolveCanonicalAuthorDisplay(rawAuthor: string, explicitDisplay?: string | null): {
   canonicalSlug: string;
@@ -145,26 +137,7 @@ export function resolveCanonicalAuthorDisplay(rawAuthor: string, explicitDisplay
   baseAuthor: string;
   isSakel: boolean;
 } {
-  const trimmed = String(rawAuthor || '').trim();
-  const baseAuthor = normalizeBaseAuthorHandle(trimmed) || trimmed;
-  const isSakel = baseAuthor.toLowerCase() === 'sakel';
-  if (isSakel) {
-    return {
-      canonicalSlug: 'SaKeL',
-      displayName: 'SaKeL',
-      baseAuthor: 'sakel',
-      isSakel: true
-    };
-  }
-  const cleanExplicit = String(explicitDisplay || '').trim();
-  const displayName = cleanExplicit || baseAuthor || trimmed;
-  const canonicalSlug = !/\s/.test(displayName) ? displayName : trimmed;
-  return {
-    canonicalSlug,
-    displayName,
-    baseAuthor: baseAuthor.toLowerCase(),
-    isSakel: false
-  };
+  return resolveCanonicalAuthorIdentity(rawAuthor, explicitDisplay);
 }
 
 async function fetchSpaShellHtml(
@@ -574,7 +547,7 @@ export async function onRequestGet(context: {
       ]
     };
 
-    const jsonLd = serializeInlineScriptJson({
+    const jsonLd = serializeSafeJsonLd({
       '@context': 'https://schema.org',
       '@graph': [profilePageSchema, itemListSchema, breadcrumbSchema]
     });

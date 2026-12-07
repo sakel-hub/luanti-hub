@@ -33,6 +33,7 @@
     "/manifest.webmanifest",
     "/ngsw.json",
     "/ngsw-worker.js",
+    "/sw.js",
     "/custom-sw.js",
     "/safety-worker.js",
     "/worker-basic.min.js",

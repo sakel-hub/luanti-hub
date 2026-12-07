@@ -309,6 +309,31 @@ for (const relPath of mcpPaths) {
 }
 
 // ---------------------------------------------------------------------------
+// 7. Native HTML `title=` Tooltip Ban (`src/app/` — enforce `[appTooltip]`)
+// ---------------------------------------------------------------------------
+const NATIVE_TITLE_TAG_PATTERN =
+  /<(?!iframe\b|app-[\w-]+)([a-z][\w-]*)\b[^>]*?(?:\stitle\s*=|\[(?:attr\.)?title\]\s*=)/i;
+
+for (const file of walkSourceFiles(join(root, 'src', 'app'))) {
+  const rel = relative(root, file).replace(/\\/g, '/');
+  const content = readFileSync(file, 'utf8');
+  const stripped = stripComments(content, rel.endsWith('.html'));
+
+  const chunksToInspect = rel.endsWith('.html')
+    ? [stripped]
+    : [...stripped.matchAll(/template\s*:\s*`([\s\S]*?)`/g)].map((m) => m[1]);
+
+  for (const tpl of chunksToInspect) {
+    const match = tpl.match(NATIVE_TITLE_TAG_PATTERN);
+    if (match) {
+      fail(
+        `Native HTML title attribute found on <${match[1]}> in ${rel}; use [appTooltip] instead`
+      );
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Final Report
 // ---------------------------------------------------------------------------
 if (errors.length > 0) {

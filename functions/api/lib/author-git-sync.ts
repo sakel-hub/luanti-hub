@@ -243,13 +243,12 @@ async function verifyOrgOrContributorMatch(
 }
 
 async function probeRepoRootOnlineStatus(repoUrl: string): Promise<'online' | 'broken_404' | 'unknown'> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 2200);
+  const signal = AbortSignal.timeout(2200);
   try {
     const res = await fetchWithAnubisSupport(repoUrl, {
       method: 'HEAD',
       redirect: 'follow',
-      signal: ctrl.signal,
+      signal,
       headers: {
         'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)'
       }
@@ -260,7 +259,7 @@ async function probeRepoRootOnlineStatus(repoUrl: string): Promise<'online' | 'b
       const getRes = await fetchWithAnubisSupport(repoUrl, {
         method: 'GET',
         redirect: 'follow',
-        signal: ctrl.signal,
+        signal,
         headers: {
           'User-Agent': 'LuantiHub/1.0 (+https://luantihub.org)',
           'Range': 'bytes=0-255'
@@ -272,8 +271,6 @@ async function probeRepoRootOnlineStatus(repoUrl: string): Promise<'online' | 'b
     return 'unknown';
   } catch {
     return 'unknown';
-  } finally {
-    clearTimeout(timer);
   }
 }
 

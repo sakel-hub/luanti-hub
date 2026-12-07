@@ -3,11 +3,8 @@ import {
   ChangeDetectionStrategy,
   inject,
   signal,
-  ElementRef,
-  HostListener
+  ElementRef
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { PackageService } from '../../core/services/package.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { PwaService } from '../../core/services/pwa.service';
@@ -48,12 +45,13 @@ import {
 
 @Component({
   selector: 'app-header',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [':host { display: block; position: sticky; top: 0; z-index: 40; width: 100%; }'],
+  host: {
+    '(document:click)': 'onDocumentClick($event)',
+    '(document:keydown.escape)': 'onEscapeKey()'
+  },
   imports: [
-    CommonModule,
-    FormsModule,
     TooltipDirective,
     ImgFallbackDirective,
     FrostedPreloaderComponent,
@@ -107,8 +105,8 @@ import {
                 type="button"
                 (click)="pwaService.navigateBack()"
                 [disabled]="!pwaService.canNavigateBack()"
-                aria-label="Navigate back"
-                appTooltip="Back"
+                [attr.aria-label]="'header.navigateBack' | translate"
+                [appTooltip]="'header.navigateBack' | translate"
                 class="w-7 h-7 rounded-lg glass-icon-btn flex items-center justify-center text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer">
                 <svg lucideChevronLeft class="w-4 h-4"></svg>
               </button>
@@ -116,8 +114,8 @@ import {
                 type="button"
                 (click)="pwaService.navigateForward()"
                 [disabled]="!pwaService.canNavigateForward()"
-                aria-label="Navigate forward"
-                appTooltip="Forward"
+                [attr.aria-label]="'header.navigateForward' | translate"
+                [appTooltip]="'header.navigateForward' | translate"
                 class="w-7 h-7 rounded-lg glass-icon-btn flex items-center justify-center text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer">
                 <svg lucideChevronRight class="w-4 h-4"></svg>
               </button>
@@ -211,7 +209,7 @@ import {
         </div>
 
         <!-- Center: Elastic Debounced Search Input -->
-        <div class="flex-1 min-w-[72px] sm:min-w-[110px] md:min-w-[140px] max-w-xl mx-1 sm:mx-2.5 relative">
+        <search class="flex-1 min-w-[72px] sm:min-w-[110px] md:min-w-[140px] max-w-xl mx-1 sm:mx-2.5 relative">
           <div class="relative">
             <input
               type="search"
@@ -221,6 +219,10 @@ import {
               [attr.aria-label]="'header.searchPlaceholder' | translate"
               [appTooltip]="'header.searchTooltip' | translate"
               appTooltipShortcut="/"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="search"
               id="main-search-input"
               class="w-full glass-input text-white placeholder-slate-400 text-xs sm:text-sm rounded-xl pl-8 sm:pl-9 pr-7 sm:pr-8 py-1.5 sm:py-2 focus:outline-none transition"
             />
@@ -232,12 +234,12 @@ import {
                 type="button"
                 (click)="clearSearch()"
                 class="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-white cursor-pointer"
-                aria-label="Clear search">
+                [attr.aria-label]="'header.clearSearch' | translate">
                 <svg lucideX class="w-3.5 h-3.5 sm:w-4 sm:h-4"></svg>
               </button>
             }
           </div>
-        </div>
+        </search>
 
         <!-- Right: Actions, Language, Profile & Mobile Hamburger Toggle -->
         <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 justify-end">
@@ -366,6 +368,8 @@ import {
                   <iframe
                     id="kofiframe"
                     src="https://ko-fi.com/sakel/?hidefeed=true&widget=true&embed=true&preview=true"
+                    sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+                    referrerpolicy="strict-origin-when-cross-origin"
                     style="border:none;width:100%;padding:4px;background:#0f172a;color-scheme:normal;"
                     height="620"
                     loading="lazy"
@@ -649,6 +653,8 @@ import {
             <div class="rounded-2xl overflow-hidden bg-[#0f172a]">
               <iframe
                 src="https://ko-fi.com/sakel/?hidefeed=true&widget=true&embed=true&preview=true"
+                sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+                referrerpolicy="strict-origin-when-cross-origin"
                 style="border:none;width:100%;padding:4px;background:#0f172a;color-scheme:normal;"
                 height="580"
                 loading="lazy"
@@ -741,7 +747,6 @@ export class HeaderComponent {
   readonly confirmingClearCache = signal<boolean>(false);
   private clearCacheConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 
-  @HostListener('document:click', ['$event'])
   onDocumentClick(event: MouseEvent): void {
     if (!this.isLanguageMenuOpen() && !this.isSettingsMenuOpen() && !this.isKofiMenuOpen() && !this.isMobileMenuOpen()) return;
     const target = event.target as Node | null;
@@ -759,7 +764,6 @@ export class HeaderComponent {
     }
   }
 
-  @HostListener('document:keydown.escape')
   onEscapeKey(): void {
     this.isLanguageMenuOpen.set(false);
     this.isSettingsMenuOpen.set(false);

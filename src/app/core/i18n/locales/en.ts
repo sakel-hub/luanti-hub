@@ -33,7 +33,10 @@ export const en: TranslationDictionary = {
     reportIssue: 'Report Bug / Feedback',
     reportIssueTooltip: 'Report bugs, issues, or request features on GitHub',
     reload: 'Reload',
-    clearCacheConfirm: 'Clear all cached files, service workers, and reload LuantiHub?'
+    clearCacheConfirm: 'Clear all cached files, service workers, and reload LuantiHub?',
+    navigateBack: 'Navigate back',
+    navigateForward: 'Navigate forward',
+    clearSearch: 'Clear search'
   },
   hero: {
     featuredBadge: '#1 Featured Package',
@@ -85,7 +88,9 @@ export const en: TranslationDictionary = {
     promoCuratedTitle: 'Community Spotlight & Featured Picks',
     promoCuratedSubtitle: 'Hand-picked packages and community highlights curated by LuantiHub.',
     promoEmptyTitle: 'Submissions Opening Soon',
-    promoEmptyDesc: 'New packages matching this event will appear here automatically as soon as they are published on ContentDB or LuantiHub.'
+    promoEmptyDesc: 'New packages matching this event will appear here automatically as soon as they are published on ContentDB or LuantiHub.',
+    recommendedFavorites: 'Recommended From Your Favorites',
+    infoRecommendedFavorites: 'Personalized recommendations based on your Luanti Hub Favorites, shared tags, dependencies, and compatible games.'
   },
   catalog: {
     resultsFor: 'Results for "{query}"',
@@ -108,7 +113,13 @@ export const en: TranslationDictionary = {
     allTags: 'All Tags',
     moreTags: '+{count} More Tags',
     lessTags: 'Show Less',
-    emptyGitDesc: 'Browse community-submitted packages published directly from Codeberg, MeseHub, GitLab, and GitHub repositories, or submit your own.'
+    emptyGitDesc: 'Browse community-submitted packages published directly from Codeberg, MeseHub, GitLab, and GitHub repositories, or submit your own.',
+    hideWipLabel: 'Hide WIP/Deprecated',
+    hideWipTooltip: 'Hide Work-in-Progress & Deprecated packages',
+    safeFilterLabel: 'Safe Filter',
+    safeFilterTooltip: 'Hide packages with mature content warnings',
+    gameLabel: 'Game:',
+    allGames: 'All Games'
   },
   card: {
     downloads: 'downloads',
@@ -413,7 +424,9 @@ export const en: TranslationDictionary = {
     pkgSyncingBadge: 'Verifying Git...',
     pkgSyncedBadge: 'Git Verified & Linked',
     pkgSyncFailedBadge: 'Git repo unreachable (404) — see My Reports',
-    syncGitSuccessToast: 'Your Git repositories have been verified and linked!'
+    syncGitSuccessToast: 'Your Git repositories have been verified and linked!',
+    editTagsTooltip: 'Edit Tags',
+    delistPackageTooltip: 'Delist or remove package'
   },
   setup: {
     title: 'Use LuantiHub Inside Your Game',

@@ -1,5 +1,5 @@
-import { Component, ChangeDetectionStrategy, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, ChangeDetectionStrategy, computed, input } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 
 export type FrostedPreloaderVariant = 'overlay' | 'card' | 'pill' | 'inline';
 export type FrostedPreloaderSize = 'sm' | 'md' | 'lg';
@@ -7,11 +7,10 @@ export type FrostedPreloaderAccent = 'sky' | 'emerald' | 'amber' | 'rose';
 
 @Component({
   selector: 'app-frosted-preloader',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule],
+  imports: [NgTemplateOutlet],
   template: `
-    @switch (variant) {
+    @switch (variant()) {
       @case ('overlay') {
         <div
           role="status"
@@ -20,11 +19,11 @@ export type FrostedPreloaderAccent = 'sky' | 'emerald' | 'amber' | 'rose';
           class="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md luanti-backdrop">
           <div class="glass-preloader-card rounded-3xl px-7 py-6 flex flex-col items-center justify-center gap-3.5 max-w-xs w-full text-center luanti-dialog-panel">
             <ng-container *ngTemplateOutlet="orbitalSpinner"></ng-container>
-            @if (label) {
+            @if (label()) {
               <div class="space-y-1">
-                <p class="text-sm font-bold text-white tracking-tight">{{ label }}</p>
-                @if (sublabel) {
-                  <p class="text-xs text-slate-400 leading-relaxed">{{ sublabel }}</p>
+                <p class="text-sm font-bold text-white tracking-tight">{{ label() }}</p>
+                @if (sublabel()) {
+                  <p class="text-xs text-slate-400 leading-relaxed">{{ sublabel() }}</p>
                 }
               </div>
             }
@@ -39,11 +38,11 @@ export type FrostedPreloaderAccent = 'sky' | 'emerald' | 'amber' | 'rose';
           aria-busy="true"
           class="glass-preloader-card rounded-2xl p-6 flex flex-col items-center justify-center gap-3 text-center w-full">
           <ng-container *ngTemplateOutlet="orbitalSpinner"></ng-container>
-          @if (label) {
+          @if (label()) {
             <div class="space-y-1">
-              <p class="text-xs sm:text-sm font-bold text-white">{{ label }}</p>
-              @if (sublabel) {
-                <p class="text-[11px] text-slate-400 leading-relaxed">{{ sublabel }}</p>
+              <p class="text-xs sm:text-sm font-bold text-white">{{ label() }}</p>
+              @if (sublabel()) {
+                <p class="text-[11px] text-slate-400 leading-relaxed">{{ sublabel() }}</p>
               }
             </div>
           }
@@ -55,11 +54,11 @@ export type FrostedPreloaderAccent = 'sky' | 'emerald' | 'amber' | 'rose';
           role="status"
           aria-live="polite"
           aria-busy="true"
-          [attr.aria-label]="label || 'Loading'"
+          [attr.aria-label]="label() || 'Loading'"
           class="h-9 px-2.5 sm:px-3 rounded-lg glass-btn border-sky-400/35 bg-sky-950/35 text-sky-200 font-semibold text-xs inline-flex items-center gap-2 whitespace-nowrap flex-shrink-0 select-none cursor-wait shadow-sm">
           <ng-container *ngTemplateOutlet="orbitalSpinner"></ng-container>
-          @if (label) {
-            <span class="hidden sm:inline whitespace-nowrap">{{ label }}</span>
+          @if (label()) {
+            <span class="hidden sm:inline whitespace-nowrap">{{ label() }}</span>
           }
         </div>
       }
@@ -71,55 +70,41 @@ export type FrostedPreloaderAccent = 'sky' | 'emerald' | 'amber' | 'rose';
           aria-busy="true"
           class="inline-flex items-center justify-center gap-2 select-none">
           <ng-container *ngTemplateOutlet="orbitalSpinner"></ng-container>
-          @if (label) {
-            <span class="text-xs font-semibold">{{ label }}</span>
+          @if (label()) {
+            <span class="text-xs font-semibold">{{ label() }}</span>
           }
         </span>
       }
     }
 
     <ng-template #orbitalSpinner>
-      <div
-        class="relative inline-flex items-center justify-center flex-shrink-0"
-        [ngClass]="spinnerContainerClass">
+      <div [class]="'relative inline-flex items-center justify-center flex-shrink-0 ' + spinnerContainerClass()">
         <!-- Soft Ambient Frosted Glow -->
-        <span
-          class="absolute inset-0 rounded-full blur-md opacity-60 pointer-events-none"
-          [ngClass]="ambientGlowClass">
-        </span>
+        <span [class]="'absolute inset-0 rounded-full blur-md opacity-60 pointer-events-none ' + ambientGlowClass()"></span>
 
         <!-- Outer Orbital Ring -->
-        <span
-          class="absolute inset-0 rounded-full border-2 border-white/10 luanti-orbital-ring"
-          [ngClass]="outerRingAccentClass">
-        </span>
+        <span [class]="'absolute inset-0 rounded-full border-2 border-white/10 luanti-orbital-ring ' + outerRingAccentClass()"></span>
 
         <!-- Inner Counter-Rotating Orbital Ring -->
-        @if (size !== 'sm') {
-          <span
-            class="absolute rounded-full border border-white/10 luanti-orbital-ring-reverse"
-            [ngClass]="innerRingSizeAndAccentClass">
-          </span>
+        @if (size() !== 'sm') {
+          <span [class]="'absolute rounded-full border border-white/10 luanti-orbital-ring-reverse ' + innerRingSizeAndAccentClass()"></span>
         }
 
         <!-- Pulsing Luanti Voxel/Crystal Core -->
-        <span
-          class="relative rounded-sm rotate-45 luanti-core-pulse"
-          [ngClass]="coreSizeAndAccentClass">
-        </span>
+        <span [class]="'relative rounded-sm rotate-45 luanti-core-pulse ' + coreSizeAndAccentClass()"></span>
       </div>
     </ng-template>
   `
 })
 export class FrostedPreloaderComponent {
-  @Input() variant: FrostedPreloaderVariant = 'card';
-  @Input() size: FrostedPreloaderSize = 'md';
-  @Input() label = '';
-  @Input() sublabel = '';
-  @Input() accent: FrostedPreloaderAccent = 'sky';
+  readonly variant = input<FrostedPreloaderVariant>('card');
+  readonly size = input<FrostedPreloaderSize>('md');
+  readonly label = input('');
+  readonly sublabel = input('');
+  readonly accent = input<FrostedPreloaderAccent>('sky');
 
-  get spinnerContainerClass(): string {
-    switch (this.size) {
+  protected readonly spinnerContainerClass = computed(() => {
+    switch (this.size()) {
       case 'sm':
         return 'w-4 h-4';
       case 'lg':
@@ -128,10 +113,10 @@ export class FrostedPreloaderComponent {
       default:
         return 'w-9 h-9';
     }
-  }
+  });
 
-  get ambientGlowClass(): string {
-    switch (this.accent) {
+  protected readonly ambientGlowClass = computed(() => {
+    switch (this.accent()) {
       case 'emerald':
         return 'bg-emerald-400/25';
       case 'amber':
@@ -142,10 +127,10 @@ export class FrostedPreloaderComponent {
       default:
         return 'bg-sky-400/30';
     }
-  }
+  });
 
-  get outerRingAccentClass(): string {
-    switch (this.accent) {
+  protected readonly outerRingAccentClass = computed(() => {
+    switch (this.accent()) {
       case 'emerald':
         return 'border-t-emerald-400 border-r-emerald-400/35';
       case 'amber':
@@ -156,11 +141,11 @@ export class FrostedPreloaderComponent {
       default:
         return 'border-t-sky-400 border-r-sky-400/35';
     }
-  }
+  });
 
-  get innerRingSizeAndAccentClass(): string {
-    const dim = this.size === 'lg' ? 'w-8 h-8' : 'w-6 h-6';
-    switch (this.accent) {
+  protected readonly innerRingSizeAndAccentClass = computed(() => {
+    const dim = this.size() === 'lg' ? 'w-8 h-8' : 'w-6 h-6';
+    switch (this.accent()) {
       case 'emerald':
         return `${dim} border-b-sky-300/80 border-l-emerald-300/40`;
       case 'amber':
@@ -171,11 +156,12 @@ export class FrostedPreloaderComponent {
       default:
         return `${dim} border-b-emerald-300/80 border-l-sky-300/40`;
     }
-  }
+  });
 
-  get coreSizeAndAccentClass(): string {
-    const dim = this.size === 'sm' ? 'w-1.5 h-1.5' : this.size === 'lg' ? 'w-3 h-3' : 'w-2 h-2';
-    switch (this.accent) {
+  protected readonly coreSizeAndAccentClass = computed(() => {
+    const s = this.size();
+    const dim = s === 'sm' ? 'w-1.5 h-1.5' : s === 'lg' ? 'w-3 h-3' : 'w-2 h-2';
+    switch (this.accent()) {
       case 'emerald':
         return `${dim} bg-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.9)]`;
       case 'amber':
@@ -186,5 +172,5 @@ export class FrostedPreloaderComponent {
       default:
         return `${dim} bg-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.9)]`;
     }
-  }
+  });
 }

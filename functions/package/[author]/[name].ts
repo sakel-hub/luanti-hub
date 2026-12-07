@@ -12,6 +12,7 @@ import {
 } from '../../api/lib/upstream';
 import { resolveCanonicalAuthorDisplay } from '../../author/[username]';
 import { reconcilePackageDownloadCounts } from '../../../src/app/core/models/package.model';
+import { serializeSafeJsonLd } from '../../../src/app/core/domain/safe-json.domain';
 
 interface Env {
   DB?: any;
@@ -25,15 +26,6 @@ function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function serializeInlineScriptJson(data: unknown): string {
-  return JSON.stringify(data)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
 }
 
 async function fetchSpaShellHtml(
@@ -616,11 +608,11 @@ export async function onRequestGet(context: {
       ]
     };
 
-    const jsonLd = serializeInlineScriptJson({
+    const jsonLd = serializeSafeJsonLd({
       '@context': 'https://schema.org',
       '@graph': [softwareAppSchema, breadcrumbSchema]
     });
-    const initialPkgScript = serializeInlineScriptJson({
+    const initialPkgScript = serializeSafeJsonLd({
       author,
       ...(authorDisplayName !== author ? { author_display_name: authorDisplayName } : {}),
       name,

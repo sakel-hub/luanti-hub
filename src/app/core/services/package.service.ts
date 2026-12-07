@@ -1,7 +1,7 @@
 import { Injectable, computed, signal, inject, effect, untracked } from '@angular/core';
 import { Router, NavigationEnd } from '@angular/router';
 import { Title, Meta } from '@angular/platform-browser';
-import { filter } from 'rxjs/operators';
+import { filter } from 'rxjs';
 import {
   LuantiPackage,
   PackageSource,
@@ -40,6 +40,16 @@ import {
 import { AuthService, ProfileDrawerTab, sanitizeUserFacingError } from './auth.service';
 import { SeoService } from './seo.service';
 import { TranslationService } from '../i18n/translation.service';
+import {
+  abbreviateGitRefLabel as abbreviateGitRefDomainLabel,
+  compareSemanticVersionsDesc,
+  normalizeReleaseTagKey,
+  sanitizeReleaseNotesText as sanitizeReleaseNotesDomainText,
+  sortAndCapReleases as sortAndCapDomainReleases
+} from '../domain/semver-release.domain';
+import { rewriteRelativeMarkdownUrls as rewriteRelativeMarkdownDomainUrls } from '../domain/markdown-media.domain';
+import { buildDualPeriodDateRange } from '../domain/telemetry-series.domain';
+import { createTimeoutSignal } from '../domain/timeout-signal.domain';
 import {
   isJam2026PromoTag,
   syncJam2026ClientRowTagIfNeeded,
@@ -671,7 +681,7 @@ export class PackageService {
       heroScores.set(pkg, scoreItem(pkg));
     }
     const sortByHeroScore = (items: LuantiPackage[]): LuantiPackage[] =>
-      [...items].sort((a, b) => (heroScores.get(b) || 0) - (heroScores.get(a) || 0));
+      items.toSorted((a, b) => (heroScores.get(b) || 0) - (heroScores.get(a) || 0));
 
     const games = sortByHeroScore(list.filter(p => p.type === 'game'));
 
@@ -1981,7 +1991,7 @@ export class PackageService {
     }
     const activeList = list.filter(pkg => !this.isPackageDeprecated(pkg));
     if (activeList.length === 0) return [];
-    const sorted = [...activeList].sort((a, b) => {
+    const sorted = activeList.toSorted((a, b) => {
       const scoreA =
         ((Number(a.daily_downloads || 0) * 180) +
           (Number(a.weekly_downloads || 0) * 35) +
@@ -2048,7 +2058,7 @@ export class PackageService {
     }
     const activeList = list.filter(pkg => !this.isPackageDeprecated(pkg));
     if (activeList.length === 0) return [];
-    const sorted = [...activeList].sort((a, b) => {
+    const sorted = activeList.toSorted((a, b) => {
       const scoreA =
         ((Number(a.weekly_downloads || 0) * 120) +
           (Number(a.conversion_rate || 0) * 600) +
@@ -7844,26 +7854,7 @@ export class PackageService {
   }
 
   public rewriteRelativeMarkdownUrls(markdown: string, rawAssetBase?: string): string {
-    if (!markdown || !rawAssetBase) return markdown;
-    const base = rawAssetBase.replace(/\/+$/, '');
-    // Rewrite relative Markdown image paths: ![alt](relative/path.png)
-    const withMdImages = markdown.replace(
-      /!\[([^\]]*)\]\((?!https?:\/\/|data:|\/)([^)\s]+)(\s+"[^"]*")?\)/g,
-      (_match, alt, relPath, titlePart) => {
-        const cleanPath = String(relPath).replace(/^\.\//, '').replace(/^\/+/, '');
-        const resolvedUrl = this.toProxiedGitImageIfNeeded(`${base}/${cleanPath}`);
-        return `![${alt}](${resolvedUrl}${titlePart || ''})`;
-      }
-    );
-    // Also rewrite relative HTML <img src="relative/path.png"> attributes
-    return withMdImages.replace(
-      /(<img\b[^>]*?\bsrc\s*=\s*["'])(?!https?:\/\/|data:|\/)([^"']+)(["'])/gi,
-      (_match, prefix, relPath, suffix) => {
-        const cleanPath = String(relPath).replace(/^\.\//, '').replace(/^\/+/, '');
-        const resolvedUrl = this.toProxiedGitImageIfNeeded(`${base}/${cleanPath}`);
-        return `${prefix}${resolvedUrl}${suffix}`;
-      }
-    );
+    return rewriteRelativeMarkdownDomainUrls(markdown, rawAssetBase);
   }
 
   /**
@@ -9845,12 +9836,7 @@ export class PackageService {
   private readonly liveGitTagsCheckedKeys = new Set<string>();
 
   private normalizeClientReleaseTagKey(raw?: string | null): string {
-    if (!raw || typeof raw !== 'string') return '';
-    return raw
-      .trim()
-      .toLowerCase()
-      .replace(/^(?:release|version|ver|rel)[\s_-]+/i, '')
-      .replace(/^v(?=\d)/i, '');
+    return normalizeReleaseTagKey(raw);
   }
 
   private async fetchDirectGitForgeReleases(
@@ -9909,17 +9895,14 @@ export class PackageService {
       tagsUrl = `https://${host}/api/v1/repos/${encOwner}/${encodeURIComponent(repo)}/tags?limit=15`;
     }
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3500);
     try {
       const res = await fetch(tagsUrl, {
         headers: {
           Accept: provider === 'github' ? 'application/vnd.github+json' : 'application/json'
         },
         cache: forceRefresh ? 'no-store' : 'default',
-        signal: ctrl.signal
+        signal: createTimeoutSignal(3500)
       });
-      clearTimeout(timer);
       if (!res.ok) return [];
       const data: any = await res.json();
       const rawTags: any[] = Array.isArray(data)
@@ -9985,7 +9968,6 @@ export class PackageService {
       }
       return this.sortAndCapReleases(mapped, 10);
     } catch {
-      clearTimeout(timer);
       return [];
     }
   }
@@ -10082,26 +10064,7 @@ export class PackageService {
   }
 
   private compareClientSemverDesc(aRaw?: string | null, bRaw?: string | null): number {
-    const parse = (raw?: string | null): number[] | null => {
-      if (!raw || typeof raw !== 'string') return null;
-      const m = raw.trim().match(/^(?:v|ver|version|rel|release)?[\s_-]*(\d+)\.(\d+)(?:\.(\d+))?(?:[.-](\d+))?/i);
-      if (!m) return null;
-      return [
-        parseInt(m[1], 10) || 0,
-        parseInt(m[2], 10) || 0,
-        m[3] !== undefined ? parseInt(m[3], 10) || 0 : 0,
-        m[4] !== undefined ? parseInt(m[4], 10) || 0 : 0
-      ];
-    };
-    const tupleA = parse(aRaw);
-    const tupleB = parse(bRaw);
-    if (!tupleA || !tupleB) return 0;
-    for (let i = 0; i < 4; i++) {
-      if (tupleA[i] !== tupleB[i]) {
-        return tupleB[i] - tupleA[i];
-      }
-    }
-    return 0;
+    return compareSemanticVersionsDesc(aRaw, bRaw);
   }
 
   async fetchPackageReleases(pkg: LuantiPackage, forceRefresh = false): Promise<PackageRelease[]> {
@@ -10314,79 +10277,15 @@ export class PackageService {
    * and caps the returned array to `limit` (default: 10 latest releases).
    */
   sortAndCapReleases(releases: PackageRelease[], limit = 10): PackageRelease[] {
-    if (!Array.isArray(releases) || releases.length === 0) return [];
-    const extractSemver = (raw?: string): number[] | null => {
-      if (!raw || typeof raw !== 'string') return null;
-      const m = raw.trim().match(/^(?:v|ver|version|rel|release)?[\s_-]*(\d+)\.(\d+)(?:\.(\d+))?(?:[.-](\d+))?/i);
-      if (!m) return null;
-      return [
-        parseInt(m[1], 10) || 0,
-        parseInt(m[2], 10) || 0,
-        m[3] !== undefined ? parseInt(m[3], 10) || 0 : 0,
-        m[4] !== undefined ? parseInt(m[4], 10) || 0 : 0
-      ];
-    };
-
-    const sorted = [...releases].sort((a, b) => {
-      const aIsFallback = a.commit_sha === 'HEAD' || String(a.id) === 'git-branch-fallback';
-      const bIsFallback = b.commit_sha === 'HEAD' || String(b.id) === 'git-branch-fallback';
-      if (aIsFallback !== bIsFallback) {
-        return aIsFallback ? 1 : -1;
-      }
-
-      const verA = String(a.tag_name || a.version || '');
-      const verB = String(b.tag_name || b.version || '');
-      const tupleA = extractSemver(verA);
-      const tupleB = extractSemver(verB);
-      if (tupleA && tupleB) {
-        for (let i = 0; i < 4; i++) {
-          if (tupleA[i] !== tupleB[i]) {
-            return tupleB[i] - tupleA[i];
-          }
-        }
-      }
-
-      const timeA = Date.parse(String(a.released_at || '')) || 0;
-      const timeB = Date.parse(String(b.released_at || '')) || 0;
-      if (timeA > 0 && timeB > 0 && Math.abs(timeA - timeB) > 1000) {
-        return timeB - timeA;
-      }
-      if (timeA !== timeB) {
-        return timeB - timeA;
-      }
-
-      const idA = Number(a.id);
-      const idB = Number(b.id);
-      if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
-        return idB - idA;
-      }
-
-      return verB.localeCompare(verA, undefined, { numeric: true, sensitivity: 'base' });
-    });
-
-    return limit > 0 ? sorted.slice(0, limit) : sorted;
+    return sortAndCapDomainReleases(releases, limit);
   }
 
   sanitizeReleaseNotesText(rawNotes?: string | null, versionOrTag?: string | null): string | undefined {
-    if (typeof rawNotes !== 'string') return undefined;
-    const trimmed = rawNotes.trim();
-    if (!trimmed) return undefined;
-    if (/^Git Tag \/ Release\s*\([^)]*\)$/i.test(trimmed)) return undefined;
-    if (/^Direct source archive from\s+.+$/i.test(trimmed)) return undefined;
-    const ver = typeof versionOrTag === 'string' ? versionOrTag.trim() : '';
-    if (ver && (trimmed.toLowerCase() === ver.toLowerCase() || trimmed.toLowerCase() === `v${ver.toLowerCase()}`)) {
-      return undefined;
-    }
-    return trimmed;
+    return sanitizeReleaseNotesDomainText(rawNotes, versionOrTag);
   }
 
   abbreviateGitRefLabel(ref?: string | null): string {
-    const clean = typeof ref === 'string' ? ref.trim() : '';
-    if (!clean) return '';
-    if (/^[0-9a-f]{12,40}$/i.test(clean)) {
-      return clean.slice(0, 7);
-    }
-    return clean;
+    return abbreviateGitRefDomainLabel(ref);
   }
 
   /**
@@ -11126,7 +11025,7 @@ export class PackageService {
     // Fallback when author handle differs between Git and ContentDB: pick highest-downloaded matching package name
     const sameNameCandidates = list.filter(p => p.name.toLowerCase() === cleanName);
     if (sameNameCandidates.length > 0) {
-      return [...sameNameCandidates].sort((a, b) => (b.downloads || 0) - (a.downloads || 0))[0];
+      return sameNameCandidates.toSorted((a, b) => (b.downloads || 0) - (a.downloads || 0))[0];
     }
     return undefined;
   }
@@ -12646,26 +12545,12 @@ export class PackageService {
     prevStartDate: string;
     endDate: string;
   } {
-    const now = new Date();
-    const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const totalDays = Math.min(365, Math.max(1, Math.round(days) || 30));
-    const fmt = (dt: Date) => {
-      const y = dt.getUTCFullYear();
-      const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
-      const d = String(dt.getUTCDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    };
-    const allDates: string[] = [];
-    for (let i = totalDays * 2 - 1; i >= 0; i--) {
-      allDates.push(fmt(new Date(todayUtc.getTime() - i * 86400000)));
-    }
-    const prevDates = allDates.slice(0, totalDays);
-    const dates = allDates.slice(totalDays);
+    const range = buildDualPeriodDateRange(days);
     return {
-      dates,
-      prevDates,
-      prevStartDate: prevDates[0],
-      endDate: dates[dates.length - 1]
+      dates: range.dates,
+      prevDates: range.prevDates,
+      prevStartDate: range.prevStartDate,
+      endDate: range.endDate
     };
   }
 

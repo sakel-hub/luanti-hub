@@ -49,6 +49,9 @@ export interface TranslationDictionary {
     reportIssueTooltip: string;
     reload: string;
     clearCacheConfirm: string;
+    navigateBack: string;
+    navigateForward: string;
+    clearSearch: string;
   };
   hero: {
     featuredBadge: string;
@@ -101,6 +104,8 @@ export interface TranslationDictionary {
     promoCuratedSubtitle: string;
     promoEmptyTitle: string;
     promoEmptyDesc: string;
+    recommendedFavorites: string;
+    infoRecommendedFavorites: string;
   };
   catalog: {
     resultsFor: string;
@@ -124,6 +129,12 @@ export interface TranslationDictionary {
     moreTags: string;
     lessTags: string;
     emptyGitDesc: string;
+    hideWipLabel: string;
+    hideWipTooltip: string;
+    safeFilterLabel: string;
+    safeFilterTooltip: string;
+    gameLabel: string;
+    allGames: string;
   };
   card: {
     downloads: string;
@@ -429,6 +440,8 @@ export interface TranslationDictionary {
     pkgSyncedBadge: string;
     pkgSyncFailedBadge: string;
     syncGitSuccessToast: string;
+    editTagsTooltip: string;
+    delistPackageTooltip: string;
   };
   setup: {
     title: string;

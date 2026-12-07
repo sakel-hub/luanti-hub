@@ -1,24 +1,26 @@
-import { Directive, HostListener, ElementRef, Input, OnChanges, SimpleChanges } from '@angular/core';
+import { Directive, ElementRef, effect, inject, input } from '@angular/core';
 import { toProxiedGitImageIfNeeded } from '../../core/config/git-providers.config';
 
 @Directive({
   selector: 'img[appImgFallback]',
-  standalone: true
+  host: {
+    '(load)': 'onLoad()',
+    '(error)': 'onError()'
+  }
 })
-export class ImgFallbackDirective implements OnChanges {
-  @Input() fallbackThumbnail?: string;
+export class ImgFallbackDirective {
+  private readonly el = inject<ElementRef<HTMLImageElement>>(ElementRef);
+  readonly fallbackThumbnail = input<string | undefined>(undefined);
   private failedFallbackSrc = '';
   private lastPrimarySrc = '';
 
-  constructor(private el: ElementRef<HTMLImageElement>) {}
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes['fallbackThumbnail']) {
+  constructor() {
+    effect(() => {
+      this.fallbackThumbnail();
       this.failedFallbackSrc = '';
-    }
+    });
   }
 
-  @HostListener('load')
   onLoad(): void {
     const img = this.el.nativeElement;
     const currentSrc = img.getAttribute('src') ?? img.src ?? '';
@@ -35,7 +37,6 @@ export class ImgFallbackDirective implements OnChanges {
     img.removeAttribute('data-lh-failed-src');
   }
 
-  @HostListener('error')
   onError(): void {
     const img = this.el.nativeElement;
     const currentSrc = img.getAttribute('src') ?? img.src ?? '';
@@ -52,7 +53,7 @@ export class ImgFallbackDirective implements OnChanges {
     // Step 2: Try the package's fallbackThumbnail (normalized through Git proxy if needed).
     // Always fall back to fallbackThumbnail when a primary [src] fails, unless the URL that
     // just failed IS fallbackThumbnail itself (recorded in failedFallbackSrc).
-    const candidateFallback = toProxiedGitImageIfNeeded(this.fallbackThumbnail);
+    const candidateFallback = toProxiedGitImageIfNeeded(this.fallbackThumbnail());
     const isCurrentlyOnFallback =
       Boolean(candidateFallback) &&
       (currentSrc === candidateFallback ||

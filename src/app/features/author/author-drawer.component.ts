@@ -6,9 +6,8 @@ import {
   computed,
   effect,
   ElementRef,
-  ViewChild
+  viewChild
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { PackageService } from '../../core/services/package.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -26,6 +25,7 @@ import { CompactNumberPipe } from '../../shared/pipes/compact-number.pipe';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { ImgFallbackDirective } from '../../shared/directives/img-fallback.directive';
+import { OverlayFocusDirective } from '../../shared/directives/overlay-focus.directive';
 import { PackageBadgesComponent } from '../../shared/components/package-badges.component';
 import {
   DrawerPaginationComponent,
@@ -55,15 +55,14 @@ import { PackageGitSyncStatus } from '../../core/services/auth.service';
 
 @Component({
   selector: 'app-author-drawer',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     FormsModule,
     CompactNumberPipe,
     TranslatePipe,
     TooltipDirective,
     ImgFallbackDirective,
+    OverlayFocusDirective,
     PackageBadgesComponent,
     DrawerPaginationComponent,
     LucideX,
@@ -93,9 +92,10 @@ import { PackageGitSyncStatus } from '../../core/services/auth.service';
         class="z-50 flex justify-end luanti-modal-backdrop">
 
         <div
+          appOverlayFocus
           #drawerScrollContainer
           (click)="$event.stopPropagation()"
-          class="w-full max-w-2xl h-full glass-drawer flex flex-col p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto luanti-drawer-panel">
+          class="w-full max-w-2xl h-full glass-drawer flex flex-col p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto luanti-drawer-panel focus:outline-none">
 
           <!-- Sticky Mobile-First Creator Header -->
           <div class="sticky -top-4 sm:-top-6 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 bg-slate-950/85 backdrop-blur-xl border-b border-white/10 flex items-start justify-between gap-3">
@@ -550,7 +550,8 @@ import { PackageGitSyncStatus } from '../../core/services/auth.service';
                             } @else if (syncStatus.state === 'failed' || syncStatus.state === 'conflict') {
                               <span
                                 data-testid="author-pkg-sync-status-failed"
-                                [attr.title]="syncStatus.message || ('profile.pkgSyncFailedBadge' | translate)"
+                                [appTooltip]="syncStatus.message || ('profile.pkgSyncFailedBadge' | translate)"
+                                [appTooltipTap]="true"
                                 class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold text-[9px]">
                                 <svg lucideShieldAlert class="w-2.5 h-2.5 text-amber-400 flex-shrink-0"></svg>
                                 <span>{{ 'profile.pkgSyncFailedBadge' | translate }}</span>
@@ -608,7 +609,7 @@ export class AuthorDrawerComponent {
   readonly settingsService = inject(SettingsService);
   readonly pwaService = inject(PwaService);
 
-  @ViewChild('packagesSectionTop') packagesSectionTop?: ElementRef<HTMLElement>;
+  readonly packagesSectionTop = viewChild<ElementRef<HTMLElement>>('packagesSectionTop');
 
   readonly avatarFailed = signal(false);
   readonly copiedShareUrl = signal(false);
@@ -838,7 +839,7 @@ export class AuthorDrawerComponent {
     const clamped = Math.min(Math.max(1, nextPage), this.totalPages());
     this.currentPage.set(clamped);
     try {
-      this.packagesSectionTop?.nativeElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      this.packagesSectionTop()?.nativeElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch {
       // Ignore scrollIntoView errors in headless tests
     }

@@ -139,7 +139,7 @@ export function isAuthLoginGitProvider(provider?: string | null): provider is Au
  * `canarytokens.com`, `requestcatcher.com`), and wildcard DNS-rebinding domains (`nip.io`, `sslip.io`, `xip.io`,
  * `localtest.me`, `lvh.me`, `vcap.me`, `traefik.me`, `rbndr.us`).
  */
-export const EPHEMERAL_TUNNEL_DOMAIN_SOURCE =
+const EPHEMERAL_TUNNEL_DOMAIN_SOURCE =
   'trycloudflare\\.com|cfargotunnel\\.com|ngrok(?:-free)?\\.(?:app|io|dev|pro|pizza)|loca\\.lt|localtunnel\\.me|serveo\\.net|localhost\\.run|lhr\\.life|pinggy\\.(?:io|link|online)|bore\\.pub|zrok\\.io|pagekite\\.me|expose\\.(?:dev|sh)|sharedwithexpose\\.com|localxpose\\.io|lxpose\\.com|telebit\\.io|pktriot\\.net|packetriot\\.net|playit\\.gg|ply\\.gg|tunwg\\.com|ts\\.net|devtunnels\\.ms|githubpreview\\.dev|app\\.github\\.dev|gitpod\\.io|repl\\.co|replit\\.(?:dev|app)|glitch\\.me|webhook\\.site|burpcollaborator\\.net|oastify\\.com|interact\\.sh|oast\\.(?:pro|live|site|online|fun|me)|requestbin\\.(?:com|net)|pipedream\\.net|smee\\.io|beeceptor\\.com|canarytokens\\.com|requestcatcher\\.com|nip\\.io|sslip\\.io|xip\\.io|localtest\\.me|lvh\\.me|vcap\\.me|traefik\\.me|rbndr\\.us';
 
 export const EPHEMERAL_TUNNEL_HOST_PATTERN = new RegExp(

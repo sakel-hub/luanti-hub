@@ -33,7 +33,10 @@ export const sk: TranslationDictionary = {
     reportIssue: 'Nahlásiť chybu / Spätná väzba',
     reportIssueTooltip: 'Nahlásiť chyby alebo navrhnúť funkcie na GitHube',
     reload: 'Obnoviť',
-    clearCacheConfirm: 'Vyčistiť všetky uložené súbory, service workerov a reštartovať LuantiHub?'
+    clearCacheConfirm: 'Vyčistiť všetky uložené súbory, service workerov a reštartovať LuantiHub?',
+    navigateBack: 'Späť',
+    navigateForward: 'Dopredu',
+    clearSearch: 'Vymazať vyhľadávanie'
   },
   hero: {
     featuredBadge: '#1 Odporúčaný Balíček',
@@ -85,7 +88,9 @@ export const sk: TranslationDictionary = {
     promoCuratedTitle: 'Komunitný Výber & Odporúčané Balíčky',
     promoCuratedSubtitle: 'Starostlivo vybrané balíčky a komunitné novinky na LuantiHub.',
     promoEmptyTitle: 'Príspevky Už Čoskoro',
-    promoEmptyDesc: 'Nové balíčky pre toto podujatie sa tu zobrazia automaticky hneď po ich zverejnení na ContentDB alebo LuantiHub.'
+    promoEmptyDesc: 'Nové balíčky pre toto podujatie sa tu zobrazia automaticky hneď po ich zverejnení na ContentDB alebo LuantiHub.',
+    recommendedFavorites: 'Odporúčané podľa vašich obľúbených',
+    infoRecommendedFavorites: 'Personalizované odporúčania na základe vašich obľúbených balíčkov v LuantiHub, zdieľaných značiek, závislostí a kompatibilných hier.'
   },
   catalog: {
     resultsFor: 'Výsledky pre "{query}"',
@@ -108,7 +113,13 @@ export const sk: TranslationDictionary = {
     allTags: 'Všetky značky',
     moreTags: '+{count} ďalších značiek',
     lessTags: 'Zobraziť menej',
-    emptyGitDesc: 'Prehliadajte komunitné balíčky publikované priamo z Codeberg, MeseHub, GitLab a GitHub repozitárov, alebo pridajte vlastný.'
+    emptyGitDesc: 'Prehliadajte komunitné balíčky publikované priamo z Codeberg, MeseHub, GitLab a GitHub repozitárov, alebo pridajte vlastný.',
+    hideWipLabel: 'Skryť WIP/Zastarané',
+    hideWipTooltip: 'Skryť rozpracované (WIP) a zastarané balíčky',
+    safeFilterLabel: 'Bezpečný filter',
+    safeFilterTooltip: 'Skryť balíčky s upozornením na obsah pre dospelých',
+    gameLabel: 'Hra:',
+    allGames: 'Všetky hry'
   },
   card: {
     downloads: 'stiahnutí',
@@ -413,7 +424,9 @@ export const sk: TranslationDictionary = {
     pkgSyncingBadge: 'Overujem Git...',
     pkgSyncedBadge: 'Git overený a prepojený',
     pkgSyncFailedBadge: 'Git repozitár nedostupný (404) — pozri Moje hlásenia',
-    syncGitSuccessToast: 'Vaše Git repozitáre boli overené a prepojené!'
+    syncGitSuccessToast: 'Vaše Git repozitáre boli overené a prepojené!',
+    editTagsTooltip: 'Upraviť značky',
+    delistPackageTooltip: 'Vyradenie alebo odstránenie balíčka'
   },
   setup: {
     title: 'Používajte LuantiHub Priamo v Hre',

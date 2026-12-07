@@ -3,6 +3,7 @@ import {
   EPHEMERAL_TUNNEL_HOST_PATTERN,
   INBOUND_TUNNEL_SUBSTRING_PATTERN
 } from '../src/app/core/config/git-providers.config';
+import { serializeSafeJsonLd } from '../src/app/core/domain/safe-json.domain';
 
 interface RateBucket {
   count: number;
@@ -100,6 +101,9 @@ function applyEdgeSecurityHeaders(res: Response, requestUrl?: URL): Response {
             )
         : ENFORCING_CSP_HEADER;
       headers.set('Content-Security-Policy', cspValue);
+    }
+    if (requestUrl?.pathname.startsWith('/api/') && !headers.has('X-Robots-Tag')) {
+      headers.set('X-Robots-Tag', 'noindex, nofollow');
     }
     return new Response(res.body, {
       status: res.status,
@@ -378,7 +382,7 @@ function injectSectionSeoIntoHtml(
   const safeTitle = escapeHtmlAttr(meta.title);
   const safeDesc = escapeHtmlAttr(meta.description);
   const safeBreadcrumb = escapeHtmlAttr(meta.breadcrumbName);
-  const breadcrumbJsonLd = JSON.stringify({
+  const breadcrumbJsonLd = serializeSafeJsonLd({
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
     name: meta.breadcrumbName,

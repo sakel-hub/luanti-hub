@@ -7,9 +7,9 @@ import {
   OnInit,
   effect,
   ElementRef,
-  ViewChild
+  viewChild
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { DatePipe, UpperCasePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AuthService, PackageGitSyncStatus } from '../../core/services/auth.service';
 import { PackageService } from '../../core/services/package.service';
@@ -33,6 +33,7 @@ import { CompactNumberPipe } from '../../shared/pipes/compact-number.pipe';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { ImgFallbackDirective } from '../../shared/directives/img-fallback.directive';
+import { OverlayFocusDirective } from '../../shared/directives/overlay-focus.directive';
 import { PackageBadgesComponent } from '../../shared/components/package-badges.component';
 import {
   DrawerPackageCategoryFilter,
@@ -68,15 +69,16 @@ import {
 
 @Component({
   selector: 'app-profile-drawer',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
+    DatePipe,
+    UpperCasePipe,
     FormsModule,
     CompactNumberPipe,
     TranslatePipe,
     TooltipDirective,
     ImgFallbackDirective,
+    OverlayFocusDirective,
     PackageBadgesComponent,
     DrawerPaginationComponent,
     ThemeIconComponent,
@@ -112,8 +114,9 @@ import {
         class="z-50 flex justify-end luanti-modal-backdrop">
 
         <div
+          appOverlayFocus
           (click)="$event.stopPropagation(); isPromoIconMenuOpen.set(false)"
-          class="w-full max-w-2xl h-full glass-drawer flex flex-col p-5 sm:p-6 space-y-5 overflow-y-auto luanti-drawer-panel">
+          class="w-full max-w-2xl h-full glass-drawer flex flex-col p-5 sm:p-6 space-y-5 overflow-y-auto luanti-drawer-panel focus:outline-none">
 
           <!-- Drawer Header -->
           <div class="flex items-center justify-between border-b border-white/10 pb-4">
@@ -432,7 +435,8 @@ import {
                                         data-testid="pkg-sync-status-failed"
                                         (click)="$event.stopPropagation(); openMyReportsFromFailedSync()"
                                         (keydown.enter)="$event.stopPropagation(); openMyReportsFromFailedSync()"
-                                        [attr.title]="syncStatus.message || ('profile.pkgSyncFailedBadge' | translate)"
+                                        [appTooltip]="syncStatus.message || ('profile.pkgSyncFailedBadge' | translate)"
+                                        [appTooltipTap]="true"
                                         class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-300 hover:bg-amber-500/30 hover:text-white font-bold text-[9px] transition cursor-pointer">
                                         <svg lucideShieldAlert class="w-2.5 h-2.5 text-amber-400 flex-shrink-0"></svg>
                                         <span>{{ 'profile.pkgSyncFailedBadge' | translate }}</span>
@@ -449,7 +453,7 @@ import {
                                   type="button"
                                   (click)="onOpenPackageAnalytics(pkg)"
                                   class="p-2 rounded-xl glass-icon-btn text-emerald-400 hover:text-white transition cursor-pointer"
-                                  [attr.title]="'modal.tabAnalytics' | translate"
+                                  [appTooltip]="'modal.tabAnalytics' | translate"
                                   [attr.aria-label]="'modal.tabAnalytics' | translate">
                                   <svg lucideTrendingUp class="w-3.5 h-3.5"></svg>
                                 </button>
@@ -457,8 +461,8 @@ import {
                                   type="button"
                                   (click)="openPackageAndEditTags(pkg)"
                                   class="p-2 rounded-xl glass-icon-btn text-sky-400 hover:text-white transition cursor-pointer"
-                                  title="Edit Tags"
-                                  aria-label="Edit package tags">
+                                  [appTooltip]="'profile.editTagsTooltip' | translate"
+                                  [attr.aria-label]="'profile.editTagsTooltip' | translate">
                                   <svg lucideTag class="w-3.5 h-3.5"></svg>
                                 </button>
                               }
@@ -474,8 +478,8 @@ import {
                                   type="button"
                                   (click)="toggleConfirmManagePackage(pkg.id)"
                                   class="p-2 rounded-xl glass-icon-btn text-slate-400 hover:text-rose-400 transition cursor-pointer"
-                                  title="Delist or remove package"
-                                  aria-label="Delist or remove package">
+                                  [appTooltip]="'profile.delistPackageTooltip' | translate"
+                                  [attr.aria-label]="'profile.delistPackageTooltip' | translate">
                                   <svg lucideTrash class="w-3.5 h-3.5"></svg>
                                 </button>
                               }
@@ -2157,7 +2161,7 @@ export class ProfileDrawerComponent implements OnInit {
   readonly settingsService = inject(SettingsService);
   readonly pwaService = inject(PwaService);
 
-  @ViewChild('myPackagesSectionTop') myPackagesSectionTop?: ElementRef<HTMLElement>;
+  readonly myPackagesSectionTop = viewChild<ElementRef<HTMLElement>>('myPackagesSectionTop');
 
   readonly activeTab = signal<'packages' | 'favorites' | 'account' | 'moderation' | 'promotions'>('packages');
   readonly selectedPackageCategory = signal<DrawerPackageCategoryFilter>('all');
@@ -2536,7 +2540,7 @@ export class ProfileDrawerComponent implements OnInit {
     const clamped = Math.min(Math.max(1, nextPage), this.packagesTotalPages());
     this.packagesCurrentPage.set(clamped);
     try {
-      this.myPackagesSectionTop?.nativeElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      this.myPackagesSectionTop()?.nativeElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch {
       // Ignore scrollIntoView errors in headless tests
     }

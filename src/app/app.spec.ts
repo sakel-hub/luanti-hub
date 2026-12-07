@@ -1,3 +1,4 @@
+import { ElementRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, RouteReuseStrategy } from '@angular/router';
 import { App } from './app';
@@ -21,7 +22,8 @@ import { HeaderComponent } from './features/header/header.component';
 import { HeroBillboardComponent } from './features/hero/hero-billboard.component';
 import { DownloadAnalyticsChartComponent } from './shared/components/download-analytics-chart.component';
 import { filterAndSortDrawerPackages } from './shared/components/drawer-pagination.component';
-import { PwaService, PERIODIC_SYNC_TAG, ONE_OFF_OUTBOX_SYNC_TAG, ONE_OFF_CATALOG_SYNC_TAG } from './core/services/pwa.service';
+import { PwaService, PERIODIC_SYNC_TAG, ONE_OFF_CATALOG_SYNC_TAG } from './core/services/pwa.service';
+import { ONE_OFF_OUTBOX_SYNC_TAG } from './core/utils/background-sync-outbox';
 import { CompactNumberPipe } from './shared/pipes/compact-number.pipe';
 import { TooltipDirective } from './shared/directives/tooltip.directive';
 import { ImgFallbackDirective } from './shared/directives/img-fallback.directive';
@@ -640,21 +642,23 @@ description = Mob animation and spawning framework.
   it('should render category and source badges in the bottom content section of PackageCardComponent rather than overlaying the thumbnail', () => {
     const service = TestBed.inject(PackageService);
     const fixture = TestBed.createComponent(PackageCardComponent);
-    const comp = fixture.componentInstance;
-    comp.package = (service as any).normalizePackage({
-      id: 'sakel-hub/x_mob_core',
-      author: 'sakel-hub',
-      name: 'x_mob_core',
-      title: 'X Mob Core',
-      type: 'mod',
-      short_desc: 'A smooth, lightweight mob framework.',
-      thumbnail: 'https://content.luanti.org/thumbnails/1/x_mob_core.png',
-      repo_url: 'https://github.com/sakel-hub/x_mob_core',
-      source: 'official',
-      sources: ['official', 'git'],
-      downloads: 1200,
-      tags: ['pve', 'pvp']
-    });
+    fixture.componentRef.setInput(
+      'package',
+      (service as any).normalizePackage({
+        id: 'sakel-hub/x_mob_core',
+        author: 'sakel-hub',
+        name: 'x_mob_core',
+        title: 'X Mob Core',
+        type: 'mod',
+        short_desc: 'A smooth, lightweight mob framework.',
+        thumbnail: 'https://content.luanti.org/thumbnails/1/x_mob_core.png',
+        repo_url: 'https://github.com/sakel-hub/x_mob_core',
+        source: 'official',
+        sources: ['official', 'git'],
+        downloads: 1200,
+        tags: ['pve', 'pvp']
+      })
+    );
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
@@ -758,13 +762,16 @@ description = Mob animation and spawning framework.
   it('should prevent stuck tooltips by dismissing on scroll/wheel and omitting tooltip from outer package card', () => {
     const fixture = TestBed.createComponent(PackageCardComponent);
     const service = TestBed.inject(PackageService);
-    fixture.componentInstance.package = (service as any).normalizePackage({
-      id: 'ElCeejo/draconis',
-      author: 'ElCeejo',
-      name: 'draconis',
-      title: 'Draconis',
-      type: 'mod'
-    });
+    fixture.componentRef.setInput(
+      'package',
+      (service as any).normalizePackage({
+        id: 'ElCeejo/draconis',
+        author: 'ElCeejo',
+        name: 'draconis',
+        title: 'Draconis',
+        type: 'mod'
+      })
+    );
     fixture.detectChanges();
 
     const rootEl = (fixture.nativeElement as HTMLElement).querySelector('.glass-card') as HTMLElement;
@@ -2172,7 +2179,7 @@ description = Mob animation and spawning framework.
 
       const cardFixture = TestBed.createComponent(PackageCardComponent);
       const cardComp = cardFixture.componentInstance;
-      cardComp.package = videoPkg;
+      cardFixture.componentRef.setInput('package', videoPkg);
       cardFixture.detectChanges();
 
       const vignetteEl = cardFixture.nativeElement.querySelector('[data-testid="card-thumbnail-vignette"]') as HTMLElement | null;
@@ -2419,10 +2426,10 @@ description = Mob animation and spawning framework.
 
     // 1. Test FrostedPreloaderComponent across variants
     const preloaderFixture = TestBed.createComponent(FrostedPreloaderComponent);
-    preloaderFixture.componentInstance.variant = 'overlay';
-    preloaderFixture.componentInstance.size = 'lg';
-    preloaderFixture.componentInstance.label = 'Signing in...';
-    preloaderFixture.componentInstance.sublabel = 'Verifying your session...';
+    preloaderFixture.componentRef.setInput('variant', 'overlay');
+    preloaderFixture.componentRef.setInput('size', 'lg');
+    preloaderFixture.componentRef.setInput('label', 'Signing in...');
+    preloaderFixture.componentRef.setInput('sublabel', 'Verifying your session...');
     preloaderFixture.detectChanges();
     const preloaderEl = preloaderFixture.nativeElement as HTMLElement;
     expect(preloaderEl.querySelector('.glass-preloader-card')).toBeTruthy();
@@ -2451,7 +2458,7 @@ description = Mob animation and spawning framework.
 
   it('should render PackageCardComponent author badge footer without clipping the bottom border', () => {
     const cardFixture = TestBed.createComponent(PackageCardComponent);
-    cardFixture.componentInstance.package = {
+    cardFixture.componentRef.setInput('package', {
       id: 'RealBadAngel/technic',
       author: 'RealBadAngel',
       name: 'technic',
@@ -2466,11 +2473,11 @@ description = Mob animation and spawning framework.
       min_minetest_version: '5.0.0',
       tags: ['mapgen', 'technology', 'tools'],
       source: 'official'
-    };
+    });
     cardFixture.detectChanges();
 
     const cardEl = cardFixture.nativeElement as HTMLElement;
-    const outerCard = cardEl.querySelector('[role="button"]') as HTMLElement;
+    const outerCard = cardEl.querySelector('article.glass-card') as HTMLElement;
     expect(outerCard.className).toContain('min-h-[352px]');
     expect(outerCard.className).not.toContain('max-h-[364px]');
 
@@ -3361,7 +3368,7 @@ supported_games = minetest_game, voxelibre
       expect(renderedCards.length).toBe(4);
 
       // Clicking the author button on a Similar Package card opens the Author Drawer and closing it restores the Package Detail Modal with its scroll position preserved
-      const scrollContainer = (modalComp as any).modalScrollContainerRef?.nativeElement as HTMLElement;
+      const scrollContainer = (modalComp as any).modalScrollContainerRef()?.nativeElement as HTMLElement;
       expect(scrollContainer).toBeTruthy();
       Object.defineProperty(scrollContainer, 'scrollTop', { value: 640, writable: true, configurable: true });
       modalComp.onModalContainerScroll();
@@ -3382,7 +3389,7 @@ supported_games = minetest_game, voxelibre
       const reopenedModalComp = reopenedModalFixture.componentInstance;
       reopenedModalComp.package = viewedPkg;
       reopenedModalFixture.detectChanges();
-      const reopenedScrollContainer = (reopenedModalComp as any).modalScrollContainerRef?.nativeElement as HTMLElement;
+      const reopenedScrollContainer = (reopenedModalComp as any).modalScrollContainerRef()?.nativeElement as HTMLElement;
       expect(reopenedScrollContainer).toBeTruthy();
       Object.defineProperty(reopenedScrollContainer, 'scrollTop', { value: 0, writable: true, configurable: true });
       reopenedModalComp.ngAfterViewInit();
@@ -6976,8 +6983,8 @@ supported_games = minetest_game, voxelibre
       expect(opt.label).toMatch(/^[A-Za-z0-9 ]+$/);
     }
     const iconFixture = TestBed.createComponent(ThemeIconComponent);
-    iconFixture.componentInstance.name = 'trophy';
-    iconFixture.componentInstance.sizeClass = 'w-4 h-4';
+    iconFixture.componentRef.setInput('name', 'trophy');
+    iconFixture.componentRef.setInput('sizeClass', 'w-4 h-4');
     iconFixture.detectChanges();
     const renderedSvg = iconFixture.nativeElement.querySelector('svg') as SVGElement;
     expect(renderedSvg).toBeTruthy();
@@ -7499,8 +7506,12 @@ supported_games = minetest_game, voxelibre
   it('falls back to fallbackThumbnail (and proxies git.minetest.land) in ImgFallbackDirective before falling back to logo.svg', () => {
     const imgEl = document.createElement('img');
     imgEl.src = 'https://codeberg.org/broken/repo/raw/branch/main/screenshot.png';
-    const directive = new ImgFallbackDirective({ nativeElement: imgEl } as any);
-    directive.fallbackThumbnail = 'https://git.minetest.land/VoxeLibre/VoxeLibre/raw/branch/master/screenshot.png';
+    TestBed.configureTestingModule({
+      providers: [{ provide: ElementRef, useValue: { nativeElement: imgEl } }]
+    });
+    const directive = TestBed.runInInjectionContext(() => new ImgFallbackDirective());
+    (directive as any).fallbackThumbnail = () =>
+      'https://git.minetest.land/VoxeLibre/VoxeLibre/raw/branch/master/screenshot.png';
 
     // First error: falls back to proxied fallbackThumbnail
     directive.onError();
@@ -8464,10 +8475,10 @@ supported_games = minetest_game, voxelibre
     // 3. PackageCardComponent uses 500x333 'tile' preset and does NOT trigger network fetches on hover
     const cardFixture = TestBed.createComponent(PackageCardComponent);
     const cardComp = cardFixture.componentInstance;
-    cardComp.package = mobsAnimal;
+    cardFixture.componentRef.setInput('package', mobsAnimal);
     cardFixture.detectChanges();
 
-    expect(cardComp.cardBannerUrl).toBe(cdbUploadTile);
+    expect(cardComp.cardBannerUrl()).toBe(cdbUploadTile);
 
     (pkgService as any).hydrationQueue.length = 0;
     const loadDetailsSpy = vi.spyOn(pkgService, 'loadPackageDetails');
@@ -8477,7 +8488,7 @@ supported_games = minetest_game, voxelibre
     await new Promise(resolve => setTimeout(resolve, 260));
     expect(loadDetailsSpy).not.toHaveBeenCalled();
     expect(ensureHydratedSpy).not.toHaveBeenCalled();
-    expect(cardComp.cardBannerUrl).toBe(cdbUploadTile);
+    expect(cardComp.cardBannerUrl()).toBe(cdbUploadTile);
 
     // 4. HeroBillboardComponent uses 1100px 16:9 'banner' preset
     const heroFixture = TestBed.createComponent(HeroBillboardComponent);
@@ -8579,7 +8590,7 @@ supported_games = minetest_game, voxelibre
     expect(modalBackToTopBtn?.className).toContain('pointer-events-none');
 
     // Simulate scrolling inside #modalScrollContainer past 100vh (container.clientHeight)
-    const scrollContainer = modalComp.modalScrollContainerRef?.nativeElement;
+    const scrollContainer = modalComp.modalScrollContainerRef()?.nativeElement;
     expect(scrollContainer).toBeTruthy();
     if (scrollContainer) {
       Object.defineProperty(scrollContainer, 'clientHeight', { value: 600, configurable: true });
@@ -13106,9 +13117,9 @@ core.register_node(modname .. ":panel", {
       source: 'git',
       sources: ['official', 'git']
     };
-    badgesFixture.componentInstance.package = samplePkg;
-    badgesFixture.componentInstance.showFeatured = true;
-    badgesFixture.componentInstance.top10Label = 'TOP 10';
+    badgesFixture.componentRef.setInput('package', samplePkg);
+    badgesFixture.componentRef.setInput('showFeatured', true);
+    badgesFixture.componentRef.setInput('top10Label', 'TOP 10');
     badgesFixture.detectChanges();
 
     const badgesEl = badgesFixture.nativeElement as HTMLElement;
@@ -13467,7 +13478,7 @@ core.register_node(modname .. ":panel", {
 
     // 6. Verify crawlable <a href="/author/SaKeL"> on PackageCardComponent and PackageDetailModalComponent
     const cardFixture = TestBed.createComponent(PackageCardComponent);
-    cardFixture.componentInstance.package = {
+    cardFixture.componentRef.setInput('package', {
       id: 'sakel-hub/x_mobs',
       author: 'sakel-hub',
       author_display_name: 'SaKeL',
@@ -13481,7 +13492,7 @@ core.register_node(modname .. ":panel", {
       license: 'LGPL-2.1-only',
       source: 'git',
       tags: ['mobs']
-    };
+    });
     cardFixture.detectChanges();
     const cardEl = cardFixture.nativeElement as HTMLElement;
     const authorAnchor = cardEl.querySelector('a[href="/author/SaKeL"]') as HTMLAnchorElement;

@@ -1,16 +1,12 @@
 import {
   Component,
   ChangeDetectionStrategy,
-  OnInit,
-  OnDestroy,
   inject,
-  signal,
-  computed
+  input,
+  computed,
+  linkedSignal
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Router } from '@angular/router';
 import { PackageService } from '../../core/services/package.service';
 import { AuthService } from '../../core/services/auth.service';
 import { LuantiPackage } from '../../core/models/package.model';
@@ -28,11 +24,8 @@ import {
 
 @Component({
   selector: 'app-analytics-page',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
-    FormsModule,
     TranslatePipe,
     ImgFallbackDirective,
     DownloadAnalyticsChartComponent,
@@ -74,12 +67,13 @@ import {
         </div>
 
         <!-- Author Lookup Switcher -->
-        <form (ngSubmit)="applyAdminAuthorLookup()" class="flex items-center gap-2 ml-auto">
+        <form (submit)="$event.preventDefault(); applyAdminAuthorLookup()" class="flex items-center gap-2 ml-auto">
           <div class="relative flex items-center">
             <svg lucideSearch class="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none"></svg>
             <input
               type="text"
-              [(ngModel)]="adminLookupInput"
+              [value]="adminLookupInput()"
+              (input)="adminLookupInput.set($any($event.target).value)"
               name="adminAuthorLookup"
               [placeholder]="'analytics.inspectAuthorPlaceholder' | translate"
               class="pl-8 pr-3 py-1.5 rounded-xl glass-input text-xs text-white placeholder-slate-400 w-44 sm:w-56 focus:outline-none focus:ring-2 focus:ring-sky-500"
@@ -188,17 +182,19 @@ import {
     </div>
   `
 })
-export class AnalyticsPageComponent implements OnInit, OnDestroy {
+export class AnalyticsPageComponent {
   readonly packageService = inject(PackageService);
   readonly authService = inject(AuthService);
-  private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
-  readonly routeUsername = signal<string>('');
-  readonly selectedPackageName = signal<string>('');
-  adminLookupInput = '';
+  readonly username = input<string>('');
+  readonly packageName = input<string>('');
 
-  private routeSub: Subscription | null = null;
+  readonly routeUsername = computed<string>(() => (this.username() || '').trim());
+  readonly selectedPackageName = linkedSignal<string>(() => (this.packageName() || '').trim());
+  readonly adminLookupInput = linkedSignal<string>(() =>
+    (this.username() || this.authService.currentUser()?.username || '').trim()
+  );
 
   readonly effectiveUsername = computed<string>(() => {
     const fromRoute = this.routeUsername().trim();
@@ -246,20 +242,6 @@ export class AnalyticsPageComponent implements OnInit, OnDestroy {
     return Boolean(target.length > 0 || this.selectedPackage());
   });
 
-  ngOnInit(): void {
-    this.routeSub = this.route.paramMap.subscribe(params => {
-      const u = (params.get('username') || '').trim();
-      const p = (params.get('packageName') || '').trim();
-      this.routeUsername.set(u);
-      this.selectedPackageName.set(p);
-      this.adminLookupInput = u || this.authService.currentUser()?.username || '';
-    });
-  }
-
-  ngOnDestroy(): void {
-    this.routeSub?.unsubscribe();
-  }
-
   goBack(): void {
     this.packageService.closeAnalyticsPage();
   }
@@ -288,7 +270,7 @@ export class AnalyticsPageComponent implements OnInit, OnDestroy {
   }
 
   applyAdminAuthorLookup(): void {
-    const clean = (this.adminLookupInput || '').trim().replace(/^@/, '');
+    const clean = (this.adminLookupInput() || '').trim().replace(/^@/, '');
     if (!clean) return;
     this.selectedPackageName.set('');
     this.router.navigate(['/analytics', clean]);

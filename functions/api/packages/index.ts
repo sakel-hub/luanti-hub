@@ -3198,7 +3198,7 @@ export async function onRequestGet(context: {
         }
       }
     };
-    const byDownloadsDesc = [...merged].sort(
+    const byDownloadsDesc = merged.toSorted(
       (a, b) =>
         (Number(b.downloads) || 0) * computeDependencyPrioritizationMultiplier(b) -
         (Number(a.downloads) || 0) * computeDependencyPrioritizationMultiplier(a)

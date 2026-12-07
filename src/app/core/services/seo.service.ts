@@ -2,6 +2,8 @@ import { Injectable, inject } from '@angular/core';
 import { Title, Meta } from '@angular/platform-browser';
 import { DOCUMENT } from '@angular/common';
 import { LuantiPackage, PublicAuthorProfile } from '../models/package.model';
+import { resolveCanonicalAuthorIdentity } from '../domain/author-identity.domain';
+import { serializeSafeJsonLd } from '../domain/safe-json.domain';
 
 @Injectable({
   providedIn: 'root'
@@ -29,6 +31,8 @@ export class SeoService {
     '/submit',
     '/legal'
   ]);
+  private readonly defaultRobots =
+    'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1';
   private cachedHomeFaqJsonLd: string | null = null;
 
   private resolveAuthorIdentity(rawAuthor: string, explicitDisplayName?: string | null): {
@@ -36,22 +40,11 @@ export class SeoService {
     canonicalSlug: string;
     isSakel: boolean;
   } {
-    const trimmed = String(rawAuthor || '').trim();
-    const base = trimmed.replace(/[-_](?:hub|git|dev|lab|mods?)$/i, '');
-    if (base.toLowerCase() === 'sakel') {
-      return {
-        displayName: 'SaKeL',
-        canonicalSlug: 'SaKeL',
-        isSakel: true
-      };
-    }
-    const cleanDisplay = String(explicitDisplayName || '').trim();
-    const displayName = cleanDisplay || base || trimmed;
-    const canonicalSlug = !/\s/.test(displayName) ? displayName : trimmed;
+    const resolved = resolveCanonicalAuthorIdentity(rawAuthor, explicitDisplayName);
     return {
-      displayName,
-      canonicalSlug,
-      isSakel: false
+      displayName: resolved.displayName,
+      canonicalSlug: resolved.canonicalSlug,
+      isSakel: resolved.isSakel
     };
   }
 
@@ -85,6 +78,7 @@ export class SeoService {
     const keywords = keywordTokens.join(', ');
 
     this.title.setTitle(pageTitle);
+    this.meta.updateTag({ name: 'robots', content: this.defaultRobots });
     this.meta.updateTag({ name: 'description', content: pageDesc });
     this.meta.updateTag({ name: 'keywords', content: keywords });
     this.meta.updateTag({ property: 'og:title', content: pageTitle });
@@ -130,6 +124,7 @@ export class SeoService {
     ).join(', ');
 
     this.title.setTitle(pageTitle);
+    this.meta.updateTag({ name: 'robots', content: this.defaultRobots });
     this.meta.updateTag({ name: 'description', content: pageDesc });
     this.meta.updateTag({ name: 'keywords', content: keywords });
     this.meta.updateTag({ property: 'og:title', content: pageTitle });
@@ -156,6 +151,12 @@ export class SeoService {
         ? `${baseCanonicalUrl}?lang=${nonEnQueryLocale}`
         : baseCanonicalUrl;
     this.title.setTitle(fullTitle);
+    const isPrivateSection =
+      normalizedPath === '/profile' || normalizedPath.startsWith('/analytics');
+    this.meta.updateTag({
+      name: 'robots',
+      content: isPrivateSection ? 'noindex, nofollow' : this.defaultRobots
+    });
     this.meta.updateTag({ name: 'description', content: routeDesc });
     this.meta.updateTag({ property: 'og:title', content: fullTitle });
     this.meta.updateTag({ property: 'og:description', content: routeDesc });
@@ -184,6 +185,7 @@ export class SeoService {
     const nonEnQueryLocale = this.getActiveNonEnQueryLocale();
     const canonicalUrl = nonEnQueryLocale ? `${baseHomeUrl}?lang=${nonEnQueryLocale}` : baseHomeUrl;
     this.title.setTitle(this.defaultTitle);
+    this.meta.updateTag({ name: 'robots', content: this.defaultRobots });
     this.meta.updateTag({ name: 'description', content: this.defaultDesc });
     this.meta.updateTag({ property: 'og:title', content: this.defaultTitle });
     this.meta.updateTag({ property: 'og:description', content: this.defaultDesc });
@@ -324,7 +326,7 @@ export class SeoService {
       ]
     };
 
-    scriptEl.textContent = JSON.stringify({
+    scriptEl.textContent = serializeSafeJsonLd({
       '@context': 'https://schema.org',
       '@graph': [softwareAppSchema, breadcrumbSchema]
     });
@@ -441,7 +443,7 @@ export class SeoService {
       ]
     };
 
-    scriptEl.textContent = JSON.stringify({
+    scriptEl.textContent = serializeSafeJsonLd({
       '@context': 'https://schema.org',
       '@graph': [profilePageSchema, itemListSchema, breadcrumbSchema]
     });
@@ -480,7 +482,7 @@ export class SeoService {
         ]
       }
     };
-    scriptEl.textContent = JSON.stringify(schema);
+    scriptEl.textContent = serializeSafeJsonLd(schema);
   }
 
   private getActiveNonEnQueryLocale(): string | null {

@@ -1,4 +1,4 @@
-import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, computed, input } from '@angular/core';
 import {
   LucideTrophy,
   LucideGamepad2,
@@ -73,7 +73,6 @@ export const THEME_ICON_COLORS: Readonly<Record<ThemeIconName, string>> = {
 
 @Component({
   selector: 'app-theme-icon',
-  standalone: true,
   imports: [
     LucideTrophy,
     LucideGamepad2,
@@ -97,65 +96,65 @@ export const THEME_ICON_COLORS: Readonly<Record<ThemeIconName, string>> = {
     class: 'inline-flex items-center justify-center flex-shrink-0'
   },
   template: `
-    @switch (name) {
+    @switch (name()) {
       @case ('trophy') {
-        <svg lucideTrophy [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideTrophy [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('gamepad') {
-        <svg lucideGamepad2 [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideGamepad2 [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('sparkles') {
-        <svg lucideSparkles [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideSparkles [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('flame') {
-        <svg lucideFlame [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideFlame [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('star') {
-        <svg lucideStar [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideStar [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('rocket') {
-        <svg lucideRocket [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideRocket [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('git') {
-        <svg lucideGitBranch [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideGitBranch [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('zap') {
-        <svg lucideZap [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideZap [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('cpu') {
-        <svg lucideCpu [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideCpu [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('palette') {
-        <svg lucidePalette [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucidePalette [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('tag') {
-        <svg lucideTag [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideTag [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('pin') {
-        <svg lucidePin [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucidePin [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('globe') {
-        <svg lucideGlobe [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideGlobe [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('lightbulb') {
-        <svg lucideLightbulb [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideLightbulb [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('thumbs-up') {
-        <svg lucideThumbsUp [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideThumbsUp [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
       @case ('thumbs-down') {
-        <svg lucideThumbsDown [class]="resolvedClasses" aria-hidden="true"></svg>
+        <svg lucideThumbsDown [class]="resolvedClasses()" aria-hidden="true"></svg>
       }
     }
   `
 })
 export class ThemeIconComponent {
-  @Input({ required: true }) name: ThemeIconName = 'trophy';
-  @Input() sizeClass = 'w-4 h-4';
-  @Input() useThemeColor = true;
+  readonly name = input.required<ThemeIconName>();
+  readonly sizeClass = input('w-4 h-4');
+  readonly useThemeColor = input(true);
 
-  get resolvedClasses(): string {
-    const color = this.useThemeColor ? (THEME_ICON_COLORS[this.name] ?? 'text-sky-400') : '';
-    return `${this.sizeClass} ${color} flex-shrink-0`.trim();
-  }
+  protected readonly resolvedClasses = computed(() => {
+    const color = this.useThemeColor() ? (THEME_ICON_COLORS[this.name()] ?? 'text-sky-400') : '';
+    return `${this.sizeClass()} ${color} flex-shrink-0`.trim();
+  });
 }

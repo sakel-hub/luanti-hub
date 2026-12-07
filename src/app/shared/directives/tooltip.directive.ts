@@ -11,8 +11,7 @@ import { TranslationService } from '../../core/i18n/translation.service';
 import { TranslationKey } from '../../core/i18n/translation.types';
 
 @Directive({
-  selector: '[appTooltip]',
-  standalone: true
+  selector: '[appTooltip]'
 })
 export class TooltipDirective implements OnInit, OnDestroy {
   private readonly el = inject(ElementRef, { optional: true });

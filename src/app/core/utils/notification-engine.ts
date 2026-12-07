@@ -86,7 +86,7 @@ export interface EvaluatedNotificationSpec {
 export const NOTIFICATION_MAX_EVENT_AGE_MS = 12 * 3600 * 1000; // 12 hours max age for event notifications
 export const NOTIFICATION_PACKAGE_COOLDOWN_MS = 12 * 3600 * 1000; // 12 hours per-package update cooldown
 export const NOTIFICATION_BASELINE_SKEW_GRACE_MS = 15 * 60 * 1000; // 15 minutes grace for clock skew on newly seeded baselines
-export const MIN_SW_BOOT_FETCH_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes minimum interval between SW boot catalog fetches
+const MIN_SW_BOOT_FETCH_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes minimum interval between SW boot catalog fetches
 export const APP_UPDATE_NOTIFICATION_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes cooldown between app update OS notifications
 
 /**
@@ -201,7 +201,7 @@ export function buildAppUpdateRelatedTags(
   return Array.from(tags);
 }
 
-export function normalizeReleaseStampPart(rawRel: any): string {
+function normalizeReleaseStampPart(rawRel: any): string {
   const trimmed = String(rawRel ?? '').trim();
   if (!trimmed || trimmed === '0') return '';
   const num = Number(trimmed);
@@ -212,7 +212,7 @@ export function normalizeReleaseStampPart(rawRel: any): string {
   return trimmed;
 }
 
-export function normalizeCommitShaPart(rawSha: any): string {
+function normalizeCommitShaPart(rawSha: any): string {
   const trimmed = String(rawSha ?? '').trim();
   if (!trimmed || trimmed === 'HEAD' || trimmed === 'latest') return '';
   return trimmed;

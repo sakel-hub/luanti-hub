@@ -148,7 +148,7 @@ export function resetJam2026ClientCacheForTests(): void {
   cachedJam2026RepoKeys.clear();
 }
 
-export function getJam2026TagsForRepoUrl(repoUrl?: string | null): string[] {
+function getJam2026TagsForRepoUrl(repoUrl?: string | null): string[] {
   const rk = normalizeRepoComparisonKey(repoUrl || undefined);
   if (!rk || !cachedJam2026RepoKeys.has(rk)) return [];
   return ['jam_game_2026', 'gamejam'];

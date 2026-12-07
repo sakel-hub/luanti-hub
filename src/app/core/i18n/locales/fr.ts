@@ -33,7 +33,10 @@ export const fr: TranslationDictionary = {
     reportIssue: 'Signaler un bug / Retour',
     reportIssueTooltip: 'Signaler des bugs ou suggérer des fonctionnalités sur GitHub',
     reload: 'Recharger',
-    clearCacheConfirm: 'Vider le cache, désinstaller les service workers et recharger LuantiHub ?'
+    clearCacheConfirm: 'Vider le cache, désinstaller les service workers et recharger LuantiHub ?',
+    navigateBack: 'Précédent',
+    navigateForward: 'Suivant',
+    clearSearch: 'Effacer la recherche'
   },
   hero: {
     featuredBadge: '#1 Paquet en Vedette',
@@ -85,7 +88,9 @@ export const fr: TranslationDictionary = {
     promoCuratedTitle: 'Projecteur Communautaire & Sélection',
     promoCuratedSubtitle: 'Paquets sélectionnés et temps forts de la communauté sur LuantiHub.',
     promoEmptyTitle: 'Ouverture des Participations Bientôt',
-    promoEmptyDesc: 'Les nouveaux paquets de cet événement apparaîtront ici automatiquement dès leur publication sur ContentDB ou LuantiHub.'
+    promoEmptyDesc: 'Les nouveaux paquets de cet événement apparaîtront ici automatiquement dès leur publication sur ContentDB ou LuantiHub.',
+    recommendedFavorites: 'Recommandés selon vos favoris',
+    infoRecommendedFavorites: 'Recommandations personnalisées basées sur vos favoris LuantiHub, vos tags partagés, dépendances et jeux compatibles.'
   },
   catalog: {
     resultsFor: 'Résultats pour « {query} »',
@@ -108,7 +113,13 @@ export const fr: TranslationDictionary = {
     allTags: 'Tous les tags',
     moreTags: '+{count} autres tags',
     lessTags: 'Voir moins',
-    emptyGitDesc: 'Parcourez les paquets communautaires publiés directement depuis Codeberg, MeseHub, GitLab et GitHub, ou soumettez le vôtre.'
+    emptyGitDesc: 'Parcourez les paquets communautaires publiés directement depuis Codeberg, MeseHub, GitLab et GitHub, ou soumettez le vôtre.',
+    hideWipLabel: 'Masquer WIP/Obsolètes',
+    hideWipTooltip: 'Masquer les paquets en cours (WIP) et obsolètes',
+    safeFilterLabel: 'Filtre sûr',
+    safeFilterTooltip: 'Masquer les paquets contenant des avertissements pour adultes',
+    gameLabel: 'Jeu :',
+    allGames: 'Tous les jeux'
   },
   card: {
     downloads: 'téléchargements',
@@ -413,7 +424,9 @@ export const fr: TranslationDictionary = {
     pkgSyncingBadge: 'Vérification Git...',
     pkgSyncedBadge: 'Git vérifié & lié',
     pkgSyncFailedBadge: 'Dépôt Git inaccessible (404) — voir Mes Signalements',
-    syncGitSuccessToast: 'Vos dépôts Git ont été vérifiés et liés !'
+    syncGitSuccessToast: 'Vos dépôts Git ont été vérifiés et liés !',
+    editTagsTooltip: 'Modifier les tags',
+    delistPackageTooltip: 'Retirer ou supprimer le paquet'
   },
   setup: {
     title: 'Utiliser LuantiHub en Jeu',

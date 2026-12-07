@@ -1,20 +1,18 @@
 import {
   Component,
   ChangeDetectionStrategy,
-  Input,
-  Output,
-  EventEmitter,
-  OnChanges,
-  SimpleChanges,
   OnDestroy,
   ElementRef,
-  ViewChild,
   AfterViewInit,
   inject,
   signal,
-  computed
+  computed,
+  input,
+  output,
+  viewChild,
+  effect
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { DecimalPipe } from '@angular/common';
 import {
   Chart,
   LineController,
@@ -38,6 +36,7 @@ import {
 } from '../../core/models/package.model';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { TranslationService } from '../../core/i18n/translation.service';
+import { TooltipDirective } from '../directives/tooltip.directive';
 import { FrostedPreloaderComponent } from './frosted-preloader.component';
 import {
   LucideDownload,
@@ -111,11 +110,11 @@ const PACKAGE_PALETTE: Array<{ border: string; bg: string }> = [
 
 @Component({
   selector: 'app-download-analytics-chart',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
+    DecimalPipe,
     TranslatePipe,
+    TooltipDirective,
     FrostedPreloaderComponent,
     LucideDownload,
     LucideTrendingUp,
@@ -217,7 +216,7 @@ const PACKAGE_PALETTE: Array<{ border: string; bg: string }> = [
             <span>{{ 'analytics.exportCsv' | translate }}</span>
           </button>
 
-          @if (showExpandButton) {
+          @if (showExpandButton()) {
             <button
               type="button"
               (click)="openFullAnalyticsPage()"
@@ -397,7 +396,8 @@ const PACKAGE_PALETTE: Array<{ border: string; bg: string }> = [
                 <div
                   [style.width.%]="rb.percent"
                   [style.backgroundColor]="rb.color"
-                  [title]="(rb.labelKey | translate) + ': ' + rb.count + ' (' + rb.percent + '%)'"
+                  [appTooltip]="(rb.labelKey | translate) + ': ' + rb.count + ' (' + rb.percent + '%)'"
+                  [appTooltipTap]="true"
                   class="h-full transition-all duration-300">
                 </div>
               }
@@ -484,13 +484,13 @@ const PACKAGE_PALETTE: Array<{ border: string; bg: string }> = [
     </div>
   `
 })
-export class DownloadAnalyticsChartComponent implements OnChanges, AfterViewInit, OnDestroy {
-  @Input() package?: LuantiPackage | null;
-  @Input() authorUsername?: string | null;
-  @Input() showExpandButton = false;
-  @Output() selectPackage = new EventEmitter<{ author: string; name: string }>();
+export class DownloadAnalyticsChartComponent implements AfterViewInit, OnDestroy {
+  readonly package = input<LuantiPackage | null | undefined>(undefined);
+  readonly authorUsername = input<string | null | undefined>(undefined);
+  readonly showExpandButton = input(false);
+  readonly selectPackage = output<{ author: string; name: string }>();
 
-  @ViewChild('chartCanvas') chartCanvasRef?: ElementRef<HTMLCanvasElement>;
+  readonly chartCanvasRef = viewChild<ElementRef<HTMLCanvasElement>>('chartCanvas');
 
   private readonly packageService = inject(PackageService);
   private readonly translationService = inject(TranslationService);
@@ -615,10 +615,12 @@ export class DownloadAnalyticsChartComponent implements OnChanges, AfterViewInit
     if (mode === 'source') {
       const hasContentDbTelemetry =
         Array.isArray(data.source_contentdb) && data.source_contentdb.some((v) => Number(v) > 0);
+      const pkg = this.package();
+      const authorName = this.authorUsername();
       const isPureGitSinglePackage =
-        Boolean(this.package) &&
-        !this.authorUsername &&
-        !hasComplementaryContentDbSource(this.package) &&
+        Boolean(pkg) &&
+        !authorName &&
+        !hasComplementaryContentDbSource(pkg) &&
         !hasContentDbTelemetry;
       const series: ChartSeriesDef[] = [
         {
@@ -702,11 +704,15 @@ export class DownloadAnalyticsChartComponent implements OnChanges, AfterViewInit
     };
   });
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes['package'] || changes['authorUsername']) {
-      this.loadStats(false);
+  private readonly _syncStatsEffect = effect(() => {
+    const pkg = this.package();
+    const authorUser = (this.authorUsername() || '').trim();
+    if (pkg || authorUser) {
+      queueMicrotask(() => {
+        void this.loadStats(false);
+      });
     }
-  }
+  });
 
   ngAfterViewInit(): void {
     this.viewReady = true;
@@ -760,8 +766,8 @@ export class DownloadAnalyticsChartComponent implements OnChanges, AfterViewInit
 
   async loadStats(forceRefresh = false): Promise<void> {
     const reqId = ++this.requestSeq;
-    const pkg = this.package;
-    const authorUser = (this.authorUsername || '').trim();
+    const pkg = this.package();
+    const authorUser = (this.authorUsername() || '').trim();
     const days = this.selectedDays();
 
     if (!pkg && !authorUser) return;
@@ -790,10 +796,12 @@ export class DownloadAnalyticsChartComponent implements OnChanges, AfterViewInit
   }
 
   openFullAnalyticsPage(): void {
-    if (this.package) {
-      this.packageService.openAnalyticsPage(this.package.author, this.package.name);
-    } else if (this.authorUsername) {
-      this.packageService.openAnalyticsPage(this.authorUsername);
+    const pkg = this.package();
+    const author = this.authorUsername();
+    if (pkg) {
+      this.packageService.openAnalyticsPage(pkg.author, pkg.name);
+    } else if (author) {
+      this.packageService.openAnalyticsPage(author);
     }
   }
 
@@ -862,7 +870,7 @@ export class DownloadAnalyticsChartComponent implements OnChanges, AfterViewInit
 
   private renderOrUpdateChart(): void {
     if (!this.viewReady) return;
-    const canvas = this.chartCanvasRef?.nativeElement;
+    const canvas = this.chartCanvasRef()?.nativeElement;
     const data = this.statsData();
     if (!canvas || !data) return;
 

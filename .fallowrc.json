@@ -1,0 +1,88 @@
+{
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "entry": [
+    "src/main.ts",
+    "functions/**/*.ts",
+    "scripts/*.mjs"
+  ],
+  "dynamicallyLoaded": [
+    "public/custom-sw.js",
+    "src/app/core/i18n/locales/*.ts"
+  ],
+  "ignoreDependencies": [
+    "@tailwindcss/postcss",
+    "postcss",
+    "lighthouse-mcp"
+  ],
+  "ignoreBinaries": [
+    "fallow"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "rules": {
+    "circular-dependencies": "error",
+    "boundary-violation": "error",
+    "unused-files": "error",
+    "unused-dependencies": "error",
+    "unused-dev-dependencies": "error",
+    "unused-exports": "error",
+    "unused-types": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["functions/**/*.ts", "**/*.spec.ts", "scripts/*.mjs"],
+      "rules": {
+        "unused-exports": "off",
+        "unused-types": "off"
+      }
+    },
+    {
+      "files": ["src/styles.scss"],
+      "rules": {
+        "unresolved-imports": "off"
+      }
+    }
+  ],
+  "duplicates": {
+    "mode": "mild",
+    "minTokens": 50,
+    "minLines": 6,
+    "ignore": [
+      "public/custom-sw.js",
+      "src/app/core/i18n/locales/*.ts"
+    ]
+  },
+  "boundaries": {
+    "zones": [
+      { "name": "tests", "patterns": ["src/**/*.spec.ts"] },
+      {
+        "name": "domain",
+        "patterns": [
+          "src/app/core/domain/**",
+          "src/app/core/models/**",
+          "src/app/core/config/**"
+        ]
+      },
+      {
+        "name": "core",
+        "patterns": [
+          "src/app/core/services/**",
+          "src/app/core/i18n/**",
+          "src/app/core/utils/**"
+        ]
+      },
+      { "name": "shared", "patterns": ["src/app/shared/**"] },
+      { "name": "features", "patterns": ["src/app/features/**"] },
+      { "name": "app", "patterns": ["src/app/app.ts", "src/app/app.config.ts", "src/app/app.routes.ts"] },
+      { "name": "functions", "patterns": ["functions/**"] }
+    ],
+    "rules": [
+      { "from": "tests", "allow": ["tests", "domain", "core", "shared", "features", "app", "functions"] },
+      { "from": "domain", "allow": ["domain"] },
+      { "from": "core", "allow": ["domain", "core"] },
+      { "from": "shared", "allow": ["domain", "core", "shared"] },
+      { "from": "features", "allow": ["domain", "core", "shared", "features"] },
+      { "from": "app", "allow": ["domain", "core", "shared", "features", "app"] },
+      { "from": "functions", "allow": ["domain", "functions"] }
+    ]
+  }
+}

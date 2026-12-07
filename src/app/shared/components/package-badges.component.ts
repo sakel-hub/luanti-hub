@@ -1,5 +1,4 @@
-import { Component, ChangeDetectionStrategy, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, ChangeDetectionStrategy, computed, input } from '@angular/core';
 import { LuantiPackage, hasComplementaryContentDbSource } from '../../core/models/package.model';
 import { isGitProviderId } from '../../core/config/git-providers.config';
 import { hasOrganicCodeTag } from '../../core/config/package-utils.config';
@@ -9,11 +8,9 @@ import { LucideGitBranch, LucideGlobe, LucideLeaf } from '@lucide/angular';
 
 @Component({
   selector: 'app-package-badges',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [':host { display: block; }'],
+  host: { class: 'block' },
   imports: [
-    CommonModule,
     TooltipDirective,
     TranslatePipe,
     LucideGitBranch,
@@ -21,37 +18,37 @@ import { LucideGitBranch, LucideGlobe, LucideLeaf } from '@lucide/angular';
     LucideLeaf
   ],
   template: `
-    <div [class]="compact ? 'inline-flex items-center gap-1 flex-wrap' : 'flex items-center gap-1.5 flex-wrap'">
+    <div [class]="compact() ? 'inline-flex items-center gap-1 flex-wrap' : 'flex items-center gap-1.5 flex-wrap'">
       <!-- Optional Top 10 Rank Badge -->
-      @if (top10Label) {
+      @if (top10Label()) {
         <span
           data-testid="top10-badge"
           (click)="$event.stopPropagation()"
           [appTooltip]="'card.top10BadgeTooltip' | translate"
           [appTooltipTap]="true"
           [class]="badgePillClass('glass-badge-rose font-black uppercase tracking-wider')">
-          {{ top10Label }}
+          {{ top10Label() }}
         </span>
       }
 
       <!-- Category Type Badge (MOD / GAME / TXP) -->
-      @if (showType) {
+      @if (showType()) {
         <span
           data-testid="type-badge"
           (click)="$event.stopPropagation()"
-          [appTooltip]="typeTooltipKey | translate"
+          [appTooltip]="typeTooltipKey() | translate"
           [appTooltipTap]="true"
-          [class]="badgePillClass(typeBadgeClass + ' font-black uppercase tracking-wider')">
-          {{ package.type }}
+          [class]="badgePillClass(typeBadgeClass() + ' font-black uppercase tracking-wider')">
+          {{ package().type }}
         </span>
       }
 
       <!-- Decentralized Git Source Badge (Primary LuantiHub Source) -->
-      @if (showGit && isGitSource) {
+      @if (showGit() && isGitSource()) {
         <span
           data-testid="git-badge"
           (click)="$event.stopPropagation()"
-          [appTooltip]="showGitTooltip ? ('card.gitSourceTooltip' | translate) : ''"
+          [appTooltip]="showGitTooltip() ? ('card.gitSourceTooltip' | translate) : ''"
           [appTooltipTap]="true"
           [class]="badgePillClass('glass-badge-amber font-bold')">
           <svg lucideGitBranch [class]="iconClass('text-amber-300')"></svg>
@@ -60,7 +57,7 @@ import { LucideGitBranch, LucideGlobe, LucideLeaf } from '@lucide/angular';
       }
 
       <!-- Complementary ContentDB Source Badge -->
-      @if (showOfficial && isOfficialSource) {
+      @if (showOfficial() && isOfficialSource()) {
         <span
           data-testid="contentdb-badge"
           (click)="$event.stopPropagation()"
@@ -73,7 +70,7 @@ import { LucideGitBranch, LucideGlobe, LucideLeaf } from '@lucide/angular';
       }
 
       <!-- 100% Organic Code Badge (LuantiHub Custom Badge Tag) -->
-      @if (isOrganicCode) {
+      @if (isOrganicCode()) {
         <span
           data-testid="organic-code-badge"
           (click)="$event.stopPropagation()"
@@ -86,7 +83,7 @@ import { LucideGitBranch, LucideGlobe, LucideLeaf } from '@lucide/angular';
       }
 
       <!-- Featured Badge (Detail Modal) -->
-      @if (showFeatured && package.featured) {
+      @if (showFeatured() && package().featured) {
         <span
           data-testid="featured-badge"
           (click)="$event.stopPropagation()"
@@ -102,56 +99,47 @@ import { LucideGitBranch, LucideGlobe, LucideLeaf } from '@lucide/angular';
   `
 })
 export class PackageBadgesComponent {
-  @Input({ required: true }) package!: LuantiPackage;
-  @Input() showType = true;
-  @Input() showFeatured = false;
-  @Input() showGitTooltip = true;
-  @Input() showOfficial = true;
-  @Input() showGit = true;
-  @Input() top10Label = '';
-  @Input() compact = false;
+  readonly package = input.required<LuantiPackage>();
+  readonly showType = input(true);
+  readonly showFeatured = input(false);
+  readonly showGitTooltip = input(true);
+  readonly showOfficial = input(true);
+  readonly showGit = input(true);
+  readonly top10Label = input('');
+  readonly compact = input(false);
 
-  badgePillClass(variantClasses: string): string {
-    return `glass-badge ${variantClasses} cursor-default select-none${this.compact ? ' glass-badge-compact' : ''}`;
+  protected badgePillClass(variantClasses: string): string {
+    return `glass-badge ${variantClasses} cursor-default select-none${this.compact() ? ' glass-badge-compact' : ''}`;
   }
 
-  iconClass(colorClass: string): string {
-    return `${this.compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} ${colorClass} flex-shrink-0`;
+  protected iconClass(colorClass: string): string {
+    return `${this.compact() ? 'w-2.5 h-2.5' : 'w-3 h-3'} ${colorClass} flex-shrink-0`;
   }
 
-  get typeBadgeClass(): string {
-    if (this.package?.type === 'game') {
-      return 'glass-badge-emerald';
-    }
-    if (this.package?.type === 'txp') {
-      return 'glass-badge-purple';
-    }
+  protected readonly typeBadgeClass = computed(() => {
+    const type = this.package()?.type;
+    if (type === 'game') return 'glass-badge-emerald';
+    if (type === 'txp') return 'glass-badge-purple';
     return 'glass-badge-sky';
-  }
+  });
 
-  get typeTooltipKey(): string {
-    if (this.package?.type === 'game') {
-      return 'card.typeGameTooltip';
-    }
-    if (this.package?.type === 'txp') {
-      return 'card.typeTxpTooltip';
-    }
+  protected readonly typeTooltipKey = computed(() => {
+    const type = this.package()?.type;
+    if (type === 'game') return 'card.typeGameTooltip';
+    if (type === 'txp') return 'card.typeTxpTooltip';
     return 'card.typeModTooltip';
-  }
+  });
 
-  get isOfficialSource(): boolean {
-    return hasComplementaryContentDbSource(this.package);
-  }
+  protected readonly isOfficialSource = computed(() => hasComplementaryContentDbSource(this.package()));
 
-  get isGitSource(): boolean {
+  protected readonly isGitSource = computed(() => {
+    const pkg = this.package();
     return Boolean(
-      this.package?.sources?.includes('git') ||
-      this.package?.source === 'git' ||
-      isGitProviderId(this.package?.provider)
+      pkg?.sources?.includes('git') ||
+      pkg?.source === 'git' ||
+      isGitProviderId(pkg?.provider)
     );
-  }
+  });
 
-  get isOrganicCode(): boolean {
-    return hasOrganicCodeTag(this.package);
-  }
+  protected readonly isOrganicCode = computed(() => hasOrganicCodeTag(this.package()));
 }

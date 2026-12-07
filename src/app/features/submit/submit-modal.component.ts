@@ -1,13 +1,14 @@
 import { Component, OnDestroy, inject, signal, computed } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { UpperCasePipe } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { FormField, FormRoot, form, required } from '@angular/forms/signals';
 import { ActivatedRoute } from '@angular/router';
 import { PackageService } from '../../core/services/package.service';
 import { AuthService } from '../../core/services/auth.service';
 import { GitAuditReport, GitProvider } from '../../core/models/package.model';
 import { detectGitProviderFromUrl, isAuthLoginGitProvider, GitProviderId } from '../../core/config/git-providers.config';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
+import { OverlayFocusDirective } from '../../shared/directives/overlay-focus.directive';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import {
   LucidePlus,
@@ -28,8 +29,10 @@ import {
   selector: 'app-submit-modal',
   imports: [
     UpperCasePipe,
-    FormsModule,
+    FormField,
+    FormRoot,
     TooltipDirective,
+    OverlayFocusDirective,
     TranslatePipe,
     LucidePlus,
     LucideX,
@@ -53,8 +56,9 @@ import {
       class="z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto luanti-modal-backdrop">
 
       <div
+        appOverlayFocus
         (click)="$event.stopPropagation()"
-        class="w-full max-w-2xl max-h-[92vh] overflow-y-auto glass-modal rounded-3xl p-5 sm:p-7 space-y-5 luanti-dialog-panel my-auto">
+        class="w-full max-w-2xl max-h-[92vh] overflow-y-auto glass-modal rounded-3xl p-5 sm:p-7 space-y-5 luanti-dialog-panel my-auto focus:outline-none">
 
         <!-- Header -->
         <div class="flex items-center justify-between border-b border-white/10 pb-4">
@@ -105,7 +109,7 @@ import {
         }
 
         <!-- Form Body -->
-        <form (ngSubmit)="onPublish()" class="space-y-4">
+        <form [formRoot]="submitForm" (submit)="$event.preventDefault(); onPublish()" class="space-y-4">
 
           <!-- Git URL Input + Run Audit Button -->
           <div class="space-y-1.5">
@@ -130,10 +134,8 @@ import {
               <input
                 id="git-url"
                 type="url"
-                [(ngModel)]="repoUrl"
-                (ngModelChange)="onUrlChange()"
-                name="repoUrl"
-                required
+                [formField]="submitForm.repoUrl"
+                (input)="onUrlChange()"
                 [placeholder]="'submit.repoUrlPlaceholder' | translate"
                 [appTooltip]="'submit.repoUrlTooltip' | translate"
                 class="flex-1 glass-input rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none font-mono transition"
@@ -330,8 +332,7 @@ import {
                   <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                     <input
                       type="text"
-                      [(ngModel)]="verifyUsername"
-                      name="verifyUsername"
+                      [formField]="submitForm.verifyUsername"
                       [placeholder]="target.owner"
                       [appTooltip]="target.provider + ' (' + target.owner + ')'"
                       autocomplete="username"
@@ -339,8 +340,7 @@ import {
                     />
                     <input
                       type="password"
-                      [(ngModel)]="verifyToken"
-                      name="verifyToken"
+                      [formField]="submitForm.verifyToken"
                       [placeholder]="'auth.tokenPlaceholder' | translate"
                       [appTooltip]="'auth.tokenSecurityTooltip' | translate"
                       autocomplete="off"
@@ -448,9 +448,7 @@ import {
             <label class="flex items-start gap-2.5 cursor-pointer text-slate-300">
               <input
                 type="checkbox"
-                [(ngModel)]="warrantyOwnership"
-                name="warrantyOwnership"
-                required
+                [formField]="submitForm.warrantyOwnership"
                 class="mt-0.5 rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-sky-500 cursor-pointer"
               />
               <span>{{ 'submit.warrantyOwnership' | translate }}</span>
@@ -459,9 +457,7 @@ import {
             <label class="flex items-start gap-2.5 cursor-pointer text-slate-300">
               <input
                 type="checkbox"
-                [(ngModel)]="warrantyAssets"
-                name="warrantyAssets"
-                required
+                [formField]="submitForm.warrantyAssets"
                 class="mt-0.5 rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-sky-500 cursor-pointer"
               />
               <span>{{ 'submit.warrantyLicense' | translate }}</span>
@@ -470,9 +466,7 @@ import {
             <label class="flex items-start gap-2.5 cursor-pointer text-slate-300">
               <input
                 type="checkbox"
-                [(ngModel)]="warrantyTakedown"
-                name="warrantyTakedown"
-                required
+                [formField]="submitForm.warrantyTakedown"
                 class="mt-0.5 rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-sky-500 cursor-pointer"
               />
               <span>{{ 'submit.warrantyTakedown' | translate }}</span>
@@ -522,13 +516,59 @@ export class SubmitModalComponent {
   readonly authService = inject(AuthService);
   private readonly route = inject(ActivatedRoute, { optional: true });
 
-  repoUrl = '';
-  warrantyOwnership = false;
-  warrantyAssets = false;
-  warrantyTakedown = false;
+  readonly submitFormModel = signal({
+    repoUrl: '',
+    warrantyOwnership: false,
+    warrantyAssets: false,
+    warrantyTakedown: false,
+    verifyUsername: '',
+    verifyToken: ''
+  });
+  readonly submitForm = form(this.submitFormModel, path => {
+    required(path.repoUrl);
+  });
 
-  verifyUsername = '';
-  verifyToken = '';
+  get repoUrl(): string {
+    return this.submitFormModel().repoUrl;
+  }
+  set repoUrl(value: string) {
+    this.submitFormModel.update(m => ({ ...m, repoUrl: value }));
+  }
+
+  get warrantyOwnership(): boolean {
+    return this.submitFormModel().warrantyOwnership;
+  }
+  set warrantyOwnership(value: boolean) {
+    this.submitFormModel.update(m => ({ ...m, warrantyOwnership: value }));
+  }
+
+  get warrantyAssets(): boolean {
+    return this.submitFormModel().warrantyAssets;
+  }
+  set warrantyAssets(value: boolean) {
+    this.submitFormModel.update(m => ({ ...m, warrantyAssets: value }));
+  }
+
+  get warrantyTakedown(): boolean {
+    return this.submitFormModel().warrantyTakedown;
+  }
+  set warrantyTakedown(value: boolean) {
+    this.submitFormModel.update(m => ({ ...m, warrantyTakedown: value }));
+  }
+
+  get verifyUsername(): string {
+    return this.submitFormModel().verifyUsername;
+  }
+  set verifyUsername(value: string) {
+    this.submitFormModel.update(m => ({ ...m, verifyUsername: value }));
+  }
+
+  get verifyToken(): string {
+    return this.submitFormModel().verifyToken;
+  }
+  set verifyToken(value: string) {
+    this.submitFormModel.update(m => ({ ...m, verifyToken: value }));
+  }
   readonly isVerifyingOwner = signal(false);
   readonly verifyOwnerMessage = signal<string | null>(null);
   readonly verifyOwnerSuccess = signal(false);

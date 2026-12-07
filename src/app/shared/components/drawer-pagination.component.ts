@@ -1,5 +1,4 @@
-import { Component, ChangeDetectionStrategy, EventEmitter, Input, Output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, ChangeDetectionStrategy, input, output } from '@angular/core';
 import { LuantiPackage, SortOption } from '../../core/models/package.model';
 import { ORGANIC_CODE_TAG, hasOrganicCodeTag } from '../../core/config/package-utils.config';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
@@ -59,7 +58,7 @@ export function filterAndSortDrawerPackages(
     return true;
   });
 
-  return [...filtered].sort((a, b) => {
+  return filtered.toSorted((a, b) => {
     if (sort === 'score') {
       return (b.score || 0) - (a.score || 0) || (b.downloads || 0) - (a.downloads || 0);
     }
@@ -101,30 +100,29 @@ export function sliceDrawerPage<T>(
 
 @Component({
   selector: 'app-drawer-pagination',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [':host { display: block; }'],
-  imports: [CommonModule, TranslatePipe, LucideChevronLeft, LucideChevronRight],
+  host: { class: 'block' },
+  imports: [TranslatePipe, LucideChevronLeft, LucideChevronRight],
   template: `
-    @if (totalPages > 1) {
+    @if (totalPages() > 1) {
       <div class="pt-2 flex items-center justify-between gap-2 text-xs" data-testid="drawer-pagination-bar">
         <button
           type="button"
           (click)="onPrev()"
-          [disabled]="currentPage <= 1"
+          [disabled]="currentPage() <= 1"
           class="px-3 py-1.5 rounded-xl glass-btn text-slate-200 hover:text-white disabled:opacity-40 font-semibold flex items-center gap-1 transition cursor-pointer">
           <svg lucideChevronLeft class="w-3.5 h-3.5"></svg>
           <span>{{ 'profile.prevPage' | translate }}</span>
         </button>
 
         <span class="text-slate-400 font-mono text-[11px]">
-          {{ 'profile.pageLabel' | translate }} {{ currentPage }} / {{ totalPages }}@if (totalItems !== undefined) { ({{ totalItems }})}
+          {{ 'profile.pageLabel' | translate }} {{ currentPage() }} / {{ totalPages() }}@if (totalItems() !== undefined) { ({{ totalItems() }})}
         </span>
 
         <button
           type="button"
           (click)="onNext()"
-          [disabled]="currentPage >= totalPages"
+          [disabled]="currentPage() >= totalPages()"
           class="px-3 py-1.5 rounded-xl glass-btn text-slate-200 hover:text-white disabled:opacity-40 font-semibold flex items-center gap-1 transition cursor-pointer">
           <span>{{ 'profile.nextPage' | translate }}</span>
           <svg lucideChevronRight class="w-3.5 h-3.5"></svg>
@@ -134,20 +132,22 @@ export function sliceDrawerPage<T>(
   `
 })
 export class DrawerPaginationComponent {
-  @Input({ required: true }) currentPage = 1;
-  @Input({ required: true }) totalPages = 1;
-  @Input() totalItems?: number;
-  @Output() readonly pageChange = new EventEmitter<number>();
+  readonly currentPage = input.required<number>();
+  readonly totalPages = input.required<number>();
+  readonly totalItems = input<number | undefined>(undefined);
+  readonly pageChange = output<number>();
 
   onPrev(): void {
-    if (this.currentPage > 1) {
-      this.pageChange.emit(this.currentPage - 1);
+    const cur = this.currentPage();
+    if (cur > 1) {
+      this.pageChange.emit(cur - 1);
     }
   }
 
   onNext(): void {
-    if (this.currentPage < this.totalPages) {
-      this.pageChange.emit(this.currentPage + 1);
+    const cur = this.currentPage();
+    if (cur < this.totalPages()) {
+      this.pageChange.emit(cur + 1);
     }
   }
 }

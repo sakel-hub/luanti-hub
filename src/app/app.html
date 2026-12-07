@@ -8,10 +8,10 @@
   </a>
 
   <!-- Top Navigation Header -->
-  <app-header></app-header>
+  <app-header [inert]="anyOverlayOpen()"></app-header>
 
   <!-- Main Content Area with Routing -->
-  <main id="main-content" class="flex-1 w-full max-w-[100vw] overflow-x-clip pb-16 focus:outline-none" tabindex="-1">
+  <main id="main-content" [inert]="anyOverlayOpen()" class="flex-1 w-full max-w-[100vw] overflow-x-clip pb-16 focus:outline-none" tabindex="-1">
     <router-outlet></router-outlet>
   </main>
 
@@ -45,48 +45,48 @@
     (scrollToTop)="scrollToTopOfPage()">
   </app-back-to-top>
 
-  <!-- Modals & Drawers (With Unified Enter & Exit Motion + Code-Split Lazy Chunks via @defer) -->
-  @defer (when displayedPackage() !== null; prefetch on idle) {
-    @if (displayedPackage(); as pkg) {
+  <!-- Modals & Drawers (Angular v22 animate.leave Exit Motion + Code-Split Lazy Chunks via @defer) -->
+  @defer (when packageService.activePackage() !== null; prefetch on idle) {
+    @if (packageService.activePackage(); as pkg) {
       <app-package-detail-modal
         [package]="pkg"
-        [class.is-closing]="isClosingPackageModal()">
+        animate.leave="is-closing">
       </app-package-detail-modal>
     }
   }
 
-  @defer (when renderSubmitModal()) {
-    @if (renderSubmitModal()) {
-      <app-submit-modal [class.is-closing]="isClosingSubmitModal()"></app-submit-modal>
+  @defer (when packageService.isSubmitModalOpen()) {
+    @if (packageService.isSubmitModalOpen()) {
+      <app-submit-modal animate.leave="is-closing"></app-submit-modal>
     }
   }
 
-  @defer (when renderSetupModal()) {
-    @if (renderSetupModal()) {
-      <app-setup-guide-modal [class.is-closing]="isClosingSetupModal()"></app-setup-guide-modal>
+  @defer (when packageService.isSetupModalOpen()) {
+    @if (packageService.isSetupModalOpen()) {
+      <app-setup-guide-modal animate.leave="is-closing"></app-setup-guide-modal>
     }
   }
 
-  @defer (when renderAuthModal()) {
-    @if (renderAuthModal()) {
-      <app-auth-modal [class.is-closing]="isClosingAuthModal()"></app-auth-modal>
+  @defer (when authService.isAuthModalOpen()) {
+    @if (authService.isAuthModalOpen()) {
+      <app-auth-modal animate.leave="is-closing"></app-auth-modal>
     }
   }
 
-  @defer (when renderProfileDrawer()) {
-    @if (renderProfileDrawer()) {
-      <app-profile-drawer [class.is-closing]="isClosingProfileDrawer()"></app-profile-drawer>
+  @defer (when authService.isProfileDrawerOpen()) {
+    @if (authService.isProfileDrawerOpen()) {
+      <app-profile-drawer animate.leave="is-closing"></app-profile-drawer>
     }
   }
 
-  @defer (when renderAuthorDrawer()) {
-    @if (renderAuthorDrawer()) {
-      <app-author-drawer [class.is-closing]="isClosingAuthorDrawer()"></app-author-drawer>
+  @defer (when packageService.activeAuthorUsername() !== null && packageService.activeAuthorUsername() !== '') {
+    @if (packageService.activeAuthorUsername()) {
+      <app-author-drawer animate.leave="is-closing"></app-author-drawer>
     }
   }
 
   <!-- Global Frosted Glass Overlay Preloader for OAuth Handshake & Profile Hydration -->
-  @if (authService.isCompletingOAuth() || (authService.isProfileDrawerOpen() && !authService.currentUser() && authService.isLoading()) || (authService.isOAuthRedirecting() && !renderAuthModal())) {
+  @if (authService.isCompletingOAuth() || (authService.isProfileDrawerOpen() && !authService.currentUser() && authService.isLoading()) || (authService.isOAuthRedirecting() && !authService.isAuthModalOpen())) {
     <app-frosted-preloader
       variant="overlay"
       size="lg"
@@ -95,276 +95,31 @@
     </app-frosted-preloader>
   }
 
-  <!-- Widescreen 16:9 Cinema Video Theater Dialog (Enlarged from Hover Preview or Modal) -->
-  @if (displayedVideoTheater(); as theater) {
-    <div
-      (click)="packageService.closeVideoTheater()"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="video-theater-title"
-      [class.is-closing]="isClosingVideoTheater()"
-      class="z-[60] flex items-center justify-center p-3 sm:p-6 overflow-y-auto luanti-modal-backdrop">
-      <div
-        (click)="$event.stopPropagation()"
-        class="w-full max-w-5xl glass-modal rounded-3xl p-3 sm:p-5 space-y-3 sm:space-y-4 luanti-dialog-panel my-auto">
-
-        <!-- Sleek Frosted Header Bar: Package Context + Quick Actions + Close -->
-        <div class="flex items-center justify-between gap-3 flex-wrap px-1">
-          <div class="flex items-center gap-3 min-w-0">
-            <img
-              [src]="theater.pkg.banner || theater.pkg.thumbnail || 'logo.svg'"
-              [fallbackThumbnail]="theater.pkg.thumbnail || ''"
-              appImgFallback
-              [alt]="theater.pkg.title"
-              class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover bg-slate-900 border border-white/15 flex-shrink-0"
-            />
-            <div class="min-w-0">
-              <h2 id="video-theater-title" class="text-sm sm:text-base font-extrabold text-white truncate">
-                {{ theater.pkg.title }}
-              </h2>
-              <p class="text-[11px] text-slate-400 truncate">
-                {{ 'card.byAuthor' | translate }} <span class="text-sky-400 font-mono">&#64;{{ theater.pkg.author }}</span>
-              </p>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-2 ml-auto">
-            @if (!packageService.activePackage() || packageService.activePackage()?.id !== theater.pkg.id) {
-              <button
-                type="button"
-                (click)="packageService.openPackageFromVideoTheater()"
-                class="px-3 py-1.5 rounded-xl glass-btn text-slate-100 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
-                <svg lucideInfo class="w-3.5 h-3.5 text-sky-400"></svg>
-                <span class="hidden xs:inline">{{ 'card.viewPackageDetails' | translate }}</span>
-              </button>
-            }
-
-            <button
-              type="button"
-              (click)="packageService.downloadPackage(theater.pkg)"
-              class="px-3.5 py-1.5 rounded-xl glass-btn-primary text-white text-xs font-bold flex items-center gap-1.5 transition hover:scale-105 cursor-pointer">
-              <svg lucideDownload class="w-3.5 h-3.5"></svg>
-              <span>{{ 'card.downloadZip' | translate }}</span>
-              @if (theater.pkg.file_size) {
-                <span class="text-[10px] text-sky-100 hidden sm:inline">({{ theater.pkg.file_size }})</span>
-              }
-            </button>
-
-            <button
-              type="button"
-              (click)="packageService.closeVideoTheater()"
-              [attr.aria-label]="'modal.close' | translate"
-              class="p-2 rounded-xl glass-btn text-slate-200 hover:text-white flex items-center justify-center transition hover:scale-105 active:scale-95 cursor-pointer">
-              <svg lucideX class="w-4 h-4 sm:w-5 sm:h-5"></svg>
-            </button>
-          </div>
-        </div>
-
-        <!-- 16:9 Widescreen Cinema Stage -->
-        <div class="relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/10 shadow-2xl">
-          @if (packageService.isDirectVideoUrl(theater.pkg.video_url)) {
-            <video
-              [src]="theater.pkg.video_url"
-              [poster]="theater.pkg.video_thumbnail_url || theater.pkg.banner || theater.pkg.thumbnail"
-              (loadedmetadata)="onTheaterVideoLoadedMetadata($event, theater.startSeconds)"
-              preload="auto"
-              controls
-              autoplay
-              playsinline
-              class="w-full h-full object-contain bg-black">
-            </video>
-          } @else if (theaterSafeEmbedUrl(); as safeTheaterEmbed) {
-            <iframe
-              [src]="safeTheaterEmbed"
-              [title]="theater.pkg.title + ' video'"
-              sandbox="allow-scripts allow-same-origin allow-presentation"
-              referrerpolicy="strict-origin-when-cross-origin"
-              class="w-full h-full border-0 bg-black"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-              allowfullscreen>
-            </iframe>
-          }
-        </div>
-
-      </div>
-    </div>
+  <!-- Extracted Overlays Rendered Synchronously on Open for Deterministic Focus & Testability -->
+  @if (packageService.activeVideoTheater(); as theater) {
+    <app-video-theater-modal
+      [theater]="theater"
+      [safeEmbedUrl]="theaterSafeEmbedUrl()"
+      animate.leave="is-closing">
+    </app-video-theater-modal>
   }
 
-  <!-- Official Luanti Blog Article Reader Dialog (Matched to Package Detail Dialog Layout & Width) -->
-  @if (renderBlogArticleModal() && (packageService.activeBlogArticle() || displayedBlogArticle()); as blogPost) {
-    <div
-      (click)="packageService.closeBlogArticleModal()"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="blog-article-modal-title"
-      [class.is-closing]="isClosingBlogArticleModal()"
-      class="z-50 flex items-center justify-center p-0 sm:p-4 overflow-y-auto luanti-modal-backdrop">
-      <div
-        (click)="$event.stopPropagation()"
-        class="relative w-full max-w-5xl xl:max-w-[1120px] max-h-screen sm:max-h-[94vh] glass-modal rounded-none sm:rounded-3xl overflow-hidden flex flex-col luanti-dialog-panel my-auto">
-
-        <div class="overflow-y-auto flex-1 flex flex-col luanti-modal-scroll">
-          <!-- Top Banner Hero (True 16:9 Widescreen Aspect Ratio, Matched to Package Detail Dialog) -->
-          <div class="relative w-full aspect-video min-h-[260px] sm:min-h-[380px] lg:min-h-[480px] max-h-[630px] bg-slate-950 flex-shrink-0 overflow-hidden">
-            <img
-              [src]="blogPost.image_url || '/screenshot-desktop.png'"
-              [fallbackThumbnail]="'/screenshot-desktop.png'"
-              appImgFallback
-              [alt]="blogPost.title"
-              decoding="async"
-              class="w-full h-full object-cover object-center"
-            />
-            <div class="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/30 to-transparent w-full sm:w-2/3"></div>
-            <div class="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/20 to-transparent"></div>
-
-            <!-- Floating Frosted Glass Close Button (Top Right) -->
-            <button
-              type="button"
-              (click)="packageService.closeBlogArticleModal()"
-              [attr.aria-label]="'modal.close' | translate"
-              class="absolute top-4 right-4 p-2 rounded-xl glass-btn text-slate-200 hover:text-white flex items-center justify-center transition hover:scale-105 active:scale-95 z-30 cursor-pointer">
-              <svg lucideX class="w-4 h-4 sm:w-5 sm:h-5"></svg>
-            </button>
-
-            <!-- Foreground Hero Content (Matched to Hero & Package Detail Dialog) -->
-            <div class="absolute bottom-5 left-5 sm:left-8 right-5 sm:right-8 flex flex-col justify-end gap-3 z-20">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider glass-badge-sky shadow-[0_0_16px_rgba(56,189,248,0.25)]">
-                  LUANTI BLOG{{ formattedBlogArticleDate() ? ' · ' + (formattedBlogArticleDate() | uppercase) : '' }}
-                </span>
-                @if (blogPost.author) {
-                  <span class="glass-badge glass-badge-sky font-mono">
-                    {{ 'card.byAuthor' | translate }} {{ blogPost.author.includes(' ') ? blogPost.author : '&#64;' + blogPost.author }}
-                  </span>
-                }
-              </div>
-              <h2 id="blog-article-modal-title" class="text-2xl sm:text-4xl lg:text-5xl font-black text-white drop-shadow-2xl">
-                {{ blogPost.title }}
-              </h2>
-            </div>
-          </div>
-
-          <!-- Formatted Blog Article Content Body (Matched to Package Detail Dialog Padding & Panel Style) -->
-          <div class="p-6 sm:p-8 lg:p-10 space-y-7">
-            <div class="p-5 sm:p-7 rounded-2xl glass-panel">
-              <article
-                (click)="onBlogArticleContentClick($event)"
-                class="luanti-markdown luanti-blog-article text-slate-200 text-sm sm:text-base leading-relaxed space-y-3 break-words"
-                [innerHTML]="safeBlogArticleHtml()">
-              </article>
-            </div>
-          </div>
-        </div>
-
-      </div>
-    </div>
+  @if (packageService.activeBlogArticle(); as blogPost) {
+    <app-blog-article-modal
+      [article]="blogPost"
+      animate.leave="is-closing">
+    </app-blog-article-modal>
   }
 
-  <!-- Official Legal, DMCA & Safe Harbor Modal (/legal) -->
-  @if (renderLegalModal()) {
-    <div
-      (click)="packageService.closeLegalModal()"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="legal-modal-title"
-      [class.is-closing]="isClosingLegalModal()"
-      class="z-50 flex items-center justify-center p-4 overflow-y-auto luanti-modal-backdrop">
-      <div
-        (click)="$event.stopPropagation()"
-        class="w-full max-w-2xl max-h-[92vh] overflow-y-auto luanti-modal-scroll glass-modal rounded-3xl p-6 sm:p-8 space-y-5 luanti-dialog-panel my-auto text-xs text-slate-300 leading-relaxed">
-        <div class="flex items-center justify-between border-b border-white/10 pb-4">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 shrink-0">
-              <svg lucideShieldCheck class="w-5 h-5"></svg>
-            </div>
-            <div>
-              <h2 id="legal-modal-title" class="text-lg font-bold text-white">
-                {{ 'footer.legalModalTitle' | translate }}
-              </h2>
-              <p class="text-xs text-slate-400">{{ 'footer.legalModalSubtitle' | translate }}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            (click)="packageService.closeLegalModal()"
-            [attr.aria-label]="'modal.close' | translate"
-            class="p-2 rounded-xl glass-btn text-slate-200 hover:text-white flex items-center justify-center transition hover:scale-105 active:scale-95 cursor-pointer">
-            <svg lucideX class="w-4 h-4 sm:w-5 sm:h-5"></svg>
-          </button>
-        </div>
-
-        <div class="space-y-4">
-          <div class="p-4 rounded-2xl glass-panel space-y-1.5">
-            <h3 class="font-bold text-white text-sm">{{ 'footer.legalSec1Title' | translate }}</h3>
-            <p class="text-slate-300">{{ 'footer.disclaimer' | translate }}</p>
-          </div>
-
-          <div class="p-4 rounded-2xl glass-panel space-y-1.5">
-            <h3 class="font-bold text-white text-sm">{{ 'footer.legalSec2Title' | translate }}</h3>
-            <p class="text-slate-300">{{ 'footer.legalSafeHarbor' | translate }}</p>
-            <p class="text-slate-400 text-[11px] pt-1">
-              {{ 'footer.legalSafeHarborAction' | translate }}
-              <a
-                href="https://github.com/sakel-hub/luanti-hub/issues/new/choose"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-sky-400 hover:text-sky-300 underline font-semibold ml-1">
-                {{ 'footer.legalTakedownLinkLabel' | translate }}
-              </a>
-            </p>
-          </div>
-
-          <div class="p-4 rounded-2xl glass-panel space-y-1.5">
-            <h3 class="font-bold text-white text-sm">{{ 'footer.legalSec3Title' | translate }}</h3>
-            <p class="text-slate-300">{{ 'footer.legalPrivacyDetail' | translate }}</p>
-          </div>
-
-          <div
-            data-testid="legal-security-architecture-section"
-            class="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-1.5">
-            <h3 class="font-bold text-emerald-300 text-sm flex items-center gap-1.5">
-              <svg lucideShieldCheck class="w-4 h-4 text-emerald-400 shrink-0"></svg>
-              <span>{{ 'footer.legalSec4Title' | translate }}</span>
-            </h3>
-            <p class="text-slate-200 leading-relaxed">{{ 'footer.legalSecurityDetail' | translate }}</p>
-          </div>
-
-          <div
-            data-testid="legal-account-deletion-section"
-            class="p-4 rounded-2xl bg-rose-950/20 border border-rose-500/30 space-y-2.5">
-            <h3 class="font-bold text-rose-300 text-sm flex items-center gap-1.5">
-              <svg lucideTrash class="w-4 h-4 text-rose-400 shrink-0"></svg>
-              <span>{{ 'footer.accountDeletionTitle' | translate }}</span>
-            </h3>
-            <p class="text-slate-200 leading-relaxed">{{ 'footer.accountDeletionSteps' | translate }}</p>
-            <p class="text-slate-400 text-[11px] leading-relaxed">{{ 'footer.accountDeletionDataSpec' | translate }}</p>
-            <div class="pt-1">
-              <button
-                type="button"
-                data-testid="legal-delete-account-btn"
-                (click)="onOpenAccountDeletionFromLegal()"
-                class="px-3.5 py-2 rounded-xl glass-btn-rose text-white font-bold text-xs transition inline-flex items-center gap-1.5 cursor-pointer">
-                <svg lucideTrash class="w-3.5 h-3.5"></svg>
-                <span>{{ 'footer.accountDeletionBtn' | translate }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex justify-end pt-2">
-          <button
-            type="button"
-            (click)="packageService.closeLegalModal()"
-            class="px-5 py-2 rounded-xl glass-btn-sky text-white font-bold text-xs transition cursor-pointer">
-            {{ 'common.close' | translate }}
-          </button>
-        </div>
-      </div>
-    </div>
+  @if (packageService.isLegalModalOpen()) {
+    <app-legal-modal
+      (openAccountDeletion)="onOpenAccountDeletionFromLegal()"
+      animate.leave="is-closing">
+    </app-legal-modal>
   }
 
   <!-- Global Footer with Official Legal & Safe Harbor Disclaimers -->
-  <footer class="mt-auto border-t border-white/10 bg-slate-950/90 backdrop-blur-md py-10 text-slate-400 text-xs">
+  <footer [inert]="anyOverlayOpen()" class="mt-auto border-t border-white/10 bg-slate-950/90 backdrop-blur-md py-10 text-slate-400 text-xs">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
       <!-- Row 1: Brand Identity & Full Tagline -->
       <div class="flex flex-wrap items-center gap-2.5">

@@ -15,7 +15,8 @@
     "db:migrate:remote": "wrangler d1 execute luanti-registry-db --remote --file=functions/migrate.sql",
     "lighthouse:mcp": "node node_modules/lighthouse-mcp/build/index.js",
     "check:security": "node scripts/verify-security-invariants.mjs",
-    "typecheck": "tsc --noEmit",
+    "check:health": "fallow architecture --quiet && fallow dead-code --quiet",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit",
     "angular:mcp": "ng mcp"
   },
   "private": true,
@@ -42,7 +43,6 @@
     "@angular/cli": "^22.2.4",
     "@angular/compiler-cli": "^22.2.0",
     "@tailwindcss/postcss": "^4.3.3",
-    "autoprefixer": "^10.6.2",
     "jsdom": "^30.0.0",
     "lighthouse-mcp": "^0.1.21",
     "postcss": "^8.5.32",

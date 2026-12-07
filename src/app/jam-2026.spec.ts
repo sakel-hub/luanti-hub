@@ -3625,7 +3625,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       pkgService.closePackageModal();
 
       const badgesFixture = TestBed.createComponent(PackageBadgesComponent);
-      badgesFixture.componentInstance.package = purePkg;
+      badgesFixture.componentRef.setInput('package', purePkg);
       badgesFixture.detectChanges();
       expect(badgesFixture.nativeElement.querySelector('[data-testid="git-badge"]')).toBeTruthy();
       expect(badgesFixture.nativeElement.querySelector('[data-testid="contentdb-badge"]')).toBeNull();
@@ -3707,7 +3707,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       });
       const chartFixture = TestBed.createComponent(DownloadAnalyticsChartComponent);
       const chartComp = chartFixture.componentInstance;
-      chartComp.package = {
+      chartFixture.componentRef.setInput('package', {
         id: 'ZenonSeth/strata',
         author: 'ZenonSeth',
         name: 'strata',
@@ -3724,7 +3724,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
         source: 'git',
         sources: ['official', 'git'],
         tags: ['git', 'game', 'contentdb']
-      };
+      });
       chartComp.statsData.set(statsJson);
       chartComp.seriesMode.set('source');
       expect((chartComp as any).activeSeriesList().map((s: any) => s.key)).toEqual([
@@ -3733,8 +3733,8 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       ]);
 
       // Pure-Git package with 0 ContentDB telemetry hides ContentDB series
-      chartComp.package = {
-        ...chartComp.package,
+      chartFixture.componentRef.setInput('package', {
+        ...chartComp.package(),
         id: 'IndieDev/pure_voxel',
         author: 'IndieDev',
         name: 'pure_voxel',
@@ -3743,7 +3743,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
         downloads: 2,
         sources: ['git'],
         tags: ['git', 'mod']
-      };
+      });
       chartComp.statsData.set({
         ...statsJson,
         source_contentdb: statsJson.source_contentdb.map(() => 0)

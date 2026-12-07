@@ -1,16 +1,16 @@
 import {
   Component,
   ChangeDetectionStrategy,
-  Input,
-  inject,
-  signal,
   ElementRef,
-  ViewChild,
   NgZone,
-  OnChanges,
-  OnDestroy
+  OnDestroy,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  viewChild
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { LuantiPackage } from '../../core/models/package.model';
 import { PackageService } from '../../core/services/package.service';
@@ -37,11 +37,9 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
 
 @Component({
   selector: 'app-package-card',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [':host { display: flex; height: 100%; }'],
   imports: [
-    CommonModule,
     ImgFallbackDirective,
     TooltipDirective,
     CompactNumberPipe,
@@ -57,29 +55,27 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
     LucideVolumeX
   ],
   template: `
-    <div
-      (click)="openDetails()"
+    @let pkg = package();
+    <article
+      (click)="onCardSurfaceClick($event)"
       (mouseenter)="onCardMouseEnter()"
       (mouseleave)="onCardMouseLeave()"
-      role="button"
-      tabindex="0"
-      (keydown.enter)="openDetails()"
-      (keydown.space)="openDetails()"
-      [class.origin-left]="isFirst"
-      [class.origin-right]="isLast"
-      [class.origin-center]="!isFirst && !isLast"
-      class="group relative flex flex-col h-full min-h-[352px] w-full max-w-sm rounded-2xl glass-card cursor-pointer transition-all duration-300 ease-out hover:scale-105 sm:hover:scale-[1.06] hover:-translate-y-1.5 hover:z-30 focus:outline-none focus:ring-2 focus:ring-sky-500 overflow-hidden">
+      (focusin)="onCardFocusIn()"
+      [class.origin-left]="isFirst()"
+      [class.origin-right]="isLast()"
+      [class.origin-center]="!isFirst() && !isLast()"
+      class="group relative flex flex-col h-full min-h-[352px] w-full max-w-sm rounded-2xl glass-card cursor-pointer transition-[transform,box-shadow,border-color] duration-300 ease-out hover:scale-105 sm:hover:scale-[1.06] hover:-translate-y-1.5 hover:z-30 overflow-hidden">
 
       <!-- Thumbnail with True 16:9 Widescreen Aspect Ratio + Desktop Hover Video Preview -->
       <div class="relative w-full aspect-video flex-shrink-0">
         <!-- Isolated inner clip ends 1px above the bottom edge with a multi-stop alpha feather mask so the scaled <img> blends seamlessly into glass-card without a solid dark bar or zoom seam -->
         <div class="absolute inset-x-0 top-0 bottom-px overflow-hidden card-thumbnail-mask">
           <img
-            [src]="cardBannerUrl"
-            [fallbackThumbnail]="cardFallbackThumbnail"
+            [src]="cardBannerUrl()"
+            [fallbackThumbnail]="cardFallbackThumbnail()"
             appImgFallback
-            (error)="onCardBannerError(cardBannerUrl, $event)"
-            [alt]="seoImageAlt"
+            (error)="onCardBannerError(cardBannerUrl(), $event)"
+            [alt]="seoImageAlt()"
             loading="lazy"
             decoding="async"
             class="w-full h-full object-cover block group-hover:scale-105 transition-transform duration-300"
@@ -87,13 +83,13 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
         </div>
 
         <!-- Netflix-Style Desktop Hover Video Player (Muted by Default with Mute/Unmute & Enlarge Controls + Obstruction-Free Crop) -->
-        @if (isHoverVideoActive() && package.video_url) {
+        @if (isHoverVideoActive() && pkg.video_url) {
           <div class="absolute inset-0 z-20 bg-slate-950 overflow-hidden animate-fade-in">
-            @if (isDirectVideo(package.video_url)) {
+            @if (isDirectVideo(pkg.video_url)) {
               <video
                 #hoverVideoEl
-                [src]="package.video_url"
-                [poster]="package.video_thumbnail_url || package.banner || package.thumbnail"
+                [src]="pkg.video_url"
+                [poster]="pkg.video_thumbnail_url || pkg.banner || pkg.thumbnail"
                 [muted]="isHoverMuted()"
                 preload="auto"
                 autoplay
@@ -109,7 +105,7 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
               <iframe
                 #hoverIframeEl
                 [src]="safeEmbed"
-                [title]="package.title + ' preview'"
+                [title]="pkg.title + ' preview'"
                 (load)="onHoverIframeLoad()"
                 sandbox="allow-scripts allow-same-origin allow-presentation"
                 referrerpolicy="strict-origin-when-cross-origin"
@@ -120,8 +116,8 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
               </iframe>
               <!-- Smooth thumbnail curtain hides initial YouTube buffer & center play/pause icon flash -->
               <img
-                [src]="cardBannerUrl"
-                [fallbackThumbnail]="cardFallbackThumbnail"
+                [src]="cardBannerUrl()"
+                [fallbackThumbnail]="cardFallbackThumbnail()"
                 appImgFallback
                 alt=""
                 aria-hidden="true"
@@ -157,7 +153,7 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
         }
 
         <!-- Soft feathered z-10 vignette blends the bottom of the thumbnail into glass-card without a solid dark bar (removed while hover video plays and restored on mouse leave) -->
-        @if (!(isHoverVideoActive() && package.video_url)) {
+        @if (!(isHoverVideoActive() && pkg.video_url)) {
           <div
             data-testid="card-thumbnail-vignette"
             class="absolute inset-x-0 bottom-0 top-0 z-10 card-thumbnail-vignette pointer-events-none">
@@ -165,10 +161,10 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
         }
 
         <!-- Rating pill on top right -->
-        @if (package.score > 0) {
+        @if (pkg.score > 0) {
           <div class="absolute top-2.5 right-2.5 z-20 flex items-center gap-1 text-[11px] font-bold text-amber-400 glass-pill px-2 py-0.5 rounded-full">
             <svg lucideStar class="w-3 h-3 fill-amber-400 text-amber-400" [style.fill]="'#fbbf24'" [color]="'#fbbf24'"></svg>
-            <span>{{ package.score }}</span>
+            <span>{{ pkg.score }}</span>
           </div>
         }
       </div>
@@ -182,7 +178,7 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
             <button
               type="button"
               (click)="onDownload($event)"
-              [appTooltip]="('card.quickInstall' | translate) + (package.file_size ? ' (' + package.file_size + ')' : '') + ' — ' + (((package.source === 'git' || package.sources?.includes('git')) ? 'card.downloadSecurityTooltipGit' : 'card.downloadSecurityTooltipContentDb') | translate)"
+              [appTooltip]="('card.quickInstall' | translate) + (pkg.file_size ? ' (' + pkg.file_size + ')' : '') + ' — ' + (((pkg.source === 'git' || pkg.sources?.includes('git')) ? 'card.downloadSecurityTooltipGit' : 'card.downloadSecurityTooltipContentDb') | translate)"
               [attr.aria-label]="'card.downloadZip' | translate"
               class="w-8 h-8 rounded-full glass-btn-primary text-white flex items-center justify-center transition hover:scale-105 cursor-pointer">
               <svg lucideDownload class="w-4 h-4 text-white"></svg>
@@ -191,22 +187,22 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
             <button
               type="button"
               (click)="onFavoriteClick($event)"
-              [attr.aria-label]="settingsService.isFavorite(package.id) ? ('card.unfavoriteTooltip' | translate) : ('card.favoriteTooltip' | translate)"
-              [appTooltip]="settingsService.isFavorite(package.id) ? ('card.unfavoriteTooltip' | translate) : ('card.favoriteTooltip' | translate)"
-              [class]="settingsService.isFavorite(package.id)
+              [attr.aria-label]="settingsService.isFavorite(pkg.id) ? ('card.unfavoriteTooltip' | translate) : ('card.favoriteTooltip' | translate)"
+              [appTooltip]="settingsService.isFavorite(pkg.id) ? ('card.unfavoriteTooltip' | translate) : ('card.favoriteTooltip' | translate)"
+              [class]="settingsService.isFavorite(pkg.id)
                 ? 'w-8 h-8 rounded-full glass-icon-btn-rose-active text-rose-300 flex items-center justify-center transition hover:scale-105 cursor-pointer'
                 : 'w-8 h-8 rounded-full glass-icon-btn-rose text-rose-200/90 hover:text-rose-300 flex items-center justify-center transition hover:scale-105 cursor-pointer'">
               <svg
                 lucideHeart
-                [class]="settingsService.isFavorite(package.id) ? 'w-3.5 h-3.5 fill-rose-500 text-rose-500 transition-colors' : 'w-3.5 h-3.5 transition-colors'"
-                [style.fill]="settingsService.isFavorite(package.id) ? '#f43f5e' : 'none'"
-                [color]="settingsService.isFavorite(package.id) ? '#f43f5e' : 'currentColor'">
+                [class]="settingsService.isFavorite(pkg.id) ? 'w-3.5 h-3.5 fill-rose-500 text-rose-500 transition-colors' : 'w-3.5 h-3.5 transition-colors'"
+                [style.fill]="settingsService.isFavorite(pkg.id) ? '#f43f5e' : 'none'"
+                [color]="settingsService.isFavorite(pkg.id) ? '#f43f5e' : 'currentColor'">
               </svg>
             </button>
 
-            @if (package.downloads > 0) {
+            @if (pkg.downloads > 0) {
               <span class="text-[10px] font-mono text-slate-400 ml-1">
-                {{ package.downloads | compactNumber }} dl
+                {{ pkg.downloads | compactNumber }} dl
               </span>
             }
 
@@ -222,7 +218,7 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
 
           <!-- Category & Source Badges Row in Content Section -->
           <app-package-badges
-            [package]="package"
+            [package]="pkg"
             [showGitTooltip]="true">
           </app-package-badges>
 
@@ -231,16 +227,16 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
             <span
               class="text-emerald-400 font-bold text-[11px] flex-shrink-0 cursor-help"
               [appTooltip]="'card.matchTooltip' | translate">
-              {{ packageService.getMatchScore(package) }}% {{ 'card.match' | translate }}
+              {{ packageService.getMatchScore(pkg) }}% {{ 'card.match' | translate }}
             </span>
-            @if (package.min_minetest_version) {
+            @if (pkg.min_minetest_version) {
               <span class="text-[10px] font-mono px-1.5 py-0.2 rounded glass-pill text-slate-300 flex-shrink-0">
-                {{ package.min_minetest_version }}+
+                {{ pkg.min_minetest_version }}+
               </span>
             }
-            @if (package.license || package.media_license) {
+            @if (pkg.license || pkg.media_license) {
               <span class="text-[10px] font-mono text-slate-400 uppercase truncate">
-                {{ package.license || package.media_license }}
+                {{ pkg.license || pkg.media_license }}
               </span>
             }
           </div>
@@ -249,14 +245,14 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
           <div>
             <h3 class="text-xs sm:text-sm font-bold text-white group-hover:text-sky-300 transition-colors line-clamp-1">
               <a
-                [href]="packageUrl"
+                [href]="packageUrl()"
                 (click)="onTitleLinkClick($event)"
-                class="text-inherit hover:text-sky-300 no-underline focus:outline-none">
-                {{ packageService.getLocalizedPackageText(package).title || package.title }}
+                class="text-inherit hover:text-sky-300 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded">
+                {{ packageService.getLocalizedPackageText(pkg).title || pkg.title }}
               </a>
             </h3>
             <p class="text-[11px] text-slate-400 line-clamp-2 min-h-[2.25rem] leading-relaxed mt-0.5">
-              {{ packageService.getLocalizedPackageText(package).short_desc || package.short_desc }}
+              {{ packageService.getLocalizedPackageText(pkg).short_desc || pkg.short_desc }}
             </p>
           </div>
         </div>
@@ -264,8 +260,8 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
         <!-- Bottom Capped Single-Line Tags / Author Footer -->
         <div class="mt-auto pt-2 pb-0.5 flex items-center justify-between gap-2 text-[10px] text-slate-400 whitespace-nowrap min-h-[28px]">
           <div class="flex items-center gap-1.5 overflow-hidden min-w-0">
-            @if (displayTags.length > 0) {
-              @for (t of displayTags; track t; let last = $last) {
+            @if (displayTags().length > 0) {
+              @for (t of displayTags(); track t; let last = $last) {
                 <button
                   type="button"
                   (click)="onTagClick($event, t)"
@@ -277,33 +273,33 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
                 }
               }
             } @else {
-              <span class="text-slate-400 truncate">{{ 'card.byAuthor' | translate }} {{ authorDisplayName }}</span>
+              <span class="text-slate-400 truncate">{{ 'card.byAuthor' | translate }} {{ authorDisplayName() }}</span>
             }
           </div>
 
           <a
-            [href]="authorUrl"
+            [href]="authorUrl()"
             (click)="onAuthorClick($event)"
-            [appTooltip]="('author.viewProfile' | translate) + ' (@' + authorDisplayName + ')'"
-            [attr.aria-label]="('author.viewProfile' | translate) + ' ' + authorDisplayName"
+            [appTooltip]="('author.viewProfile' | translate) + ' (@' + authorDisplayName() + ')'"
+            [attr.aria-label]="('author.viewProfile' | translate) + ' ' + authorDisplayName()"
             class="min-w-6 min-h-6 px-2 py-0.5 rounded-md glass-pill text-slate-300 hover:text-sky-300 hover:border-sky-400/40 inline-flex items-center gap-1 flex-shrink-0 max-w-[110px] transition cursor-pointer no-underline">
             <svg lucideUser class="w-2.5 h-2.5 text-sky-400 flex-shrink-0"></svg>
-            <span class="truncate font-medium">{{ authorDisplayName }}</span>
+            <span class="truncate font-medium">{{ authorDisplayName() }}</span>
           </a>
         </div>
 
       </div>
 
-    </div>
+    </article>
   `
 })
-export class PackageCardComponent implements OnChanges, OnDestroy {
-  @Input({ required: true }) package!: LuantiPackage;
-  @Input() isFirst = false;
-  @Input() isLast = false;
+export class PackageCardComponent implements OnDestroy {
+  readonly package = input.required<LuantiPackage>();
+  readonly isFirst = input<boolean>(false);
+  readonly isLast = input<boolean>(false);
 
-  @ViewChild('hoverVideoEl') hoverVideoRef?: ElementRef<HTMLVideoElement>;
-  @ViewChild('hoverIframeEl') hoverIframeRef?: ElementRef<HTMLIFrameElement>;
+  readonly hoverVideoRef = viewChild<ElementRef<HTMLVideoElement>>('hoverVideoEl');
+  readonly hoverIframeRef = viewChild<ElementRef<HTMLIFrameElement>>('hoverIframeEl');
 
   readonly packageService = inject(PackageService);
   readonly settingsService = inject(SettingsService);
@@ -316,40 +312,61 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
   readonly hoverEmbedSafeUrl = signal<SafeResourceUrl | null>(null);
   readonly failedBannerUrls = signal<Set<string>>(new Set());
 
-  private hoverIntentTimer: any = null;
-  private embedReadyTimer: any = null;
+  private hoverIntentTimer: ReturnType<typeof setTimeout> | null = null;
+  private embedReadyTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleWarmupHandle: number | null = null;
+  private idleWarmupIsTimeout = false;
   private isPointerHovering = false;
   private isMessageListenerAttached = false;
   private hoverEmbedOrigin: string | null = null;
   private readonly boundWindowMessageHandler = (event: MessageEvent) => this.onWindowMessage(event);
   currentHoverSeconds = 0;
 
-  private cachedUrlPkgKey = '';
-  private cachedPackageUrl = '';
-  private cachedAuthorUrlSlug = '';
-  private cachedAuthorUrl = '';
-  private cachedSeoAltKey = '';
-  private cachedSeoAlt = '';
-  private cachedBannerRawKey = '';
-  private cachedBannerUrl = '';
-  private cachedFallbackRawKey = '';
-  private cachedFallbackThumb: string | undefined = undefined;
+  constructor() {
+    effect(onCleanup => {
+      const pkg = this.package();
+      if (pkg && this.packageService.needsTileHydration(pkg)) {
+        this.packageService.ensurePackageHydrated(pkg);
+      }
+      if (pkg?.video_url && this.isDesktopHoverViewport()) {
+        this.cancelIdleWarmup();
+        if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+          this.idleWarmupIsTimeout = false;
+          this.idleWarmupHandle = (window as any).requestIdleCallback(
+            () => {
+              this.idleWarmupHandle = null;
+              if (pkg.video_url) {
+                this.packageService.warmUpVideoPreview(pkg.video_url, pkg.video_thumbnail_url, false);
+              }
+            },
+            { timeout: 1800 }
+          );
+        } else if (typeof window !== 'undefined') {
+          this.idleWarmupIsTimeout = true;
+          this.idleWarmupHandle = window.setTimeout(() => {
+            this.idleWarmupHandle = null;
+            if (pkg.video_url) {
+              this.packageService.warmUpVideoPreview(pkg.video_url, pkg.video_thumbnail_url, false);
+            }
+          }, 900);
+        }
+        onCleanup(() => this.cancelIdleWarmup());
+      }
+    });
+  }
 
-  ngOnChanges(): void {
-    this.cachedDisplayTagsPkgRef = null;
-    this.cachedUrlPkgKey = '';
-    this.cachedSeoAltKey = '';
-    this.cachedBannerRawKey = '';
-    this.cachedFallbackRawKey = '';
-    if (this.package && this.packageService.needsTileHydration(this.package)) {
-      this.packageService.ensurePackageHydrated(this.package);
+  private cancelIdleWarmup(): void {
+    if (this.idleWarmupHandle === null || typeof window === 'undefined') return;
+    if (!this.idleWarmupIsTimeout && typeof (window as any).cancelIdleCallback === 'function') {
+      (window as any).cancelIdleCallback(this.idleWarmupHandle);
+    } else {
+      clearTimeout(this.idleWarmupHandle);
     }
-    if (this.package?.video_url && this.isDesktopHoverViewport()) {
-      this.packageService.warmUpVideoPreview(this.package.video_url, this.package.video_thumbnail_url, false);
-    }
+    this.idleWarmupHandle = null;
   }
 
   ngOnDestroy(): void {
+    this.cancelIdleWarmup();
     this.clearHoverVideo();
   }
 
@@ -359,8 +376,6 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
       imgEl?.getAttribute('data-lh-failed-src')?.trim() ||
       url;
     const normalized = this.packageService.toProxiedGitImageIfNeeded(actualFailedSrc) ?? actualFailedSrc;
-    this.cachedBannerRawKey = '';
-    this.cachedFallbackRawKey = '';
     this.failedBannerUrls.update(prev => {
       const next = new Set(prev);
       if (actualFailedSrc && actualFailedSrc !== 'logo.svg') next.add(actualFailedSrc);
@@ -369,38 +384,29 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
     });
   }
 
-  private buildMediaCacheKey(failed: Set<string>): string {
-    const pkg = this.package;
-    const shots = pkg?.screenshots;
-    return `${pkg?.id || ''}|${pkg?.banner || ''}|${pkg?.thumbnail || ''}|${pkg?.video_thumbnail_url || ''}|${shots?.length || 0}:${shots?.[0] || ''}:${shots?.[1] || ''}|${failed.size}`;
-  }
-
-  get cardBannerUrl(): string {
+  readonly cardBannerUrl = computed<string>(() => {
+    const pkg = this.package();
     const failed = this.failedBannerUrls();
-    const rawKey = this.buildMediaCacheKey(failed);
-    if (rawKey === this.cachedBannerRawKey && this.cachedBannerUrl) {
-      return this.cachedBannerUrl;
-    }
     const gitCandidates = [
-      this.package?.banner,
-      ...(this.package?.screenshots ?? []),
-      this.package?.thumbnail
+      pkg?.banner,
+      ...(pkg?.screenshots ?? []),
+      pkg?.thumbnail
     ].filter(u => Boolean(u) && this.packageService.isGitScreenshotUrl(u));
     const nonThumbBanner =
-      this.package?.banner && !isContentDbThumbnailUrl(this.package.banner)
-        ? this.package.banner
+      pkg?.banner && !isContentDbThumbnailUrl(pkg.banner)
+        ? pkg.banner
         : undefined;
-    const nonThumbScreenshots = (this.package?.screenshots ?? []).filter(
+    const nonThumbScreenshots = (pkg?.screenshots ?? []).filter(
       u => Boolean(u) && !isContentDbThumbnailUrl(u)
     );
     const rawCandidates = [
       ...gitCandidates,
       nonThumbBanner,
       ...nonThumbScreenshots,
-      this.package?.video_thumbnail_url,
-      this.package?.banner,
-      ...(this.package?.screenshots ?? []),
-      this.package?.thumbnail
+      pkg?.video_thumbnail_url,
+      pkg?.banner,
+      ...(pkg?.screenshots ?? []),
+      pkg?.thumbnail
     ];
     const candidates = rawCandidates
       .map(u => {
@@ -410,72 +416,53 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
         return formatContentDbCdnUrl(proxied, 'tile') || proxied;
       })
       .filter((u): u is string => Boolean(u) && u !== 'logo.svg');
-    const resolved =
+    return (
       candidates.find(u => !failed.has(u)) ||
       candidates.find(u => !this.packageService.isGitScreenshotUrl(u)) ||
-      'logo.svg';
-    this.cachedBannerRawKey = rawKey;
-    this.cachedBannerUrl = resolved;
-    return resolved;
-  }
+      'logo.svg'
+    );
+  });
 
-  get cardFallbackThumbnail(): string | undefined {
-    const primary = this.cardBannerUrl;
+  readonly cardFallbackThumbnail = computed<string | undefined>(() => {
+    const pkg = this.package();
+    const primary = this.cardBannerUrl();
     const failed = this.failedBannerUrls();
-    const rawKey = `${primary}|${this.buildMediaCacheKey(failed)}`;
-    if (rawKey === this.cachedFallbackRawKey) {
-      return this.cachedFallbackThumb;
-    }
-    const rawThumb = this.package?.thumbnail;
+    const rawThumb = pkg?.thumbnail;
     const proxiedThumbRaw = this.packageService.toProxiedGitImageIfNeeded(rawThumb) ?? rawThumb;
     const proxiedThumb =
       proxiedThumbRaw && !this.packageService.isGitScreenshotUrl(proxiedThumbRaw)
         ? formatContentDbCdnUrl(proxiedThumbRaw, 'tile') || proxiedThumbRaw
         : proxiedThumbRaw;
-    let resolved: string | undefined = undefined;
     if (proxiedThumb && proxiedThumb !== 'logo.svg' && proxiedThumb !== primary && !failed.has(proxiedThumb)) {
-      resolved = proxiedThumb;
-    } else {
-      const distinctShot = (this.package?.screenshots ?? [])
-        .map(url => {
-          const p = this.packageService.toProxiedGitImageIfNeeded(url) ?? url;
-          return p && !this.packageService.isGitScreenshotUrl(p)
-            ? formatContentDbCdnUrl(p, 'tile') || p
-            : p;
-        })
-        .find(url => Boolean(url) && url !== 'logo.svg' && url !== primary && !failed.has(url));
-      if (distinctShot) {
-        resolved = distinctShot;
-      } else if (proxiedThumb && proxiedThumb !== 'logo.svg' && !this.packageService.isGitScreenshotUrl(proxiedThumb)) {
-        resolved = proxiedThumb;
-      }
+      return proxiedThumb;
     }
-    this.cachedFallbackRawKey = rawKey;
-    this.cachedFallbackThumb = resolved;
-    return resolved;
-  }
-
-  private cachedDisplayTagsPkgRef: LuantiPackage | null = null;
-  private cachedDisplayTagsTagsRef: string[] | undefined = undefined;
-  private cachedDisplayTagsList: string[] = [];
-
-  get displayTags(): string[] {
-    if (
-      this.cachedDisplayTagsPkgRef === this.package &&
-      this.cachedDisplayTagsTagsRef === this.package?.tags
-    ) {
-      return this.cachedDisplayTagsList;
+    const distinctShot = (pkg?.screenshots ?? [])
+      .map(url => {
+        const p = this.packageService.toProxiedGitImageIfNeeded(url) ?? url;
+        return p && !this.packageService.isGitScreenshotUrl(p)
+          ? formatContentDbCdnUrl(p, 'tile') || p
+          : p;
+      })
+      .find(url => Boolean(url) && url !== 'logo.svg' && url !== primary && !failed.has(url));
+    if (distinctShot) {
+      return distinctShot;
     }
-    const pkgType = this.package?.type?.toLowerCase();
-    const list = (this.package?.tags || []).filter(t => {
-      const lower = t.toLowerCase();
-      return lower !== pkgType && lower !== 'mod' && lower !== 'game' && lower !== 'txp' && lower !== 'texture_pack';
-    }).slice(0, 3);
-    this.cachedDisplayTagsPkgRef = this.package;
-    this.cachedDisplayTagsTagsRef = this.package?.tags;
-    this.cachedDisplayTagsList = list;
-    return list;
-  }
+    if (proxiedThumb && proxiedThumb !== 'logo.svg' && !this.packageService.isGitScreenshotUrl(proxiedThumb)) {
+      return proxiedThumb;
+    }
+    return undefined;
+  });
+
+  readonly displayTags = computed<string[]>(() => {
+    const pkg = this.package();
+    const pkgType = pkg?.type?.toLowerCase();
+    return (pkg?.tags || [])
+      .filter(t => {
+        const lower = t.toLowerCase();
+        return lower !== pkgType && lower !== 'mod' && lower !== 'game' && lower !== 'txp' && lower !== 'texture_pack';
+      })
+      .slice(0, 3);
+  });
 
   isDirectVideo(url?: string): boolean {
     return this.packageService.isDirectVideoUrl(url);
@@ -521,14 +508,14 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
   }
 
   onDirectVideoTimeUpdate(): void {
-    const videoEl = this.hoverVideoRef?.nativeElement;
+    const videoEl = this.hoverVideoRef()?.nativeElement;
     if (videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0) {
       this.currentHoverSeconds = videoEl.currentTime;
     }
   }
 
   onHoverIframeLoad(): void {
-    const iframeWin = this.hoverIframeRef?.nativeElement?.contentWindow;
+    const iframeWin = this.hoverIframeRef()?.nativeElement?.contentWindow;
     const targetOrigin = this.hoverEmbedOrigin;
     if (iframeWin && targetOrigin) {
       try {
@@ -554,7 +541,7 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
   onWindowMessage(event: MessageEvent): void {
     if (!this.isHoverVideoActive()) return;
     if (!this.hoverEmbedOrigin || event.origin !== this.hoverEmbedOrigin) return;
-    const iframeWin = this.hoverIframeRef?.nativeElement?.contentWindow;
+    const iframeWin = this.hoverIframeRef()?.nativeElement?.contentWindow;
     if (iframeWin && event.source && event.source !== window && event.source !== iframeWin) {
       return;
     }
@@ -589,14 +576,22 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
     }
   }
 
+  onCardFocusIn(): void {
+    const pkg = this.package();
+    if (pkg?.video_url && this.isDesktopHoverViewport()) {
+      this.packageService.warmUpVideoPreview(pkg.video_url, pkg.video_thumbnail_url, false);
+    }
+  }
+
   onCardMouseEnter(): void {
     if (!this.isDesktopHoverViewport()) return;
     this.isPointerHovering = true;
 
-    const rawUrl = this.package?.video_url;
+    const pkg = this.package();
+    const rawUrl = pkg?.video_url;
     if (!rawUrl) return;
 
-    const rawThumbUrl = this.package?.video_thumbnail_url;
+    const rawThumbUrl = pkg?.video_thumbnail_url;
     // Pre-warm existing video preview URL if already present on the package object (zero D1/API cost)
     this.packageService.warmUpVideoPreview(rawUrl, rawThumbUrl, true);
 
@@ -605,12 +600,13 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
     }
     this.hoverIntentTimer = setTimeout(() => {
       this.hoverIntentTimer = null;
-      if (!this.isPointerHovering || !this.package) return;
+      const currentPkg = this.package();
+      if (!this.isPointerHovering || !currentPkg) return;
 
-      const activeVideoUrl = this.package?.video_url;
+      const activeVideoUrl = currentPkg?.video_url;
       if (!activeVideoUrl) return;
 
-      this.packageService.warmUpVideoPreview(activeVideoUrl, this.package?.video_thumbnail_url, true);
+      this.packageService.warmUpVideoPreview(activeVideoUrl, currentPkg?.video_thumbnail_url, true);
       this.currentHoverSeconds = 0;
       this.isHoverMuted.set(true);
       this.isEmbedVideoReady.set(false);
@@ -660,12 +656,12 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
 
   enlargeHoverVideo(event: MouseEvent): void {
     event.stopPropagation();
-    const videoEl = this.hoverVideoRef?.nativeElement;
+    const videoEl = this.hoverVideoRef()?.nativeElement;
     const startSec =
       videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0
         ? Math.floor(videoEl.currentTime)
         : Math.floor(this.currentHoverSeconds || 0);
-    const targetPkg = this.package;
+    const targetPkg = this.package();
     this.clearHoverVideo();
     this.packageService.openVideoTheater(targetPkg, startSec);
   }
@@ -675,7 +671,7 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
     const nextMuted = !this.isHoverMuted();
     this.isHoverMuted.set(nextMuted);
 
-    const videoEl = this.hoverVideoRef?.nativeElement;
+    const videoEl = this.hoverVideoRef()?.nativeElement;
     if (videoEl) {
       videoEl.muted = nextMuted;
       if (!nextMuted) {
@@ -684,7 +680,7 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
       return;
     }
 
-    const iframeEl = this.hoverIframeRef?.nativeElement;
+    const iframeEl = this.hoverIframeRef()?.nativeElement;
     if (iframeEl?.contentWindow && this.hoverEmbedOrigin) {
       try {
         iframeEl.contentWindow.postMessage(
@@ -701,49 +697,34 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
     }
   }
 
-  get packageUrl(): string {
-    const author = this.package?.author || '';
-    const name = this.package?.name || '';
-    const key = `${author}/${name}`;
-    if (this.cachedUrlPkgKey === key && this.cachedPackageUrl) {
-      return this.cachedPackageUrl;
-    }
-    this.cachedUrlPkgKey = key;
-    this.cachedPackageUrl = `/package/${encodeURIComponent(author)}/${encodeURIComponent(name)}`;
-    return this.cachedPackageUrl;
-  }
+  readonly packageUrl = computed<string>(() => {
+    const pkg = this.package();
+    const author = pkg?.author || '';
+    const name = pkg?.name || '';
+    return `/package/${encodeURIComponent(author)}/${encodeURIComponent(name)}`;
+  });
 
-  get authorDisplayName(): string {
-    return this.packageService.getAuthorDisplayName(this.package);
-  }
+  readonly authorDisplayName = computed<string>(() => {
+    return this.packageService.getAuthorDisplayName(this.package());
+  });
 
-  get authorUrl(): string {
-    const slug = this.authorDisplayName || this.package?.author || '';
-    if (this.cachedAuthorUrlSlug === slug && this.cachedAuthorUrl) {
-      return this.cachedAuthorUrl;
-    }
-    this.cachedAuthorUrlSlug = slug;
-    this.cachedAuthorUrl = `/author/${encodeURIComponent(slug)}`;
-    return this.cachedAuthorUrl;
-  }
+  readonly authorUrl = computed<string>(() => {
+    const slug = this.authorDisplayName() || this.package()?.author || '';
+    return `/author/${encodeURIComponent(slug)}`;
+  });
 
-  get seoImageAlt(): string {
-    if (!this.package) return 'Luanti Package';
-    const display = this.authorDisplayName;
-    const key = `${this.package.title}|${this.package.type}|${display}`;
-    if (this.cachedSeoAltKey === key && this.cachedSeoAlt) {
-      return this.cachedSeoAlt;
-    }
+  readonly seoImageAlt = computed<string>(() => {
+    const pkg = this.package();
+    if (!pkg) return 'Luanti Package';
+    const display = this.authorDisplayName();
     const typeLabel =
-      this.package.type === 'game'
+      pkg.type === 'game'
         ? 'Game'
-        : this.package.type === 'txp'
+        : pkg.type === 'txp'
           ? 'Texture Pack'
           : 'Mod';
-    this.cachedSeoAltKey = key;
-    this.cachedSeoAlt = `${this.package.title} – Luanti ${typeLabel} by ${display}`;
-    return this.cachedSeoAlt;
-  }
+    return `${pkg.title} – Luanti ${typeLabel} by ${display}`;
+  });
 
   onTitleLinkClick(event: MouseEvent): void {
     // Allow Cmd+Click / Ctrl+Click / Middle-Click / Shift+Click to open in a new tab naturally
@@ -756,19 +737,25 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
     this.openDetails();
   }
 
+  onCardSurfaceClick(event: MouseEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('a, button')) return;
+    this.openDetails();
+  }
+
   openDetails(event?: MouseEvent): void {
     if (event) event.stopPropagation();
-    this.packageService.openPackageModal(this.package);
+    this.packageService.openPackageModal(this.package());
   }
 
   onDownload(event: MouseEvent): void {
     event.stopPropagation();
-    this.packageService.downloadPackage(this.package);
+    this.packageService.downloadPackage(this.package());
   }
 
   onFavoriteClick(event: MouseEvent): void {
     event.stopPropagation();
-    this.packageService.togglePackageFavorite(this.package);
+    this.packageService.togglePackageFavorite(this.package());
   }
 
   onTagClick(event: MouseEvent, tag: string): void {
@@ -787,6 +774,7 @@ export class PackageCardComponent implements OnChanges, OnDestroy {
     }
     event.preventDefault();
     event.stopPropagation();
-    this.packageService.openAuthorDrawer(this.authorDisplayName || this.package.author, true, this.packageService.activePackage());
+    const pkg = this.package();
+    this.packageService.openAuthorDrawer(this.authorDisplayName() || pkg.author, true, this.packageService.activePackage());
   }
 }

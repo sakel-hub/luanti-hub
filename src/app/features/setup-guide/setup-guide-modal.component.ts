@@ -1,10 +1,10 @@
 import { Component, ChangeDetectionStrategy, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { PackageService } from '../../core/services/package.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { ThemeIconComponent } from '../../shared/components/theme-icon.component';
+import { OverlayFocusDirective } from '../../shared/directives/overlay-focus.directive';
 import {
   LucideTerminal,
   LucideX,
@@ -17,13 +17,12 @@ import {
 
 @Component({
   selector: 'app-setup-guide-modal',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     TranslatePipe,
     TooltipDirective,
     ThemeIconComponent,
+    OverlayFocusDirective,
     LucideTerminal,
     LucideX,
     LucideCopy,
@@ -41,8 +40,9 @@ import {
       class="z-50 flex items-center justify-center p-4 luanti-modal-backdrop">
 
       <div
+        appOverlayFocus
         (click)="$event.stopPropagation()"
-        class="w-full max-w-xl max-h-[90vh] overflow-y-auto glass-modal rounded-3xl p-6 sm:p-8 space-y-5 luanti-dialog-panel">
+        class="w-full max-w-xl max-h-[90vh] overflow-y-auto glass-modal rounded-3xl p-6 sm:p-8 space-y-5 luanti-dialog-panel focus:outline-none">
 
         <!-- Header -->
         <div class="flex items-center justify-between border-b border-white/10 pb-4">
