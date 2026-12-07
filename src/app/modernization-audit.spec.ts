@@ -253,7 +253,14 @@ describe('Pass 1 Audit & Modernization Invariants', () => {
       fixture.detectChanges();
 
       const el = fixture.nativeElement as HTMLElement;
-      expect(el.querySelector('article.glass-card')).toBeTruthy();
+      const card = el.querySelector('article.glass-card') as HTMLElement | null;
+      expect(card).toBeTruthy();
+      expect(card?.classList.contains('scale-100')).toBe(true);
+      expect(card?.classList.contains('translate-y-0')).toBe(true);
+      expect(
+        card?.classList.contains('transition-[transform,translate,scale,box-shadow,border-color]')
+      ).toBe(true);
+      expect(card?.classList.contains('motion-reduce:transition-none')).toBe(true);
       expect(el.querySelector('article[role="button"]')).toBeNull();
       expect(el.querySelector('[role="button"]')).toBeNull();
     });

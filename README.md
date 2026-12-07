@@ -184,47 +184,75 @@ contentdb_url = https://luantihub.org
 git clone https://github.com/sakel-hub/luanti-hub.git
 cd luanti-hub
 
-# 2. Install dependencies
+# 2. Switch to the pinned Node version (.nvmrc pins v24.16.0)
+nvm use
+
+# 3. Install dependencies
 npm install
 ```
 
 ### Running Locally
 
 #### Mode 1: Frontend Development (`ng serve`)
-Ideal for rapid UI, styling, and client-side testing. The app runs on `http://localhost:4200` with mock/in-memory data fallback:
+Ideal for rapid UI, styling, and client-side testing. The app runs on `http://localhost:4200` and proxies `/api`, `/cdb-api`, `/mirror-api`, and `/blog-api` via [`proxy.conf.json`](proxy.conf.json) to live endpoints:
 
 ```bash
 npm start
 ```
 
-#### Mode 2: Full-Stack Edge Development (Wrangler + Pages Functions + D1)
-Runs the full Cloudflare Pages Functions edge runtime alongside the Angular dev server on `http://localhost:8788`:
+#### Mode 2: Full-Stack Edge Development (Wrangler + Pages Functions + Local D1)
+Runs the full Cloudflare Pages Functions edge runtime and local SQLite D1 (persisted in `.wrangler/state`) on `http://localhost:8788`:
 
 ```bash
-# Run local dev server with Cloudflare proxy
+# 1. Authenticate Wrangler once (required by Cloudflare Workers AI [ai] remote binding)
+npx wrangler login
+
+# 2. Optional: copy local environment variables/secrets (skip if .dev.vars already exists)
+cp .env.example .dev.vars
+
+# 3. Initialize local SQLite D1 schema (first time only)
+npm run db:schema:local
+
+# 4. Build and start Pages dev server with live reload
 npm run dev:cloudflare
+
+# Or serve an existing dist/luanti-hub/browser build (pair with `npm run watch` in a second terminal):
+npm run pages:dev
 ```
+
+> **Tip (Wrangler v4 Remote Bindings):** `wrangler pages dev` does not accept a `--remote` CLI flag. `[ai]` uses `remote = true` in [`wrangler.toml`](wrangler.toml) because Workers AI has no local simulator (offline contributors without a Cloudflare account can use `npm start` or temporarily comment out `[ai]` in [`wrangler.toml`](wrangler.toml); `functions/` automatically falls back to static content-safety checks when `env.AI` is unbound). To connect local `pages:dev` to your remote Cloudflare D1 database instead of local SQLite, add `remote = true` under `[[d1_databases]]` in [`wrangler.toml`](wrangler.toml).
 
 #### Database Schema Management
 
 ```bash
-# Initialize schema on remote Cloudflare D1
-npm run db:schema:remote
+# Initialize / migrate local Miniflare D1 (.wrangler/state)
+npm run db:schema:local
+npm run db:migrate:local
 
-# Apply migrations on remote Cloudflare D1
+# Initialize / migrate remote Cloudflare D1
+npm run db:schema:remote
 npm run db:migrate:remote
 ```
 
 ### Automated Testing & Quality Checks
 
 ```bash
-# Run unit tests (Vitest)
+# Run unit tests (Vitest interactive watch mode)
 npm test
 
-# Run strict TypeScript compilation check
-npx tsc --noEmit
+# Run unit tests once (CI / pre-commit single run)
+npm test -- --watch=false
 
-# Production build
+# Run strict TypeScript compilation check (app + spec)
+npm run typecheck
+
+# Verify CSP/header parity, PWA no-cache headers, sanitizer discipline, SW markers & 6-locale parity
+npm run check:security
+
+# Run Fallow architecture boundary & dead-code checks
+npm run check:health
+
+# Production build + Service Worker sync injection
 npm run build
 ```
 

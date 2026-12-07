@@ -44,8 +44,15 @@ npm start
 ```
 The app will run at `http://localhost:4200/`.
 
-For full-stack Cloudflare Pages Functions and edge D1 testing:
+For full-stack Cloudflare Pages Functions and local D1 testing on `http://localhost:8788/`:
 ```bash
+# Authenticate Wrangler once (for Workers AI remote binding)
+npx wrangler login
+
+# Initialize local SQLite D1 schema (first time only)
+npm run db:schema:local
+
+# Build and launch Wrangler Pages dev server with live reload
 npm run dev:cloudflare
 ```
 

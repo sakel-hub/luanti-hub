@@ -64,7 +64,7 @@ export const HOVER_EMBED_FALLBACK_READY_MS = 320;
       [class.origin-left]="isFirst()"
       [class.origin-right]="isLast()"
       [class.origin-center]="!isFirst() && !isLast()"
-      class="group relative flex flex-col h-full min-h-[352px] w-full max-w-sm rounded-2xl glass-card cursor-pointer transition-[transform,box-shadow,border-color] duration-300 ease-out hover:scale-105 sm:hover:scale-[1.06] hover:-translate-y-1.5 hover:z-30 overflow-hidden">
+      class="group relative flex flex-col h-full min-h-[352px] w-full max-w-sm rounded-2xl glass-card cursor-pointer scale-100 translate-y-0 transition-[transform,translate,scale,box-shadow,border-color] motion-reduce:transition-none duration-300 ease-out hover:scale-105 sm:hover:scale-[1.06] hover:-translate-y-1.5 hover:z-30 overflow-hidden">
 
       <!-- Thumbnail with True 16:9 Widescreen Aspect Ratio + Desktop Hover Video Preview -->
       <div class="relative w-full aspect-video flex-shrink-0">

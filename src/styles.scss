@@ -2,6 +2,19 @@
 
 @variant dark (&:where(.dark, .dark *));
 
+:root {
+  --luanti-btn-transition:
+    background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    translate 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    scale 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    rotate 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 html {
   scrollbar-gutter: stable;
 }
@@ -249,7 +262,7 @@ select:disabled {
   background: var(--btn-bg);
   border: 1px solid var(--btn-border);
   box-shadow: var(--btn-shadow);
-  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: var(--luanti-btn-transition);
 }
 
 :is(.glass-btn, .glass-btn-sky, .glass-btn-primary, .glass-btn-amber, .glass-btn-rose, .glass-btn-emerald, .glass-btn-purple):hover:not(:disabled) {
@@ -408,7 +421,7 @@ select:disabled {
   background: var(--btn-bg);
   border: 1px solid var(--btn-border);
   box-shadow: var(--btn-shadow);
-  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: var(--luanti-btn-transition);
 }
 
 :is(.glass-icon-btn, .glass-icon-btn-rose, .glass-icon-btn-sky, .glass-icon-btn-amber):hover:not(:disabled),
@@ -446,7 +459,7 @@ select:disabled {
     0 0 22px -3px rgba(244, 63, 94, 0.38),
     inset 0 1px 0 0 rgba(255, 255, 255, 0.36),
     inset 0 0 12px rgba(244, 63, 94, 0.12);
-  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: var(--luanti-btn-transition);
 }
 
 .glass-icon-btn-sky {
@@ -510,7 +523,7 @@ select:disabled {
     0 0 22px -3px rgba(245, 158, 11, 0.38),
     inset 0 1px 0 0 rgba(255, 255, 255, 0.36),
     inset 0 0 12px rgba(245, 158, 11, 0.12);
-  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: var(--luanti-btn-transition);
 }
 
 .glass-pill {

@@ -157,7 +157,7 @@ import {
               </svg>
 
               <!-- Portrait Poster Card -->
-              <div class="relative w-32 h-48 sm:w-40 sm:h-60 md:w-44 md:h-64 rounded-2xl glass-card group-hover:border-rose-500/70 shadow-2xl overflow-hidden z-10 flex flex-col justify-end transition-[transform,border-color,box-shadow]">
+              <div class="relative w-32 h-48 sm:w-40 sm:h-60 md:w-44 md:h-64 rounded-2xl glass-card group-hover:border-rose-500/70 shadow-2xl overflow-hidden z-10 flex flex-col justify-end transition-[transform,translate,scale,border-color,box-shadow]">
 
                 <!-- High-Resolution Poster Image -->
                 <img
