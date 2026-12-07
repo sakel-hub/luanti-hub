@@ -1,4 +1,4 @@
-import { Injectable, signal, inject, effect, untracked } from '@angular/core';
+import { Injectable, computed, signal, inject, effect, untracked } from '@angular/core';
 import { NavigationEnd } from '@angular/router';
 import { filter } from 'rxjs';
 import {
@@ -102,7 +102,9 @@ import {
 } from './catalog/catalog-filter.store';
 import {
   CATEGORY_HUB_SYNC_TAGS,
-  getCategorySwimlaneRuleById
+  RECOMMENDED_SWIMLANE_ID,
+  getCategorySwimlaneRuleById,
+  isRecommendedSwimlaneId
 } from '../domain/category-swimlanes.domain';
 import {
   CatalogSwimlanesStore,
@@ -463,6 +465,8 @@ export class PackageService {
       this._sortBy.set('updated');
     } else if (promo.row_sort_by === 'rating') {
       this._sortBy.set('score');
+    } else if (promo.row_sort_by === 'trending') {
+      this._sortBy.set('relevance');
     } else {
       this._sortBy.set('downloads');
     }
@@ -1213,9 +1217,34 @@ export class PackageService {
     return this.filterStore.doesPackageSupportGame(pkg, rawGameSlug);
   }
 
-  readonly filteredPackages = this.filterStore.filteredPackages;
-  readonly visiblePackages = this.filterStore.visiblePackages;
-  readonly hasMorePackages = this.filterStore.hasMorePackages;
+  readonly filteredPackages = computed<LuantiPackage[]>(() => {
+    const selectedRow = this._selectedSwimlane();
+    const sortBy = this._sortBy();
+    if (isRecommendedSwimlaneId(selectedRow)) {
+      const filteredRec = this.filterStore.filterCatalogList(
+        this.swimlanesStore.allRecommendedFromFavorites()
+      );
+      if (sortBy === 'relevance' && this.activeCategoryHub() !== 'home') {
+        return this.swimlanesStore.orderWithAuthorDiversity(filteredRec, 2, CAROUSEL_CAP);
+      }
+      return filteredRec;
+    }
+    const base = this.filterStore.filteredPackages();
+    if (sortBy === 'relevance') {
+      return this.swimlanesStore.sortPackagesBySwimlaneRelevance(base, {
+        rowId: selectedRow,
+        selectedTag: this._selectedTag(),
+        gitMode: this._selectedSource() === 'git'
+      });
+    }
+    return base;
+  });
+  readonly visiblePackages = computed<LuantiPackage[]>(() =>
+    this.filteredPackages().slice(0, this._visibleCount())
+  );
+  readonly hasMorePackages = computed<boolean>(() =>
+    this.filteredPackages().length > this._visibleCount()
+  );
 
   private readonly _serverTop10Today = this.swimlanesStore._serverTop10Today;
   private readonly _serverTop10Week = this.swimlanesStore._serverTop10Week;
@@ -1232,6 +1261,7 @@ export class PackageService {
   readonly decentralizedGitPackages = this.swimlanesStore.decentralizedGitPackages;
   readonly automationMods = this.swimlanesStore.automationMods;
   readonly texturePacks = this.swimlanesStore.texturePacks;
+  readonly allRecommendedFromFavorites = this.swimlanesStore.allRecommendedFromFavorites;
   readonly recommendedFromFavorites = this.swimlanesStore.recommendedFromFavorites;
 
   constructor() {
@@ -2495,11 +2525,24 @@ export class PackageService {
       const source = params.get('source') || defaultSourceForPath;
       const tag = params.get('tag') || 'all';
       const game = params.get('game') || 'all';
-      const sort = (params.get('sort') as SortOption) || 'downloads';
+      const rawRow = params.get('row')?.trim() || null;
+      const validRow = isRecommendedSwimlaneId(rawRow)
+        ? RECOMMENDED_SWIMLANE_ID
+        : (getCategorySwimlaneRuleById(rawRow)?.id ?? null);
+      const rawSort = params.get('sort')?.trim().toLowerCase() || '';
+      const validSortSet = new Set<SortOption>([
+        'relevance',
+        'downloads',
+        'score',
+        'created',
+        'updated',
+        'title'
+      ]);
+      const sort: SortOption = validSortSet.has(rawSort as SortOption)
+        ? (rawSort as SortOption)
+        : (validRow ? 'relevance' : 'downloads');
       const favs = params.get('favs') === '1';
       const viewAll = params.get('view') === 'all';
-      const rawRow = params.get('row')?.trim() || null;
-      const validRow = getCategorySwimlaneRuleById(rawRow)?.id ?? null;
 
       this._searchInput.set(q);
       this._searchQuery.set(q);
@@ -5456,9 +5499,20 @@ export class PackageService {
     this.syncQueryParamsToUrl(false, true);
   }
 
+  viewAllRecommended(): void {
+    this.executeCategorySwimlaneViewAll({ kind: 'row', rowId: RECOMMENDED_SWIMLANE_ID });
+  }
+
+  viewAllCategoryRow(category: 'game' | 'mod' | 'txp' | 'git', rowId: string): void {
+    this._selectedSource.set(category === 'git' ? 'git' : 'all');
+    this._selectedType.set(category === 'git' ? 'all' : category);
+    this.executeCategorySwimlaneViewAll({ kind: 'row', rowId });
+  }
+
   executeCategorySwimlaneViewAll(action: CategorySwimlaneViewAllAction): void {
     if (action.kind === 'row') {
-      if (!getCategorySwimlaneRuleById(action.rowId)) {
+      const isRecRow = isRecommendedSwimlaneId(action.rowId);
+      if (!isRecRow && !getCategorySwimlaneRuleById(action.rowId)) {
         this.enterBrowseAllGrid();
         return;
       }
@@ -5470,15 +5524,16 @@ export class PackageService {
       this._searchQuery.set('');
       this._selectedTag.set('all');
       this._selectedGame.set('all');
+      this._sortBy.set('relevance');
       this._showFavoritesOnly.set(false);
       this._browseAllGrid.set(false);
-      this._selectedSwimlane.set(action.rowId);
+      this._selectedSwimlane.set(isRecRow ? RECOMMENDED_SWIMLANE_ID : action.rowId);
       this._visibleCount.set(PAGE_SIZE);
       this.syncQueryParamsToUrl(false, true);
       return;
     }
     if (action.kind === 'tag') {
-      this.setTagFilter(action.tag);
+      this.setTagFilter(action.tag, 'relevance');
       return;
     }
     if (action.kind === 'game') {
@@ -5500,6 +5555,7 @@ export class PackageService {
     if (action.kind === 'type') {
       this.saveCurrentCatalogScrollPosition();
       this._selectedType.set(action.type);
+      this._sortBy.set('relevance');
       this._browseAllGrid.set(false);
       this._visibleCount.set(PAGE_SIZE);
       this.syncQueryParamsToUrl(false, true);
@@ -5597,18 +5653,32 @@ export class PackageService {
     this.navigatePreservingScroll(['/'], undefined, true);
   }
 
-  setTagFilter(tag: string): void {
+  setTagFilter(tag: string, preferredSort?: SortOption): void {
     const current = this._selectedTag();
     const hadRowFilter = Boolean(this._selectedSwimlane());
-    if (tag === 'all' && current === 'all' && !hadRowFilter) return;
+    const hadGitSubType = this._selectedSource() === 'git' && this._selectedType() !== 'all';
+    if (tag === 'all' && current === 'all' && !hadRowFilter && !hadGitSubType) return;
     this.saveCurrentCatalogScrollPosition();
     const next = tag === 'all' ? 'all' : (current.toLowerCase() === tag.toLowerCase() ? 'all' : tag);
     this._selectedSwimlane.set(null);
     this._selectedTag.set(next);
     if (next !== 'all') {
+      if (preferredSort) {
+        this._sortBy.set(preferredSort);
+      }
       this._browseAllGrid.set(false);
-    } else if (this.activeCategoryHub() !== 'home' && !this.isSearchGridActive()) {
-      this._browseAllGrid.set(true);
+    } else {
+      if (hadGitSubType && current === 'all') {
+        this._selectedType.set('all');
+        this._browseAllGrid.set(true);
+      } else {
+        if (this.activeCategoryHub() === 'home' && hadRowFilter && this._sortBy() === 'relevance') {
+          this._sortBy.set('downloads');
+        }
+        if (this.activeCategoryHub() !== 'home') {
+          this._browseAllGrid.set(true);
+        }
+      }
     }
     this._visibleCount.set(PAGE_SIZE);
     this.syncQueryParamsToUrl(false, true);

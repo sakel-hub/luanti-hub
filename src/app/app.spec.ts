@@ -19511,6 +19511,584 @@ core.register_node(modname .. ":panel", {
     expect(pkgService.filteredPackages().map(p => p.id)).toEqual(['TexDev/sharp_pack']);
   });
 
+  it('should select #16px tag on Texture Packs Pixel Art View All, promote & highlight active row tags, and render curated row pill when no tag matches', async () => {
+    const pkgService = TestBed.inject(PackageService);
+    const { CatalogComponent } = await import('./features/catalog/catalog.component');
+
+    const makeTxp = (overrides: Partial<LuantiPackage>): LuantiPackage => ({
+      id: 'Author/txp',
+      author: 'Author',
+      name: 'txp',
+      title: 'Texture Pack',
+      short_desc: '',
+      thumbnail: 'https://content.luanti.org/uploads/txp.png',
+      banner: 'https://content.luanti.org/uploads/txp.png',
+      score: 4.5,
+      license: 'CC-BY-SA-4.0',
+      type: 'txp',
+      source: 'official',
+      sources: ['official'],
+      downloads: 1000,
+      tags: [],
+      ...overrides
+    });
+
+    const classic16 = makeTxp({
+      id: 'Artist1/soothing16',
+      author: 'Artist1',
+      name: 'soothing16',
+      title: 'Soothing 16',
+      short_desc: 'Warm 16px classic pack',
+      tags: ['16px'],
+      _searchBlob: 'artist1 soothing16 soothing 16 warm 16px classic pack',
+      game_support: [{ supports: true, game: { id: 'Luanti/minetest_game', author: 'Luanti', name: 'minetest_game', title: 'Minetest Game' } }],
+      downloads: 50000
+    });
+    const descOnly16 = makeTxp({
+      id: 'Artist2/fake16_hd',
+      author: 'Artist2',
+      name: 'fake16_hd',
+      title: 'HD Upgrade',
+      short_desc: 'Upscaled from 16px vanilla to 64px',
+      tags: ['64px'],
+      _searchBlob: 'artist2 fake16_hd hd upgrade upscaled from 16px vanilla to 64px',
+      downloads: 20000
+    });
+    const hd32 = makeTxp({
+      id: 'Artist3/crisp32',
+      author: 'Artist3',
+      name: 'crisp32',
+      title: 'Crisp 32',
+      short_desc: '32px resource pack',
+      tags: ['32px', '128px'],
+      _searchBlob: 'artist3 crisp32 crisp 32 32px resource pack',
+      downloads: 30000
+    });
+
+    (pkgService as any)._packages.set([classic16, descOnly16, hd32]);
+    (pkgService as any)._isLoading.set(false);
+    pkgService.selectPrimaryNavTab('txp');
+
+    // 1. Pixel Art & Classic (16px) View All selects ?tag=16px directly, highlights #16px, and excludes description-only 16px matches
+    const pixelLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'txp-pixel-art');
+    expect(pixelLane).toBeDefined();
+    expect(pixelLane!.viewAllAction).toEqual({ kind: 'tag', tag: '16px' });
+    expect(pixelLane!.packages.map(p => p.id)).toEqual(['Artist1/soothing16']);
+
+    pkgService.executeCategorySwimlaneViewAll(pixelLane!.viewAllAction);
+    expect(pkgService.selectedTag()).toBe('16px');
+    expect(pkgService.selectedSwimlane()).toBeNull();
+    expect(pkgService.filteredPackages().map(p => p.id)).toEqual(['Artist1/soothing16']);
+
+    const fixture = TestBed.createComponent(CatalogComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const buttons16 = Array.from(el.querySelectorAll('button'));
+    const allTagsBtn16 = buttons16.find(b => b.textContent?.trim() === 'All Tags');
+    const tag16Btn = buttons16.find(b => b.textContent?.trim() === '#16px');
+    expect(allTagsBtn16?.getAttribute('aria-pressed')).toBe('false');
+    expect(allTagsBtn16?.className).not.toContain('bg-sky-500/25');
+    expect(tag16Btn?.getAttribute('aria-pressed')).toBe('true');
+    expect(tag16Btn?.className).toContain('bg-sky-500/25');
+
+    // 2. High-Definition 32px+ (?row=txp-high-def) promotes and highlights matching resolution tags (32px, 64px, 128px)
+    pkgService.selectPrimaryNavTab('txp');
+    const hdLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'txp-high-def');
+    expect(hdLane).toBeDefined();
+    pkgService.executeCategorySwimlaneViewAll(hdLane!.viewAllAction);
+    expect(pkgService.selectedSwimlane()).toBe('txp-high-def');
+    expect(pkgService.selectedTag()).toBe('all');
+    fixture.detectChanges();
+
+    const buttonsHd = Array.from(el.querySelectorAll('button'));
+    const btn32 = buttonsHd.find(b => b.textContent?.trim() === '#32px');
+    const btn64 = buttonsHd.find(b => b.textContent?.trim() === '#64px');
+    const btn128 = buttonsHd.find(b => b.textContent?.trim() === '#128px+');
+    expect(btn32?.getAttribute('aria-pressed')).toBe('true');
+    expect(btn64?.getAttribute('aria-pressed')).toBe('true');
+    expect(btn128?.getAttribute('aria-pressed')).toBe('true');
+    expect(btn32?.className).toContain('bg-sky-500/25');
+    expect(buttonsHd.find(b => b.textContent?.trim() === '#16px')?.getAttribute('aria-pressed')).toBe('false');
+
+    // Clicking a highlighted tag narrows strictly to that tag
+    btn32?.click();
+    fixture.detectChanges();
+    expect(pkgService.selectedTag()).toBe('32px');
+    expect(pkgService.selectedSwimlane()).toBeNull();
+    expect(pkgService.filteredPackages().map(p => p.id)).toEqual(['Artist3/crisp32']);
+
+    // 3. Curated non-tag row (txp-minetest-game) renders a dismissible highlighted collection pill in the Tags bar
+    pkgService.selectPrimaryNavTab('txp');
+    const mtgLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'txp-minetest-game');
+    expect(mtgLane).toBeDefined();
+    pkgService.executeCategorySwimlaneViewAll(mtgLane!.viewAllAction);
+    fixture.detectChanges();
+
+    const buttonsMtg = Array.from(el.querySelectorAll('button'));
+    const curatedPill = buttonsMtg.find(b => b.textContent?.trim() === 'For Minetest Game');
+    expect(curatedPill).toBeDefined();
+    expect(curatedPill?.getAttribute('aria-pressed')).toBe('true');
+    expect(curatedPill?.className).toContain('bg-sky-500/25');
+
+    // Clicking the curated pill clears the row filter
+    curatedPill?.click();
+    fixture.detectChanges();
+    expect(pkgService.selectedSwimlane()).toBeNull();
+    expect(pkgService.selectedTag()).toBe('all');
+    expect(pkgService.isSearchGridActive()).toBe(true);
+    fixture.destroy();
+  });
+
+  it('should open full ?row=recommended View All grids across Home and Category Hubs and avoid category pre-truncation', async () => {
+    const pkgService = TestBed.inject(PackageService);
+    const settingsService = TestBed.inject(SettingsService);
+    const { CatalogComponent } = await import('./features/catalog/catalog.component');
+    const { CAROUSEL_CAP } = await import('./core/services/catalog/catalog-filter.store');
+
+    const favSeed: LuantiPackage = {
+      id: 'FavSeed/fav_pack',
+      author: 'FavSeed',
+      name: 'fav_pack',
+      title: 'Favorite Seed Pack',
+      short_desc: 'Seed favorite',
+      thumbnail: 'https://content.luanti.org/uploads/seed.png',
+      banner: 'https://content.luanti.org/uploads/seed.png',
+      score: 4.9,
+      license: 'MIT',
+      type: 'mod',
+      source: 'official',
+      sources: ['official'],
+      downloads: 120000,
+      tags: ['survival', 'adventure__rpg'],
+      _searchBlob: 'favseed fav_pack favorite seed pack'
+    };
+
+    const manyMods: LuantiPackage[] = Array.from({ length: 30 }, (_, idx) => ({
+      id: `Modder${idx}/top_mod_${idx}`,
+      author: `Modder${idx}`,
+      name: `top_mod_${idx}`,
+      title: `Top Mod ${String(idx).padStart(2, '0')}`,
+      short_desc: 'Popular survival mod',
+      thumbnail: 'https://content.luanti.org/uploads/mod.png',
+      banner: 'https://content.luanti.org/uploads/mod.png',
+      score: 4.8,
+      license: 'MIT',
+      type: 'mod',
+      source: 'official',
+      sources: ['official'],
+      downloads: 90000 - idx * 500,
+      daily_downloads: 100 - idx,
+      tags: ['survival'],
+      _searchBlob: `modder${idx} top_mod_${idx} popular survival mod`
+    }));
+
+    const recGames: LuantiPackage[] = [
+      {
+        id: 'GameDev1/zeta_quest',
+        author: 'GameDev1',
+        name: 'zeta_quest',
+        title: 'Zeta Quest',
+        short_desc: 'Survival voxel game',
+        thumbnail: 'https://content.luanti.org/uploads/g1.png',
+        banner: 'https://content.luanti.org/uploads/g1.png',
+        score: 4.6,
+        license: 'GPL-3.0-only',
+        type: 'game',
+        source: 'official',
+        sources: ['official'],
+        downloads: 800,
+        tags: ['survival', 'category_survival'],
+        _searchBlob: 'gamedev1 zeta_quest survival voxel game'
+      },
+      {
+        id: 'GameDev2/alpha_odyssey',
+        author: 'GameDev2',
+        name: 'alpha_odyssey',
+        title: 'Alpha Odyssey',
+        short_desc: 'RPG survival world',
+        thumbnail: 'https://content.luanti.org/uploads/g2.png',
+        banner: 'https://content.luanti.org/uploads/g2.png',
+        score: 4.4,
+        license: 'MIT',
+        type: 'game',
+        source: 'official',
+        sources: ['official'],
+        downloads: 600,
+        tags: ['survival', 'adventure__rpg', 'category_adventure'],
+        _searchBlob: 'gamedev2 alpha_odyssey rpg survival world'
+      }
+    ];
+
+    const recTxp: LuantiPackage = {
+      id: 'TexDev1/survival_16',
+      author: 'TexDev1',
+      name: 'survival_16',
+      title: 'Survival 16px',
+      short_desc: 'Survival resource pack',
+      thumbnail: 'https://content.luanti.org/uploads/t1.png',
+      banner: 'https://content.luanti.org/uploads/t1.png',
+      score: 4.5,
+      license: 'CC-BY-SA-4.0',
+      type: 'txp',
+      source: 'official',
+      sources: ['official'],
+      downloads: 400,
+      tags: ['survival', '16px'],
+      _searchBlob: 'texdev1 survival_16 survival resource pack'
+    };
+
+    const prevFavs = settingsService.favorites();
+    settingsService.favorites.set(['FavSeed/fav_pack']);
+
+    try {
+      (pkgService as any)._packages.set([favSeed, ...manyMods, ...recGames, recTxp]);
+      (pkgService as any)._isLoading.set(false);
+
+      // 1. Category pre-truncation fix: Games & Texture Packs Recommended lanes still populate even with >24 higher-scoring Mods
+      pkgService.selectPrimaryNavTab('game');
+      const gameRecLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'game-recommended');
+      expect(gameRecLane).toBeDefined();
+      expect(gameRecLane!.viewAllAction).toEqual({ kind: 'row', rowId: 'recommended' });
+      expect(gameRecLane!.packages.map(p => p.id).sort()).toEqual([
+        'GameDev1/zeta_quest',
+        'GameDev2/alpha_odyssey'
+      ]);
+
+      pkgService.selectPrimaryNavTab('txp');
+      const txpRecLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'txp-recommended');
+      expect(txpRecLane).toBeDefined();
+      expect(txpRecLane!.viewAllAction).toEqual({ kind: 'row', rowId: 'recommended' });
+      expect(txpRecLane!.packages.map(p => p.id)).toEqual(['TexDev1/survival_16']);
+
+      // 2. Home View All opens full ?row=recommended grid (> CAROUSEL_CAP items), never switches to Favorites, and excludes favorited seed
+      pkgService.selectPrimaryNavTab('all');
+      pkgService.viewAllRecommended();
+      expect(pkgService.selectedSwimlane()).toBe('recommended');
+      expect(pkgService.sortBy()).toBe('relevance');
+      expect(pkgService.hasActiveFilters()).toBe(true);
+      expect(pkgService.showFavoritesOnly()).toBe(false);
+      expect(pkgService.isSearchGridActive()).toBe(true);
+      expect(pkgService.filteredPackages().length).toBe(33);
+      expect(pkgService.filteredPackages().length).toBeGreaterThan(CAROUSEL_CAP);
+      expect(pkgService.filteredPackages().some(p => p.id === 'FavSeed/fav_pack')).toBe(false);
+
+      const fixture = TestBed.createComponent(CatalogComponent);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.textContent).toContain('Recommended From Your Favorites');
+      const homeRecPill = Array.from(el.querySelectorAll('button')).find(
+        b => b.textContent?.trim() === 'Recommended From Your Favorites'
+      );
+      expect(homeRecPill).toBeDefined();
+      expect(homeRecPill?.getAttribute('aria-pressed')).toBe('true');
+
+      // 3. Games Recommended View All shows scoped recommended games, localized title, supports sorting, and round-trips via URL
+      pkgService.selectPrimaryNavTab('game');
+      pkgService.executeCategorySwimlaneViewAll(gameRecLane!.viewAllAction);
+      fixture.detectChanges();
+      expect(pkgService.selectedSwimlane()).toBe('recommended');
+      expect(pkgService.filteredPackages().map(p => p.id).sort()).toEqual([
+        'GameDev1/zeta_quest',
+        'GameDev2/alpha_odyssey'
+      ]);
+      expect(el.textContent).toContain('Recommended Games For You');
+      const gameRecPill = Array.from(el.querySelectorAll('button')).find(
+        b => b.textContent?.trim() === 'Recommended Games For You'
+      );
+      expect(gameRecPill?.getAttribute('aria-pressed')).toBe('true');
+
+      pkgService.setSortBy('title');
+      expect(pkgService.filteredPackages().map(p => p.id)).toEqual([
+        'GameDev2/alpha_odyssey',
+        'GameDev1/zeta_quest'
+      ]);
+
+      // Switching back to Most Downloaded actually sorts by downloads (highest downloads first)
+      pkgService.setSortBy('downloads');
+      expect(pkgService.filteredPackages().map(p => p.id)).toEqual([
+        'GameDev1/zeta_quest',
+        'GameDev2/alpha_odyssey'
+      ]);
+
+      // Bare ?row=recommended URL defaults to relevance sort; invalid ?sort= falls back safely
+      (pkgService as any).syncStateFromUrl('/games?row=recommended');
+      expect(pkgService.activeCategoryHub()).toBe('game');
+      expect(pkgService.selectedSwimlane()).toBe('recommended');
+      expect(pkgService.sortBy()).toBe('relevance');
+      expect(pkgService.isSearchGridActive()).toBe(true);
+
+      (pkgService as any).syncStateFromUrl('/games?row=recommended&sort=invalid_sort');
+      expect(pkgService.sortBy()).toBe('relevance');
+      (pkgService as any).syncStateFromUrl('/games?sort=invalid_sort');
+      expect(pkgService.sortBy()).toBe('downloads');
+
+      fixture.destroy();
+    } finally {
+      settingsService.favorites.set(prevFavs);
+      pkgService.resetFilters(false);
+    }
+  });
+
+  it('should match carousel order via sort=relevance on View All, route Trending/Automation/Git sub-types accurately, and omit "Engine" from Mod labels', async () => {
+    const pkgService = TestBed.inject(PackageService);
+    const { CatalogComponent } = await import('./features/catalog/catalog.component');
+    const { en: EN_TRANSLATIONS } = await import('./core/i18n/locales/en');
+
+    const nowIso = new Date().toISOString();
+    const oldIso = '2020-01-01T00:00:00Z';
+
+    const makeItem = (overrides: Partial<LuantiPackage>): LuantiPackage => ({
+      id: 'Author/pkg',
+      author: 'Author',
+      name: 'pkg',
+      title: 'Package',
+      short_desc: 'Description',
+      thumbnail: 'https://content.luanti.org/uploads/thumb.png',
+      banner: 'https://content.luanti.org/uploads/thumb.png',
+      score: 4.5,
+      license: 'MIT',
+      type: 'mod',
+      source: 'official',
+      sources: ['official'],
+      downloads: 1000,
+      tags: [],
+      updated_at: nowIso,
+      created_at: nowIso,
+      _searchBlob: 'author pkg package description',
+      ...overrides
+    });
+
+    const modTrendingNow = makeItem({
+      id: 'TrendDev/hot_mod',
+      author: 'TrendDev',
+      name: 'hot_mod',
+      title: 'Hot Trending Mod',
+      type: 'mod',
+      downloads: 5000,
+      daily_downloads: 400,
+      weekly_downloads: 1800,
+      weekly_views: 2000,
+      conversion_rate: 0.45,
+      favorites_count: 80,
+      score: 4.9,
+      updated_at: nowIso,
+      tags: ['transport']
+    });
+    const modMesecons = makeItem({
+      id: 'CircuitDev/mesecons_helper',
+      author: 'CircuitDev',
+      name: 'mesecons_helper',
+      title: 'Circuit Helper',
+      type: 'mod',
+      downloads: 20000,
+      daily_downloads: 90,
+      weekly_downloads: 400,
+      updated_at: nowIso,
+      tags: []
+    });
+    const modLegacyHighDl = makeItem({
+      id: 'LegacyDev/old_giant',
+      author: 'LegacyDev',
+      name: 'old_giant',
+      title: 'Legacy Giant Mod',
+      type: 'mod',
+      downloads: 500000,
+      daily_downloads: 0,
+      weekly_downloads: 0,
+      conversion_rate: 0.05,
+      score: 3.0,
+      updated_at: oldIso,
+      tags: ['technology']
+    });
+    const gameWithTechTag = makeItem({
+      id: 'GameTech/robo_game',
+      author: 'GameTech',
+      name: 'robo_game',
+      title: 'Robo Game',
+      type: 'game',
+      downloads: 300000,
+      tags: ['technology', 'category_adventure'],
+      updated_at: nowIso
+    });
+    const advGameTrending = makeItem({
+      id: 'AdvHero/new_rpg',
+      author: 'AdvHero',
+      name: 'new_rpg',
+      title: 'New RPG',
+      type: 'game',
+      downloads: 4000,
+      daily_downloads: 300,
+      weekly_downloads: 1200,
+      score: 4.9,
+      tags: ['category_adventure'],
+      updated_at: nowIso
+    });
+    const advGameOld = makeItem({
+      id: 'AdvOld/old_rpg',
+      author: 'AdvOld',
+      name: 'old_rpg',
+      title: 'Old RPG',
+      type: 'game',
+      downloads: 250000,
+      daily_downloads: 0,
+      weekly_downloads: 0,
+      score: 3.1,
+      tags: ['category_adventure'],
+      updated_at: oldIso
+    });
+    const gitMod = makeItem({
+      id: 'GitModder/git_rail',
+      author: 'GitModder',
+      name: 'git_rail',
+      title: 'Git Rail Mod',
+      type: 'mod',
+      source: 'git',
+      sources: ['git'],
+      repo_url: 'https://github.com/GitModder/git_rail',
+      author_id: 'usr-git-1',
+      latest_commit_sha: 'abcdef1234567',
+      tags: ['transport', 'git'],
+      downloads: 1200
+    });
+    const txpHot16 = makeItem({
+      id: 'TexHot/pixel16_hot',
+      author: 'TexHot',
+      name: 'pixel16_hot',
+      title: 'Hot 16px',
+      type: 'txp',
+      downloads: 3000,
+      daily_downloads: 250,
+      weekly_downloads: 900,
+      score: 4.9,
+      tags: ['16px'],
+      updated_at: nowIso
+    });
+    const txpOld16 = makeItem({
+      id: 'TexOld/pixel16_old',
+      author: 'TexOld',
+      name: 'pixel16_old',
+      title: 'Old 16px',
+      type: 'txp',
+      downloads: 180000,
+      daily_downloads: 0,
+      weekly_downloads: 0,
+      score: 3.2,
+      tags: ['16px'],
+      updated_at: oldIso
+    });
+
+    (pkgService as any)._packages.set([
+      modLegacyHighDl,
+      modTrendingNow,
+      modMesecons,
+      gameWithTechTag,
+      advGameOld,
+      advGameTrending,
+      gitMod,
+      txpOld16,
+      txpHot16
+    ]);
+    (pkgService as any)._isLoading.set(false);
+
+    try {
+      // 1. Trending Mods on /mods & Home's Trending viewAll preserve exact relevance order (hot_mod before old_giant)
+      pkgService.selectPrimaryNavTab('mod');
+      const trendingLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'mod-trending');
+      expect(trendingLane).toBeDefined();
+      expect(trendingLane!.viewAllAction).toEqual({ kind: 'row', rowId: 'mod-trending' });
+      const expectedTrendingOrder = trendingLane!.packages.map(p => p.id);
+      expect(expectedTrendingOrder[0]).toBe('TrendDev/hot_mod');
+
+      pkgService.executeCategorySwimlaneViewAll(trendingLane!.viewAllAction);
+      expect(pkgService.selectedSwimlane()).toBe('mod-trending');
+      expect(pkgService.sortBy()).toBe('relevance');
+      expect(pkgService.filteredPackages().map(p => p.id)).toEqual(expectedTrendingOrder);
+
+      // Explicit sort switch to Most Downloaded re-orders by all-time downloads
+      pkgService.setSortBy('downloads');
+      expect(pkgService.filteredPackages()[0].id).toBe('LegacyDev/old_giant');
+
+      // Home's Trending Mods View All routes to /mods?row=mod-trending&sort=relevance
+      pkgService.selectPrimaryNavTab('all');
+      pkgService.viewAllCategoryRow('mod', 'mod-trending');
+      expect(pkgService.activeCategoryHub()).toBe('mod');
+      expect(pkgService.selectedSwimlane()).toBe('mod-trending');
+      expect(pkgService.sortBy()).toBe('relevance');
+      expect(pkgService.filteredPackages().map(p => p.id)).toEqual(expectedTrendingOrder);
+
+      // 2. Home's Automation Mods View All opens /mods?row=mod-automation&sort=relevance with mesecons included & games excluded
+      const autoLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'mod-automation');
+      expect(autoLane).toBeDefined();
+      pkgService.selectPrimaryNavTab('all');
+      pkgService.viewAllCategoryRow('mod', 'mod-automation');
+      expect(pkgService.activeCategoryHub()).toBe('mod');
+      expect(pkgService.selectedSwimlane()).toBe('mod-automation');
+      expect(pkgService.sortBy()).toBe('relevance');
+      const autoIds = pkgService.filteredPackages().map(p => p.id);
+      expect(autoIds).toEqual(autoLane!.packages.map(p => p.id));
+      expect(autoIds).toContain('CircuitDev/mesecons_helper');
+      expect(autoIds).not.toContain('GameTech/robo_game');
+
+      // 3. Games category_* & Texture Packs #16px View All preserve relevance order and All Tags stays in browseAllGrid
+      pkgService.selectPrimaryNavTab('game');
+      const advLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'game-adventure-rpg');
+      expect(advLane).toBeDefined();
+      pkgService.executeCategorySwimlaneViewAll(advLane!.viewAllAction);
+      expect(pkgService.sortBy()).toBe('relevance');
+      expect(pkgService.filteredPackages().map(p => p.id)).toEqual(advLane!.packages.map(p => p.id));
+      expect(pkgService.filteredPackages()[0].id).toBe('AdvHero/new_rpg');
+      pkgService.setTagFilter('all');
+      expect(pkgService.browseAllGrid()).toBe(true);
+
+      pkgService.selectPrimaryNavTab('txp');
+      const pixelLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'txp-pixel-art');
+      expect(pixelLane).toBeDefined();
+      pkgService.executeCategorySwimlaneViewAll(pixelLane!.viewAllAction);
+      expect(pkgService.selectedTag()).toBe('16px');
+      expect(pkgService.sortBy()).toBe('relevance');
+      expect(pkgService.filteredPackages().map(p => p.id)).toEqual(pixelLane!.packages.map(p => p.id));
+      expect(pkgService.filteredPackages()[0].id).toBe('TexHot/pixel16_hot');
+
+      // 4. Git Mods View All displays "Git Mods" heading & pill without "Engine" wording
+      pkgService.selectPrimaryNavTab('git');
+      const gitModsLane = pkgService.activeCategorySwimlanes().find(l => l.id === 'git-mods');
+      expect(gitModsLane).toBeDefined();
+      pkgService.executeCategorySwimlaneViewAll(gitModsLane!.viewAllAction);
+      expect(pkgService.sortBy()).toBe('relevance');
+      expect(pkgService.filteredPackages().map(p => p.id)).toEqual(['GitModder/git_rail']);
+
+      const fixture = TestBed.createComponent(CatalogComponent);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.textContent).toContain('Git Mods');
+      expect(el.textContent).not.toContain('Git Engine Mods');
+      const gitModPill = Array.from(el.querySelectorAll('button')).find(
+        b => b.textContent?.trim() === 'Git Mods'
+      );
+      expect(gitModPill?.getAttribute('aria-pressed')).toBe('true');
+      fixture.destroy();
+
+      // Clicking "All Tags" on /git?type=mod clears the sub-type and stays in /git?view=all
+      pkgService.setTagFilter('all');
+      expect(pkgService.selectedSource()).toBe('git');
+      expect(pkgService.selectedType()).toBe('all');
+      expect(pkgService.activeCategoryHub()).toBe('git');
+      expect(pkgService.browseAllGrid()).toBe(true);
+
+      // Verify Mod labels dropped "Engine"
+      expect(EN_TRANSLATIONS.hero.categoryMod).toBe('Mod');
+      expect(EN_TRANSLATIONS.carousel.gitMods).toBe('Git Mods');
+      expect(EN_TRANSLATIONS.hero.categoryMod).not.toContain('Engine');
+      expect(EN_TRANSLATIONS.carousel.gitMods).not.toContain('Engine');
+      expect(EN_TRANSLATIONS.carousel.infoHeroMods).not.toContain('engine');
+      expect(EN_TRANSLATIONS.carousel.infoModsRecentlyAdded).not.toContain('engine');
+      expect(EN_TRANSLATIONS.carousel.infoGitMods).not.toContain('engine');
+      expect(EN_TRANSLATIONS.card.typeModTooltip).not.toContain('Engine');
+    } finally {
+      pkgService.resetFilters(false);
+    }
+  });
+
   it('should back category tag index with D1 offline/online sync, reconcile author tag edits in promo_tag_packages, filter selectable tags by package type, and guard recently mutated packages', async () => {
     const pkgService = TestBed.inject(PackageService);
     const {

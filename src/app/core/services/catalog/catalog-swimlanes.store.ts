@@ -26,7 +26,10 @@ import {
   CATEGORY_SWIMLANE_ROW_RULES,
   CategoryHubContext,
   CategorySwimlaneRowRule,
+  RECOMMENDED_SWIMLANE_ID,
   countPackageTagMatches,
+  getCategorySwimlaneRuleById,
+  getCategorySwimlaneRuleByViewAllTag,
   hasAnyTagOrWholeWordKeyword,
   matchesCategoryHub,
   matchesCategorySwimlaneRule
@@ -914,6 +917,38 @@ export class CatalogSwimlanesStore {
       .map(entry => entry.pkg);
   }
 
+  sortPackagesBySwimlaneRelevance(
+    items: readonly LuantiPackage[],
+    options?: { rowId?: string | null; selectedTag?: string | null; gitMode?: boolean }
+  ): LuantiPackage[] {
+    if (items.length <= 1) return [...items];
+    const tag = options?.selectedTag?.trim();
+    const rule =
+      getCategorySwimlaneRuleById(options?.rowId) ??
+      (tag && tag.toLowerCase() !== 'all' ? getCategorySwimlaneRuleByViewAllTag(tag) : undefined);
+    const ignoreDependencyPenalty = Boolean(rule?.ignoreDependencyPenalty);
+    const bonusFn: ((pkg: LuantiPackage) => number) | undefined =
+      rule?.id === 'git-originals'
+        ? (pkg: LuantiPackage) => (pkg.latest_commit_sha ? 8 : 0) + 6
+        : rule && rule.tags.length > 0
+          ? (pkg: LuantiPackage) => countPackageTagMatches(pkg, rule.tags) * 10
+          : options?.gitMode
+            ? (pkg: LuantiPackage) =>
+                (pkg.latest_commit_sha ? 8 : 0) +
+                (pkg.source === 'git' && !pkg.sources?.includes('official') ? 6 : 0)
+            : undefined;
+    const nowMs = Date.now();
+    return items
+      .map(pkg => ({
+        pkg,
+        score:
+          this.computeSwimlaneRelevance(pkg, nowMs, ignoreDependencyPenalty) +
+          (bonusFn ? bonusFn(pkg) : 0)
+      }))
+      .sort((a, b) => b.score - a.score)
+      .map(entry => entry.pkg);
+  }
+
   private applyTop10DiversityCap(sortedList: LuantiPackage[], maxPerAuthor = 2): LuantiPackage[] {
     const selected: LuantiPackage[] = [];
     const overflow: LuantiPackage[] = [];
@@ -1198,9 +1233,11 @@ export class CatalogSwimlanesStore {
     if (pool.length === 0) return [];
 
     const recentlyAdded = this.buildCategoryRecentlyAdded(pool, category);
-    const recommended = this.recommendedFromFavorites()
-      .filter(pkg => matchesCategoryHub(pkg, category))
-      .slice(0, CAROUSEL_CAP);
+    const recommended = this.orderWithAuthorDiversity(
+      this.allRecommendedFromFavorites().filter(pkg => matchesCategoryHub(pkg, category)),
+      2,
+      CAROUSEL_CAP
+    ).slice(0, CAROUSEL_CAP);
 
     const ruleLanes = CATEGORY_SWIMLANE_ROW_RULES.filter(r => r.category === category).map(rule =>
       this.buildSwimlaneFromRule(pool, rule)
@@ -1226,7 +1263,7 @@ export class CatalogSwimlanesStore {
           infoTooltipKey: 'carousel.infoRecommendedFavorites',
           packages: recommended,
           placement: 'beforeTop10Today',
-          viewAllAction: { kind: 'favorites' }
+          viewAllAction: { kind: 'row', rowId: RECOMMENDED_SWIMLANE_ID }
         },
         ...ruleLanes
       );
@@ -1248,16 +1285,7 @@ export class CatalogSwimlanesStore {
           infoTooltipKey: 'carousel.infoRecommendedFavorites',
           packages: recommended,
           placement: 'beforeTop10Today',
-          viewAllAction: { kind: 'favorites' }
-        },
-        {
-          id: 'mod-trending',
-          icon: 'flame',
-          titleKey: 'carousel.modsTrending',
-          infoTooltipKey: 'carousel.infoModsTrending',
-          packages: this.trendingPackages(),
-          placement: 'beforeTop10Today',
-          viewAllAction: { kind: 'browseAll' }
+          viewAllAction: { kind: 'row', rowId: RECOMMENDED_SWIMLANE_ID }
         },
         ...ruleLanes
       );
@@ -1279,7 +1307,7 @@ export class CatalogSwimlanesStore {
           infoTooltipKey: 'carousel.infoRecommendedFavorites',
           packages: recommended,
           placement: 'beforeTop10Today',
-          viewAllAction: { kind: 'favorites' }
+          viewAllAction: { kind: 'row', rowId: RECOMMENDED_SWIMLANE_ID }
         },
         ...ruleLanes
       );
@@ -1310,7 +1338,7 @@ export class CatalogSwimlanesStore {
           infoTooltipKey: 'carousel.infoRecommendedFavorites',
           packages: recommended,
           placement: 'beforeTop10Today',
-          viewAllAction: { kind: 'favorites' }
+          viewAllAction: { kind: 'row', rowId: RECOMMENDED_SWIMLANE_ID }
         },
         {
           id: 'git-games',
@@ -1364,7 +1392,35 @@ export class CatalogSwimlanesStore {
     return lanes.filter(lane => lane.packages.length > 0);
   });
 
-  readonly recommendedFromFavorites = computed<LuantiPackage[]>(() => {
+  orderWithAuthorDiversity(
+    list: LuantiPackage[],
+    maxPerAuthor = 2,
+    preferredSlots = CAROUSEL_CAP
+  ): LuantiPackage[] {
+    const selected: LuantiPackage[] = [];
+    const overflow: LuantiPackage[] = [];
+    const remaining: LuantiPackage[] = [];
+    const authorCounts = new Map<string, number>();
+
+    for (const pkg of list) {
+      if (selected.length >= preferredSlots) {
+        remaining.push(pkg);
+        continue;
+      }
+      const authorKey = String(pkg.author || '').toLowerCase();
+      const count = authorCounts.get(authorKey) || 0;
+      if (authorKey && count >= maxPerAuthor) {
+        overflow.push(pkg);
+        continue;
+      }
+      selected.push(pkg);
+      if (authorKey) authorCounts.set(authorKey, count + 1);
+    }
+
+    return [...selected, ...overflow, ...remaining];
+  }
+
+  readonly allRecommendedFromFavorites = computed<LuantiPackage[]>(() => {
     const rawFavs = this.settingsService.favorites();
     if (!Array.isArray(rawFavs) || rawFavs.length === 0) return [];
     const catalog = this.filterStore._packages();
@@ -1458,7 +1514,7 @@ export class CatalogSwimlanesStore {
 
         return hasSharedTag || hasSameAuthor || hasDirectDep || hasSharedEcosystemDep || hasExplicitFavGame;
       }),
-      CAROUSEL_CAP * 3,
+      Number.MAX_SAFE_INTEGER,
       cand => {
         let bonus = 0;
         let tagBonus = 0;
@@ -1513,30 +1569,12 @@ export class CatalogSwimlanesStore {
       }
     );
 
-    const selected: LuantiPackage[] = [];
-    const overflow: LuantiPackage[] = [];
-    const authorCounts = new Map<string, number>();
-    const MAX_PER_AUTHOR = 2;
-
-    for (const pkg of rankedCandidates) {
-      if (selected.length >= CAROUSEL_CAP) break;
-      const authorKey = String(pkg.author || '').toLowerCase();
-      const count = authorCounts.get(authorKey) || 0;
-      if (authorKey && count >= MAX_PER_AUTHOR) {
-        overflow.push(pkg);
-        continue;
-      }
-      selected.push(pkg);
-      if (authorKey) authorCounts.set(authorKey, count + 1);
-    }
-
-    for (const pkg of overflow) {
-      if (selected.length >= CAROUSEL_CAP) break;
-      selected.push(pkg);
-    }
-
-    return selected;
+    return this.orderWithAuthorDiversity(rankedCandidates, 2, CAROUSEL_CAP);
   });
+
+  readonly recommendedFromFavorites = computed<LuantiPackage[]>(() =>
+    this.allRecommendedFromFavorites().slice(0, CAROUSEL_CAP)
+  );
 
   private readonly userTasteProfile = computed(() => {
     const favIds = this.settingsService.favorites().map(id => id.toLowerCase());

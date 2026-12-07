@@ -263,6 +263,8 @@ export class CatalogFilterStore {
       this._selectedSource() !== 'all' ||
       this._selectedTag() !== 'all' ||
       this._selectedGame() !== 'all' ||
+      Boolean(this._selectedSwimlane()) ||
+      this._sortBy() === 'relevance' ||
       this._sortBy() === 'created' ||
       this._showFavoritesOnly()
     );
@@ -650,7 +652,7 @@ export class CatalogFilterStore {
       .slice(0, CAROUSEL_CAP);
   });
 
-  readonly filteredPackages = computed<LuantiPackage[]>(() => {
+  filterCatalogList(sourceList: readonly LuantiPackage[]): LuantiPackage[] {
     const q = this._searchQuery().trim().toLowerCase();
     const type = this._selectedType();
     const source = this._selectedSource();
@@ -670,7 +672,7 @@ export class CatalogFilterStore {
     const explicitGameMatcher = (p: Partial<LuantiPackage>, gameSlug: string) =>
       this.doesPackageExplicitlyTargetGame(p, gameSlug);
 
-    const filtered = this._packages().filter(pkg => {
+    const filtered = sourceList.filter(pkg => {
       if (pkg.status === 'delisted' || pkg.status === 'flagged') return false;
       if (activeRowRule) {
         if (isPackageDeprecated(pkg)) return false;
@@ -707,7 +709,7 @@ export class CatalogFilterStore {
           const hasExactTag =
             pkg.tags?.some(t => t.toLowerCase() === tag || t.toLowerCase() === tagKeyword) ||
             pkg.badge_tags?.some(bt => bt.toLowerCase() === tag || bt.toLowerCase() === tagKeyword);
-          if (tag.startsWith('category_')) {
+          if (tag.startsWith('category_') || TXP_RESOLUTION_TAG_SET.has(tag)) {
             if (!hasExactTag) return false;
           } else {
             const matchesSearchBlob = Boolean(
@@ -738,6 +740,10 @@ export class CatalogFilterStore {
           recentCreatedMsById.set(key, ms);
         }
       }
+    }
+
+    if (sortBy === 'relevance') {
+      return filtered;
     }
 
     return filtered.sort((a, b) => {
@@ -773,13 +779,7 @@ export class CatalogFilterStore {
       }
       return (b.downloads || 0) - (a.downloads || 0) || (b.contentdb_score || 0) - (a.contentdb_score || 0);
     });
-  });
+  }
 
-  readonly visiblePackages = computed<LuantiPackage[]>(() => {
-    return this.filteredPackages().slice(0, this._visibleCount());
-  });
-
-  readonly hasMorePackages = computed<boolean>(() => {
-    return this.filteredPackages().length > this._visibleCount();
-  });
+  readonly filteredPackages = computed<LuantiPackage[]>(() => this.filterCatalogList(this._packages()));
 }

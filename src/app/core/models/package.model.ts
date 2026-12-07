@@ -3,7 +3,7 @@ import { isUntrustedTunnelOrPrivateHost } from '../config/git-providers.config';
 export type PackageType = 'mod' | 'game' | 'txp' | 'modpack';
 export type PackageSource = 'official' | 'git' | 'mirror';
 export type GitProvider = 'codeberg' | 'mesehub' | 'gitlab' | 'github' | 'bitbucket' | 'contentdb' | 'forums' | 'custom';
-export type SortOption = 'downloads' | 'score' | 'created' | 'updated' | 'title';
+export type SortOption = 'relevance' | 'downloads' | 'score' | 'created' | 'updated' | 'title';
 
 export interface ContentDbTag {
   name: string;

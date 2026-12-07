@@ -10,7 +10,11 @@ import { SortOption } from '../../core/models/package.model';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { ORGANIC_CODE_TAG } from '../../core/config/package-utils.config';
-import { getCategorySwimlaneRuleById } from '../../core/domain/category-swimlanes.domain';
+import {
+  getCategorySwimlaneRuleById,
+  getRecommendedTitleKeyForCategory,
+  isRecommendedSwimlaneId
+} from '../../core/domain/category-swimlanes.domain';
 import { navigateSafePromoUrl } from '../../core/utils/promo-navigation';
 import {
   LucideSearchX,
@@ -166,16 +170,39 @@ import {
             <button
               type="button"
               (click)="packageService.setTagFilter('all')"
-              [class]="packageService.selectedTag() === 'all' && !packageService.selectedSwimlane() ? 'bg-sky-500/25 text-sky-300 border-sky-400/40' : 'glass-pill text-slate-300 hover:text-white'"
+              [attr.aria-pressed]="packageService.selectedTag() === 'all' && !packageService.selectedSwimlane() && !activeGitSubTypeTitleKey()"
+              [class]="packageService.selectedTag() === 'all' && !packageService.selectedSwimlane() && !activeGitSubTypeTitleKey() ? 'bg-sky-500/25 text-sky-300 border-sky-400/40' : 'glass-pill text-slate-300 hover:text-white'"
               class="px-3 py-1 rounded-full border text-xs font-semibold transition whitespace-nowrap flex-shrink-0 cursor-pointer">
               {{ 'catalog.allTags' | translate }}
             </button>
+            @if (activeSwimlaneRowTitleKey(); as rowTitleKey) {
+              @if (activeSwimlaneHighlightTags().size === 0) {
+                <button
+                  type="button"
+                  (click)="packageService.setTagFilter('all')"
+                  [attr.aria-pressed]="true"
+                  class="px-3 py-1 rounded-full border bg-sky-500/25 text-sky-300 border-sky-400/40 shadow-sm text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
+                  <span>{{ rowTitleKey | translate }}</span>
+                  <svg lucideX class="w-3 h-3"></svg>
+                </button>
+              }
+            } @else if (activeGitSubTypeTitleKey(); as gitTypeKey) {
+              <button
+                type="button"
+                (click)="packageService.exitToActiveCategoryHub()"
+                [attr.aria-pressed]="true"
+                class="px-3 py-1 rounded-full border bg-sky-500/25 text-sky-300 border-sky-400/40 shadow-sm text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
+                <span>{{ gitTypeKey | translate }}</span>
+                <svg lucideX class="w-3 h-3"></svg>
+              </button>
+            }
             @for (tag of primaryTags(); track tag.name) {
               <button
                 type="button"
                 (click)="packageService.setTagFilter(tag.name)"
                 [appTooltip]="isOrganicCodeTag(tag.name) ? ('card.organicCodeTooltip' | translate) : ('modal.filterByTagTooltip' | translate:{ tag: tag.title })"
-                [class]="packageService.selectedTag().toLowerCase() === tag.name.toLowerCase() ? (isOrganicCodeTag(tag.name) ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/50 shadow-sm' : 'bg-sky-500/25 text-sky-300 border-sky-400/40 shadow-sm') : 'glass-pill text-slate-300 hover:text-white'"
+                [attr.aria-pressed]="isTagPillActive(tag.name)"
+                [class]="isTagPillActive(tag.name) ? (isOrganicCodeTag(tag.name) ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/50 shadow-sm' : 'bg-sky-500/25 text-sky-300 border-sky-400/40 shadow-sm') : 'glass-pill text-slate-300 hover:text-white'"
                 class="px-3 py-1 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition whitespace-nowrap flex-shrink-0 cursor-pointer">
                 @if (isOrganicCodeTag(tag.name)) {
                   <svg lucideLeaf class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0"></svg>
@@ -209,7 +236,8 @@ import {
                   type="button"
                   (click)="packageService.setTagFilter(tag.name)"
                   [appTooltip]="isOrganicCodeTag(tag.name) ? ('card.organicCodeTooltip' | translate) : ('modal.filterByTagTooltip' | translate:{ tag: tag.title })"
-                  [class]="packageService.selectedTag().toLowerCase() === tag.name.toLowerCase() ? (isOrganicCodeTag(tag.name) ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/50 shadow-sm' : 'bg-sky-500/25 text-sky-300 border-sky-400/40 shadow-sm') : 'glass-pill text-slate-300 hover:text-white'"
+                  [attr.aria-pressed]="isTagPillActive(tag.name)"
+                  [class]="isTagPillActive(tag.name) ? (isOrganicCodeTag(tag.name) ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/50 shadow-sm' : 'bg-sky-500/25 text-sky-300 border-sky-400/40 shadow-sm') : 'glass-pill text-slate-300 hover:text-white'"
                   class="px-2.5 py-1 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer">
                   @if (isOrganicCodeTag(tag.name)) {
                     <svg lucideLeaf class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0"></svg>
@@ -230,6 +258,8 @@ import {
                 <span>{{ 'catalog.resultsFor' | translate: { query: packageService.searchQuery() } }}</span>
               } @else if (activeSwimlaneRowTitleKey(); as rowTitleKey) {
                 <span>{{ rowTitleKey | translate }}</span>
+              } @else if (activeGitSubTypeTitleKey(); as gitTypeKey) {
+                <span>{{ gitTypeKey | translate }}</span>
               } @else if (packageService.selectedTag() !== 'all') {
                 <span>{{ packageService.getTagDisplayTitle(packageService.selectedTag()) }}</span>
               } @else {
@@ -284,6 +314,7 @@ import {
                 (change)="onSortChange($any($event.target).value)"
                 aria-label="Sort packages"
                 class="bg-transparent text-white font-bold focus:outline-none cursor-pointer">
+                <option value="relevance" class="bg-slate-900 text-white">{{ 'catalog.sortRelevance' | translate }}</option>
                 <option value="downloads" class="bg-slate-900 text-white">{{ 'catalog.sortDownloads' | translate }}</option>
                 <option value="score" class="bg-slate-900 text-white">{{ 'catalog.sortScore' | translate }}</option>
                 <option value="created" class="bg-slate-900 text-white">{{ 'catalog.sortCreated' | translate }}</option>
@@ -494,17 +525,17 @@ import {
             [title]="'carousel.recommendedFavorites' | translate"
             [infoTooltip]="'carousel.infoRecommendedFavorites' | translate"
             [packages]="packageService.recommendedFromFavorites()"
-            (viewAll)="packageService.selectPrimaryNavTab('favorites')">
+            (viewAll)="packageService.viewAllRecommended()">
           </app-package-carousel>
         }
 
-        <!-- Swimlane 1: Trending Engine Mods -->
+        <!-- Swimlane 1: Trending Mods -->
         <app-package-carousel
           icon="flame"
           [title]="'carousel.trending' | translate"
           [infoTooltip]="'carousel.infoTrending' | translate"
           [packages]="packageService.trendingPackages()"
-          (viewAll)="packageService.selectPrimaryNavTab('mod')">
+          (viewAll)="packageService.viewAllCategoryRow('mod', 'mod-trending')">
         </app-package-carousel>
 
         <!-- Netflix Featured Row 1: Top 10 Packages (Today) -->
@@ -582,7 +613,7 @@ import {
             [title]="'carousel.automation' | translate"
             [infoTooltip]="'carousel.infoAutomation' | translate"
             [packages]="packageService.automationMods()"
-            (viewAll)="packageService.setTagFilter('technology')">
+            (viewAll)="packageService.viewAllCategoryRow('mod', 'mod-automation')">
           </app-package-carousel>
         </div>
 
@@ -846,9 +877,61 @@ export class CatalogComponent {
     return null;
   });
 
+  protected readonly activeSwimlaneRowRule = computed(() =>
+    getCategorySwimlaneRuleById(this.packageService.selectedSwimlane())
+  );
+
   protected readonly activeSwimlaneRowTitleKey = computed<string | null>(() => {
-    return getCategorySwimlaneRuleById(this.packageService.selectedSwimlane())?.titleKey ?? null;
+    const selectedRow = this.packageService.selectedSwimlane();
+    if (isRecommendedSwimlaneId(selectedRow)) {
+      return getRecommendedTitleKeyForCategory(this.packageService.activeCategoryHub());
+    }
+    return this.activeSwimlaneRowRule()?.titleKey ?? null;
   });
+
+  protected readonly activeGitSubTypeTitleKey = computed<string | null>(() => {
+    if (
+      this.packageService.selectedSource() !== 'git' ||
+      this.packageService.selectedSwimlane() ||
+      this.packageService.selectedTag() !== 'all'
+    ) {
+      return null;
+    }
+    const t = this.packageService.selectedType();
+    if (t === 'game') return 'carousel.gitGames';
+    if (t === 'mod') return 'carousel.gitMods';
+    if (t === 'txp') return 'carousel.gitTextures';
+    return null;
+  });
+
+  protected readonly activeSwimlaneHighlightTags = computed<Set<string>>(() => {
+    if (this.packageService.selectedTag().toLowerCase() !== 'all') {
+      return new Set<string>();
+    }
+    const rule = this.activeSwimlaneRowRule();
+    if (!rule || rule.tags.length === 0) {
+      return new Set<string>();
+    }
+    const ruleTagsLower = new Set(rule.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean));
+    const available = this.packageService.categoryAvailableTags();
+    const matched = new Set<string>();
+    for (const t of available) {
+      const lower = String(t?.name || '').trim().toLowerCase();
+      if (lower && ruleTagsLower.has(lower)) {
+        matched.add(lower);
+      }
+    }
+    return matched;
+  });
+
+  protected isTagPillActive(tagName: string): boolean {
+    const lower = String(tagName || '').trim().toLowerCase();
+    const selected = this.packageService.selectedTag().toLowerCase();
+    if (selected !== 'all') {
+      return selected === lower;
+    }
+    return this.activeSwimlaneHighlightTags().has(lower);
+  }
 
   protected readonly beforeTop10Swimlanes = computed(() =>
     this.packageService.activeCategorySwimlanes().filter(l => l.placement === 'beforeTop10Today')
@@ -872,6 +955,12 @@ export class CatalogComponent {
       if (activeObj) {
         return [...top.slice(0, limit - 1), activeObj];
       }
+    }
+    const rowHighlight = this.activeSwimlaneHighlightTags();
+    if (active === 'all' && rowHighlight.size > 0) {
+      const rowMatched = all.filter(t => rowHighlight.has(t.name.toLowerCase()));
+      const others = all.filter(t => !rowHighlight.has(t.name.toLowerCase()));
+      return [...rowMatched, ...others].slice(0, limit);
     }
     return top;
   });

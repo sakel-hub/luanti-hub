@@ -63,6 +63,7 @@ export function matchesCategoryHub(
 }
 
 type CategorySwimlaneRuleMatchMode =
+  | 'all-in-category'
   | 'tags-keywords'
   | 'automation'
   | 'developer-tools'
@@ -284,6 +285,17 @@ export const CATEGORY_SWIMLANE_ROW_RULES: readonly CategorySwimlaneRowRule[] = [
 
   // Mods Hub
   {
+    id: 'mod-trending',
+    category: 'mod',
+    icon: 'flame',
+    titleKey: 'carousel.modsTrending',
+    infoTooltipKey: 'carousel.infoModsTrending',
+    placement: 'beforeTop10Today',
+    tags: [],
+    matchMode: 'all-in-category',
+    viewAllMode: 'row'
+  },
+  {
     id: 'mod-automation',
     category: 'mod',
     icon: 'cpu',
@@ -392,10 +404,10 @@ export const CATEGORY_SWIMLANE_ROW_RULES: readonly CategorySwimlaneRowRule[] = [
     titleKey: 'carousel.texturesPixelArt',
     infoTooltipKey: 'carousel.infoTexturesPixelArt',
     placement: 'beforeTop10Today',
-    tags: ['16px', 'less_than_px', '16x', '8px', 'pixel', 'retro', 'classic'],
-    keywords: ['16px', '16x', '8px', 'pixel', 'retro', 'classic'],
+    tags: ['16px'],
     matchMode: 'tags-keywords',
-    viewAllMode: 'row'
+    viewAllMode: 'tag',
+    viewAllTag: '16px'
   },
   {
     id: 'txp-high-def',
@@ -472,6 +484,32 @@ export const CATEGORY_SWIMLANE_ROW_RULES: readonly CategorySwimlaneRowRule[] = [
 const RULES_BY_ID = new Map<string, CategorySwimlaneRowRule>(
   CATEGORY_SWIMLANE_ROW_RULES.map(rule => [rule.id, rule])
 );
+const RULES_BY_VIEW_ALL_TAG = new Map<string, CategorySwimlaneRowRule>(
+  CATEGORY_SWIMLANE_ROW_RULES.filter(rule => rule.viewAllMode === 'tag' && rule.viewAllTag).map(
+    rule => [rule.viewAllTag!.trim().toLowerCase(), rule]
+  )
+);
+
+export const RECOMMENDED_SWIMLANE_ID = 'recommended';
+
+export function isRecommendedSwimlaneId(rowId: string | null | undefined): boolean {
+  return String(rowId || '').trim().toLowerCase() === RECOMMENDED_SWIMLANE_ID;
+}
+
+export function getRecommendedTitleKeyForCategory(category: CategoryHubContext): string {
+  switch (category) {
+    case 'game':
+      return 'carousel.gamesRecommended';
+    case 'mod':
+      return 'carousel.modsRecommended';
+    case 'txp':
+      return 'carousel.texturesRecommended';
+    case 'git':
+      return 'carousel.gitRecommended';
+    default:
+      return 'carousel.recommendedFavorites';
+  }
+}
 
 export function getCategorySwimlaneRuleById(
   rowId: string | null | undefined
@@ -480,12 +518,21 @@ export function getCategorySwimlaneRuleById(
   return RULES_BY_ID.get(rowId.trim());
 }
 
+export function getCategorySwimlaneRuleByViewAllTag(
+  tag: string | null | undefined
+): CategorySwimlaneRowRule | undefined {
+  if (!tag) return undefined;
+  return RULES_BY_VIEW_ALL_TAG.get(tag.trim().toLowerCase());
+}
+
 export function matchesCategorySwimlaneRule(
   pkg: Partial<LuantiPackage>,
   rule: CategorySwimlaneRowRule,
   doesExplicitlyTargetGame: (pkg: Partial<LuantiPackage>, gameSlug: string) => boolean
 ): boolean {
   switch (rule.matchMode) {
+    case 'all-in-category':
+      return true;
     case 'automation': {
       const nameLower = String(pkg.name || '').toLowerCase();
       const titleLower = String(pkg.title || '').toLowerCase();

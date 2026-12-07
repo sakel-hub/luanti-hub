@@ -200,6 +200,7 @@ export interface TranslationDictionary {
     clearFilters: string;
     resetFilters: string;
     sortBy: string;
+    sortRelevance: string;
     sortDownloads: string;
     sortRating: string;
     sortScore: string;
