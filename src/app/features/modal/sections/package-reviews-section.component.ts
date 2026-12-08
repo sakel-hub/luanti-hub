@@ -22,6 +22,7 @@ import { ThemeIconComponent } from '../../../shared/components/theme-icon.compon
 @Component({
   selector: 'app-package-reviews-section',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'block' },
   imports: [
     DatePipe,
     FormsModule,

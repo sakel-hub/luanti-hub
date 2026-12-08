@@ -21541,4 +21541,47 @@ core.register_node(modname .. ":panel", {
       (pkgService as any)._isLoadingDetails.set(false);
     }
   });
+
+  it('applies block and vertical spacing host classes to modal section components', () => {
+    const pkgService = TestBed.inject(PackageService);
+    const modalPkg: LuantiPackage = {
+      id: 'TestDev/spacing_mod',
+      author: 'TestDev',
+      name: 'spacing_mod',
+      title: 'Spacing Mod',
+      short_desc: 'Verifies modal section host spacing classes',
+      type: 'mod',
+      thumbnail: 'logo.svg',
+      downloads: 42,
+      score: 4.5,
+      license: 'MIT',
+      tags: ['mod'],
+      dependencies: ['default'],
+      source: 'git',
+      sources: ['git']
+    };
+
+    (pkgService as any)._activePackage.set(modalPkg);
+    const modalFixture = TestBed.createComponent(PackageDetailModalComponent);
+    modalFixture.componentInstance.package = modalPkg;
+    modalFixture.detectChanges();
+
+    const depsHost = modalFixture.nativeElement.querySelector('app-package-dependencies-section') as HTMLElement;
+    expect(depsHost).toBeTruthy();
+    expect(depsHost.classList.contains('block')).toBe(true);
+    expect(depsHost.classList.contains('space-y-6')).toBe(true);
+
+    const reviewsHost = modalFixture.nativeElement.querySelector('app-package-reviews-section') as HTMLElement;
+    expect(reviewsHost).toBeTruthy();
+    expect(reviewsHost.classList.contains('block')).toBe(true);
+
+    modalFixture.componentInstance.activeTab.set('releases');
+    modalFixture.detectChanges();
+
+    const releasesHost = modalFixture.nativeElement.querySelector('app-package-releases-section') as HTMLElement;
+    expect(releasesHost).toBeTruthy();
+    expect(releasesHost.classList.contains('block')).toBe(true);
+
+    modalFixture.destroy();
+  });
 });

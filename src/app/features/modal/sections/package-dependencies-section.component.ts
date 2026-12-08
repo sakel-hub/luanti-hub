@@ -6,6 +6,7 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
 @Component({
   selector: 'app-package-dependencies-section',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'block space-y-6' },
   imports: [TranslatePipe, LucideChevronDown],
   template: `
     <!-- Dependencies & Provided Mods Section (Collapsible, collapsed by default when > 20 items) -->

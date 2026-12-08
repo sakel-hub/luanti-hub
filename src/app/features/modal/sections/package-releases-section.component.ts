@@ -18,6 +18,7 @@ import { CompactNumberPipe } from '../../../shared/pipes/compact-number.pipe';
 @Component({
   selector: 'app-package-releases-section',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'block' },
   imports: [
     DatePipe,
     SlicePipe,
