@@ -14509,6 +14509,8 @@ core.register_node(modname .. ":panel", {
     }) as any;
 
     try {
+      // Allow constructor-triggered initCatalog() fallback attempts to settle before overriding edgeApiAvailable
+      await new Promise(resolve => setTimeout(resolve, 15));
       (pkgService as any).edgeApiAvailable = true;
       (pkgService as any).initialUrlSynced = false;
       (pkgService as any)._packages.set([]);
@@ -20906,5 +20908,637 @@ core.register_node(modname .. ":panel", {
     expect(cardFixture.componentInstance.cardBannerUrl()).toBe(
       'https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.jpg?ref=main'
     );
+  });
+
+  it('supports Edge SWR on package details, skips ContentDB on pure-Git cold misses, includes v15 invalidation, and returns 304 ETag on boot catalog', async () => {
+    const {
+      buildPackageCacheInvalidationKeys,
+      buildPackageDetailEdgeCacheKey,
+      buildEdgeCacheRequestUrl
+    } = await import('../../functions/api/lib/edge-cache');
+    const { clearIsolateCachesForTests } = await import('../../functions/api/lib/upstream');
+    const { onRequestGet: pkgDetailGet } = await import('../../functions/api/packages/[author]/[name]/index');
+    const { onRequestGet: bootGet } = await import('../../functions/api/packages/index');
+
+    // 1. buildPackageCacheInvalidationKeys includes __git_repo_scan_v15
+    const invKeys = buildPackageCacheInvalidationKeys('author_x', 'mod_y', {
+      includeGitRepoScan: true,
+      repoUrl: 'https://github.com/author_x/mod_y',
+      commitSha: 'abcdef1234567890'
+    });
+    expect(invKeys.some(k => k.includes('/__git_repo_scan_v15/author_x/mod_y/'))).toBe(true);
+
+    const origFetch = globalThis.fetch;
+    const origCaches = (globalThis as any).caches;
+    const edgeStore = new Map<string, Response>();
+    (globalThis as any).caches = {
+      default: {
+        match: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url;
+          const hit = edgeStore.get(key);
+          return hit ? hit.clone() : undefined;
+        }),
+        put: vi.fn(async (req: RequestInfo | URL, res: Response) => {
+          const key = typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url;
+          edgeStore.set(key, res.clone());
+        }),
+        delete: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url;
+          return edgeStore.delete(key);
+        })
+      }
+    };
+    clearIsolateCachesForTests();
+
+    try {
+      // 2. Seed an expired-fresh / within-SWR-grace entry in Edge Cache and verify STALE-EDGE + waitUntil rebuild (no duplicate view write)
+      const detailEdgeKey = buildPackageDetailEdgeCacheKey('PureAuthor', 'pure_git_mod', 'full', 'en');
+      const fullEdgeKeyUrl = buildEdgeCacheRequestUrl(detailEdgeKey);
+      const stalePayload = {
+        id: 'PureAuthor/pure_git_mod',
+        author: 'PureAuthor',
+        name: 'pure_git_mod',
+        title: 'Pure Git Mod',
+        short_desc: 'Stale cached summary',
+        license: 'MIT',
+        downloads: 12,
+        provider: 'github',
+        source: 'git',
+        sources: ['git']
+      };
+      edgeStore.set(
+        fullEdgeKeyUrl,
+        new Response(
+          JSON.stringify({
+            __lhCacheV1: 1,
+            exp: Date.now() - 10_000,
+            swrExp: Date.now() + 3600_000,
+            data: stalePayload
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+      let cdbCalls = 0;
+      let viewWrites = 0;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('content.luanti.org') || url.includes('contentdb.milcho.org')) {
+          cdbCalls++;
+          return new Response('{}', { status: 404 });
+        }
+        if (url.includes('raw.githubusercontent.com/PureAuthor/pure_git_mod/')) {
+          if (url.endsWith('/mod.conf')) {
+            return new Response('name = pure_git_mod\ntitle = Pure Git Mod\ndescription = Fresh from Git\nlicense = MIT\n', { status: 200 });
+          }
+          if (url.endsWith('/screenshot.png')) {
+            return new Response('', { status: 200, headers: { 'Content-Type': 'image/png' } });
+          }
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as any;
+
+      const pureD1Row = {
+        id: 'PureAuthor/pure_git_mod',
+        author_name: 'PureAuthor',
+        name: 'pure_git_mod',
+        title: 'Pure Git Mod',
+        type: 'mod',
+        short_desc: 'Fresh D1 summary',
+        repo_url: 'https://github.com/PureAuthor/pure_git_mod',
+        provider: 'github',
+        license: 'MIT',
+        media_license: 'MIT',
+        tags: JSON.stringify(['mod', 'git', 'github']),
+        downloads_count: 15,
+        luantihub_downloads: 15,
+        contentdb_downloads: 0,
+        status: 'active',
+        default_branch: 'main'
+      };
+      const mockDb = {
+        prepare: (sql: string) => ({
+          bind: (..._args: any[]) => ({
+            first: async () => {
+              if (sql.includes('FROM packages')) return { ...pureD1Row };
+              if (sql.includes('SUM(downloads_count)')) return { total_lh: 15 };
+              if (sql.includes('FROM user_favorites')) return { cnt: 0 };
+              return null;
+            },
+            all: async () => ({ results: [] }),
+            run: async () => {
+              if (sql.includes('INSERT INTO package_daily_downloads')) {
+                viewWrites++;
+              }
+              return { meta: { changes: 1 } };
+            }
+          })
+        })
+      };
+
+      const waitUntilTasks: Promise<any>[] = [];
+      const swrRes = await pkgDetailGet({
+        request: new Request('https://luantihub.org/api/packages/PureAuthor/pure_git_mod/'),
+        params: { author: 'PureAuthor', name: 'pure_git_mod' },
+        env: { DB: mockDb },
+        waitUntil: (p: Promise<any>) => waitUntilTasks.push(p)
+      });
+      expect(swrRes.status).toBe(200);
+      expect(swrRes.headers.get('X-LuantiHub-Cache')).toBe('STALE-EDGE');
+      expect(swrRes.headers.get('Cache-Control')).toContain('stale-while-revalidate=3600');
+      const swrJson: any = await swrRes.json();
+      expect(swrJson.short_desc).toBe('Stale cached summary');
+      expect(waitUntilTasks.length).toBeGreaterThanOrEqual(1);
+
+      await Promise.allSettled(waitUntilTasks);
+      // SWR background rebuild skips recordWebPackageView (only the outer request logged 1 view)
+      expect(viewWrites).toBe(1);
+      // Cold pure-Git rebuild skipped ContentDB APIs completely!
+      expect(cdbCalls).toBe(0);
+
+      // Verify Edge Cache now serves fresh updated payload on next hit
+      const freshHitRes = await pkgDetailGet({
+        request: new Request('https://luantihub.org/api/packages/PureAuthor/pure_git_mod/'),
+        params: { author: 'PureAuthor', name: 'pure_git_mod' },
+        env: { DB: mockDb }
+      });
+      expect(freshHitRes.headers.get('X-LuantiHub-Cache')).toBe('HIT-EDGE');
+      const freshHitJson: any = await freshHitRes.json();
+      expect(freshHitJson.short_desc).toBe('Fresh D1 summary');
+
+      // 3. Boot catalog emits ETag, returns 304 on match, and invalidates ETag when packages beyond index 5, promotions, or blog post change
+      const { BOOT_CATALOG_EDGE_CACHE_KEY } = await import('../../functions/api/lib/edge-cache');
+      const bootEdgeUrl = buildEdgeCacheRequestUrl(BOOT_CATALOG_EDGE_CACHE_KEY);
+      const makeBootPayload = (downloadsAtIndex6 = 5, promoTitle = 'Feature Banner') => ({
+        __lhCacheV1: 1,
+        exp: Date.now() + 300_000,
+        swrExp: Date.now() + 900_000,
+        data: {
+          packages: [
+            { id: 'PureAuthor/pure_git_mod', author: 'PureAuthor', name: 'pure_git_mod', title: 'Pure Git Mod', type: 'mod', downloads: 15, score: 0 },
+            { id: 'Dev/m1', author: 'Dev', name: 'm1', title: 'M1', type: 'mod', downloads: 1, score: 0 },
+            { id: 'Dev/m2', author: 'Dev', name: 'm2', title: 'M2', type: 'mod', downloads: 1, score: 0 },
+            { id: 'Dev/m3', author: 'Dev', name: 'm3', title: 'M3', type: 'mod', downloads: 1, score: 0 },
+            { id: 'Dev/m4', author: 'Dev', name: 'm4', title: 'M4', type: 'mod', downloads: 1, score: 0 },
+            { id: 'Dev/m5', author: 'Dev', name: 'm5', title: 'M5', type: 'mod', downloads: 1, score: 0 },
+            { id: 'Dev/m6', author: 'Dev', name: 'm6', title: 'M6', type: 'mod', downloads: downloadsAtIndex6, score: 0 }
+          ],
+          tags: [],
+          promotions: [{ id: 'promo-1', title: promoTitle, banner_url: 'https://luantihub.org/p.png', row_enabled: 0, priority: 10 }],
+          latestBlogPost: { url: 'https://blog.luanti.org/p1', published_at: '2026-12-01T00:00:00Z' },
+          recentlyAdded: [],
+          top10Today: [],
+          top10Week: [],
+          recentReviews: []
+        }
+      });
+      edgeStore.set(
+        bootEdgeUrl,
+        new Response(JSON.stringify(makeBootPayload(5, 'Feature Banner')), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      );
+      const bootRes200 = await bootGet({
+        request: new Request('https://luantihub.org/api/packages/?boot=1'),
+        env: { DB: mockDb }
+      } as any);
+      expect(bootRes200.status).toBe(200);
+      const bootEtag = bootRes200.headers.get('ETag');
+      expect(bootEtag).toBeTruthy();
+
+      const bootRes304 = await bootGet({
+        request: new Request('https://luantihub.org/api/packages/?boot=1', {
+          headers: { 'If-None-Match': bootEtag! }
+        }),
+        env: { DB: mockDb }
+      } as any);
+      expect(bootRes304.status).toBe(304);
+      expect(bootRes304.headers.get('ETag')).toBe(bootEtag);
+
+      // Update package #7 (index 6) and reset isolate cache: must return 200 (not false 304) with new ETag
+      clearIsolateCachesForTests();
+      edgeStore.set(
+        bootEdgeUrl,
+        new Response(JSON.stringify(makeBootPayload(99, 'Feature Banner')), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      );
+      const bootResAfterIndex6Change = await bootGet({
+        request: new Request('https://luantihub.org/api/packages/?boot=1', {
+          headers: { 'If-None-Match': bootEtag! }
+        }),
+        env: { DB: mockDb }
+      } as any);
+      expect(bootResAfterIndex6Change.status).toBe(200);
+      expect(bootResAfterIndex6Change.headers.get('ETag')).not.toBe(bootEtag);
+
+      const pkgServiceForEtag = TestBed.inject(PackageService);
+      (pkgServiceForEtag as any).lastBootEtag = bootEtag;
+      pkgServiceForEtag.clearBootCache();
+      expect((pkgServiceForEtag as any).lastBootEtag).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as any).caches = origCaches;
+      clearIsolateCachesForTests();
+    }
+  });
+
+  it('serves cached package details immediately from CacheStorage without skeletons, revalidates silently when stale, respects prefetch Save-Data, and renders optimistic short_desc in modal', async () => {
+    const {
+      PKG_DETAIL_CACHE_NAME,
+      writeCachedPackageDetail
+    } = await import('./core/services/package-detail-cache.helper');
+    const pkgService = TestBed.inject(PackageService);
+    const origFetch = globalThis.fetch;
+    const origCaches = (globalThis as any).caches;
+    const origNavConn = (navigator as any).connection;
+
+    const buckets = new Map<string, Map<string, Response>>();
+    (globalThis as any).caches = {
+      open: vi.fn(async (bucketName: string) => {
+        let store = buckets.get(bucketName);
+        if (!store) {
+          store = new Map<string, Response>();
+          buckets.set(bucketName, store);
+        }
+        return {
+          match: vi.fn(async (req: RequestInfo | URL) => {
+            const key = typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url;
+            const hit = store!.get(key);
+            return hit ? hit.clone() : undefined;
+          }),
+          put: vi.fn(async (req: RequestInfo | URL, res: Response) => {
+            const key = typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url;
+            store!.set(key, res.clone());
+          }),
+          delete: vi.fn(async (req: RequestInfo | URL) => {
+            const key = typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url;
+            return store!.delete(key);
+          }),
+          keys: vi.fn(async () => Array.from(store!.keys()).map(u => new Request(`https://luantihub.org${u}`)))
+        };
+      }),
+      delete: vi.fn(async (bucketName: string) => buckets.delete(bucketName))
+    };
+
+    try {
+      // Allow constructor-triggered initCatalog() fallback attempts to settle before overriding edgeApiAvailable
+      await new Promise(resolve => setTimeout(resolve, 15));
+      (pkgService as any).edgeApiAvailable = true;
+
+      // 1. Fresh (<60s) CacheStorage entry serves at 0ms with 0 loading skeletons and 0 network calls
+      await writeCachedPackageDetail(
+        'TestDev',
+        'fresh_mod',
+        'en',
+        {
+          id: 'TestDev/fresh_mod',
+          author: 'TestDev',
+          name: 'fresh_mod',
+          title: 'Fresh Mod',
+          short_desc: 'Short summary',
+          long_description: 'Cached full markdown description',
+          license: 'MIT',
+          downloads: 42,
+          source: 'git',
+          sources: ['git'],
+          provider: 'github'
+        },
+        Date.now()
+      );
+      const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/api/packages/TestDev/stale_mod/')) {
+          return new Response(
+            JSON.stringify({
+              id: 'TestDev/stale_mod',
+              author: 'TestDev',
+              name: 'stale_mod',
+              title: 'Stale Mod',
+              short_desc: 'Short summary',
+              long_description: 'Updated network description',
+              license: 'GPL-3.0-only',
+              downloads: 99,
+              source: 'git',
+              sources: ['git'],
+              provider: 'github'
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('/api/packages/TestDev/hover_mod/')) {
+          const hdrs = new Headers(init?.headers);
+          expect(hdrs.get('X-Purpose')).toBe('prefetch');
+          return new Response(
+            JSON.stringify({
+              id: 'TestDev/hover_mod',
+              author: 'TestDev',
+              name: 'hover_mod',
+              title: 'Hover Mod',
+              license: 'MIT',
+              long_description: 'Prefetched description'
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('{}', { status: 404 });
+      });
+      globalThis.fetch = fetchSpy as any;
+
+      const freshPkg: LuantiPackage = {
+        id: 'TestDev/fresh_mod',
+        author: 'TestDev',
+        name: 'fresh_mod',
+        title: 'Fresh Mod',
+        short_desc: 'Short summary',
+        type: 'mod',
+        thumbnail: 'logo.svg',
+        downloads: 10,
+        score: 0,
+        license: 'MIT',
+        tags: [],
+        source: 'git',
+        sources: ['git'],
+        provider: 'github'
+      };
+      (pkgService as any)._activePackage.set(freshPkg);
+      let sawLoadingDuringFreshHit = false;
+      const checkLoadingFresh = pkgService.loadPackageDetails(freshPkg, true).then(() => {
+        if (pkgService.isLoadingDetails()) sawLoadingDuringFreshHit = true;
+      });
+      if (pkgService.isLoadingDetails()) sawLoadingDuringFreshHit = true;
+      await checkLoadingFresh;
+      expect(sawLoadingDuringFreshHit).toBe(false);
+      expect(fetchSpy.mock.calls.filter(c => !String(c[0]).includes('?view=1'))).toEqual([]);
+      expect(pkgService.activePackage()?.desc).toBe('Cached full markdown description');
+
+      // 2. Stale (>60s) CacheStorage entry renders cached description immediately, then silently updates via SWR
+      await writeCachedPackageDetail(
+        'TestDev',
+        'stale_mod',
+        'en',
+        {
+          id: 'TestDev/stale_mod',
+          author: 'TestDev',
+          name: 'stale_mod',
+          title: 'Stale Mod',
+          short_desc: 'Short summary',
+          long_description: 'Cached stale markdown description',
+          license: 'MIT',
+          downloads: 50,
+          source: 'git',
+          sources: ['git'],
+          provider: 'github'
+        },
+        Date.now() - 120_000
+      );
+      const stalePkg: LuantiPackage = {
+        id: 'TestDev/stale_mod',
+        author: 'TestDev',
+        name: 'stale_mod',
+        title: 'Stale Mod',
+        short_desc: 'Short summary',
+        type: 'mod',
+        thumbnail: 'logo.svg',
+        downloads: 10,
+        score: 0,
+        license: 'MIT',
+        tags: [],
+        source: 'git',
+        sources: ['git'],
+        provider: 'github'
+      };
+      (pkgService as any)._activePackage.set(stalePkg);
+      const startRefreshSeq = pkgService.detailRefreshedVersion();
+      await pkgService.loadPackageDetails(stalePkg, true);
+      expect(pkgService.isLoadingDetails()).toBe(false);
+      expect(pkgService.activePackage()?.desc).toBe('Cached stale markdown description');
+
+      await new Promise(resolve => setTimeout(resolve, 25));
+      expect(pkgService.activePackage()?.desc).toBe('Updated network description');
+      expect(pkgService.detailRefreshedVersion()).toBeGreaterThan(startRefreshSeq);
+
+      // 3. prefetchPackageDetails sends X-Purpose: prefetch into CacheStorage and skips when Save-Data is enabled
+      Object.defineProperty(navigator, 'connection', {
+        configurable: true,
+        value: { saveData: true, effectiveType: '4g' }
+      });
+      pkgService.prefetchPackageDetails({
+        id: 'TestDev/savedata_mod',
+        author: 'TestDev',
+        name: 'savedata_mod',
+        title: 'SaveData Mod',
+        type: 'mod',
+        short_desc: '',
+        thumbnail: 'logo.svg',
+        downloads: 1,
+        score: 0,
+        license: 'MIT',
+        tags: [],
+        source: 'git'
+      });
+      await new Promise(resolve => setTimeout(resolve, 15));
+      expect(
+        fetchSpy.mock.calls.some(call => String(call[0]).includes('savedata_mod'))
+      ).toBe(false);
+
+      Object.defineProperty(navigator, 'connection', {
+        configurable: true,
+        value: { saveData: false, effectiveType: '4g' }
+      });
+      pkgService.prefetchPackageDetails({
+        id: 'TestDev/hover_mod',
+        author: 'TestDev',
+        name: 'hover_mod',
+        title: 'Hover Mod',
+        type: 'mod',
+        short_desc: '',
+        thumbnail: 'logo.svg',
+        downloads: 1,
+        score: 0,
+        license: 'MIT',
+        tags: [],
+        source: 'git'
+      });
+      await new Promise(resolve => setTimeout(resolve, 25));
+      expect(
+        fetchSpy.mock.calls.some(call => String(call[0]).includes('hover_mod'))
+      ).toBe(true);
+      expect(buckets.get(PKG_DETAIL_CACHE_NAME)?.size).toBeGreaterThanOrEqual(3);
+
+      // 4. PackageDetailModalComponent renders optimistic short_desc immediately while hydrating instead of hiding behind a tall skeleton
+      const optPkg: LuantiPackage = {
+        id: 'TestDev/optimistic_mod',
+        author: 'TestDev',
+        name: 'optimistic_mod',
+        title: 'Optimistic Mod',
+        short_desc: 'Visible immediately without waiting for network',
+        type: 'mod',
+        thumbnail: 'logo.svg',
+        downloads: 5,
+        score: 0,
+        license: 'MIT',
+        tags: [],
+        source: 'git',
+        sources: ['git']
+      };
+      (pkgService as any)._activePackage.set(optPkg);
+      (pkgService as any)._isLoadingDetails.set(true);
+      const modalFixture = TestBed.createComponent(PackageDetailModalComponent);
+      modalFixture.componentInstance.package = optPkg;
+      modalFixture.detectChanges();
+      const modalText = modalFixture.nativeElement.textContent || '';
+      expect(modalText).toContain('Visible immediately without waiting for network');
+      expect(
+        modalFixture.nativeElement.querySelector('[aria-label="Loading full package description"]')
+      ).not.toBeNull();
+      expect(
+        modalFixture.nativeElement.querySelector('[aria-label="Loading package description"]')
+      ).toBeNull();
+      modalFixture.destroy();
+
+      // 5. Opening a hover-prefetched (fresh CacheStorage) package still fires ?view=1 analytics beacon once
+      const origSendBeacon = navigator.sendBeacon;
+      const beaconCalls: string[] = [];
+      Object.defineProperty(navigator, 'sendBeacon', {
+        configurable: true,
+        value: vi.fn((url: string) => {
+          beaconCalls.push(String(url));
+          return true;
+        })
+      });
+      try {
+        const hoverPkg: LuantiPackage = {
+          id: 'TestDev/hover_mod',
+          author: 'TestDev',
+          name: 'hover_mod',
+          title: 'Hover Mod',
+          short_desc: 'Short summary',
+          type: 'mod',
+          thumbnail: 'logo.svg',
+          downloads: 1,
+          score: 0,
+          license: 'MIT',
+          tags: [],
+          source: 'git'
+        };
+        (pkgService as any)._activePackage.set(hoverPkg);
+        await pkgService.loadPackageDetails(hoverPkg, true);
+        expect(beaconCalls.filter(u => u.includes('/api/packages/TestDev/hover_mod?view=1')).length).toBe(1);
+        (pkgService as any).deepHydratedIds.delete('testdev/hover_mod');
+        await pkgService.loadPackageDetails(hoverPkg, true);
+        expect(beaconCalls.filter(u => u.includes('/api/packages/TestDev/hover_mod?view=1')).length).toBe(1);
+      } finally {
+        if (origSendBeacon !== undefined) {
+          Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: origSendBeacon });
+        } else {
+          delete (navigator as any).sendBeacon;
+        }
+      }
+
+      // 6. Mid-flight mutation prevents stale detail response from overwriting reviewsCache
+      const midMutKey = 'testdev/midmut_mod';
+      let resolveDelayedDetail!: (res: Response) => void;
+      const baseFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/api/packages/TestDev/midmut_mod/')) {
+          return await new Promise<Response>(resolve => {
+            resolveDelayedDetail = resolve;
+          });
+        }
+        return await baseFetch(input, init);
+      }) as any;
+      const midMutPkg: LuantiPackage = {
+        id: 'TestDev/midmut_mod',
+        author: 'TestDev',
+        name: 'midmut_mod',
+        title: 'MidMut Mod',
+        short_desc: 'Initial',
+        type: 'mod',
+        thumbnail: 'logo.svg',
+        downloads: 1,
+        score: 0,
+        license: 'MIT',
+        tags: [],
+        source: 'git'
+      };
+      const pendingLoad = pkgService.loadPackageDetails(midMutPkg, true);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      (pkgService as any).mutationSeq++;
+      (pkgService as any).recentlyMutatedPkgKeys.set(midMutKey, {
+        ts: Date.now(),
+        seq: (pkgService as any).mutationSeq
+      });
+      const mutReview = {
+        id: 'lh_new_99',
+        source: 'luantihub' as const,
+        rating: 5,
+        title: 'Fresh review',
+        comment: 'Just submitted',
+        created_at: new Date().toISOString(),
+        author: { username: 'tester', display_name: 'Tester', avatar_url: 'logo.svg' }
+      };
+      (pkgService as any).reviewsCache.set(midMutKey, [mutReview]);
+      resolveDelayedDetail(
+        new Response(
+          JSON.stringify({
+            id: 'TestDev/midmut_mod',
+            author: 'TestDev',
+            name: 'midmut_mod',
+            title: 'MidMut Mod',
+            license: 'GPL-3.0-only',
+            reviews_list: []
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      await pendingLoad;
+      expect(pkgService.getCachedReviews(midMutPkg)).toEqual([mutReview]);
+
+      // 7. PackageCardComponent schedules detail prefetch on focusin and cancels it on external focusout
+      vi.useFakeTimers();
+      try {
+        const prefetchSpy = vi.spyOn(pkgService, 'prefetchPackageDetails');
+        const cardFixture = TestBed.createComponent(PackageCardComponent);
+        cardFixture.componentRef.setInput('package', {
+          id: 'TestDev/focus_mod',
+          author: 'TestDev',
+          name: 'focus_mod',
+          title: 'Focus Mod',
+          short_desc: 'Focus test',
+          type: 'mod',
+          thumbnail: 'logo.svg',
+          downloads: 1,
+          score: 0,
+          license: 'MIT',
+          tags: [],
+          source: 'git'
+        });
+        cardFixture.detectChanges();
+        const articleEl = cardFixture.nativeElement.querySelector('article') as HTMLElement;
+        articleEl.dispatchEvent(new FocusEvent('focusin'));
+        const outsideBtn = document.createElement('button');
+        document.body.appendChild(outsideBtn);
+        articleEl.dispatchEvent(new FocusEvent('focusout', { relatedTarget: outsideBtn }));
+        vi.advanceTimersByTime(250);
+        expect(prefetchSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'focus_mod' }));
+        outsideBtn.remove();
+        cardFixture.destroy();
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as any).caches = origCaches;
+      if (origNavConn !== undefined) {
+        Object.defineProperty(navigator, 'connection', { configurable: true, value: origNavConn });
+      } else {
+        delete (navigator as any).connection;
+      }
+      (pkgService as any)._isLoadingDetails.set(false);
+    }
   });
 });

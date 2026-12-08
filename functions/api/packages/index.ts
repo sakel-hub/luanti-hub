@@ -90,6 +90,74 @@ interface Env {
 
 let lastCatalogNoCacheAt = 0;
 
+function buildBootBundleWeakEtag(payload: any): string {
+  let h = 2166136261;
+  const feed = (str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    h ^= 124;
+    h = Math.imul(h, 16777619);
+  };
+  const pkgs = Array.isArray(payload?.packages) ? payload.packages : [];
+  feed(String(pkgs.length));
+  for (let i = 0; i < pkgs.length; i++) {
+    const p = pkgs[i];
+    if (!p) continue;
+    feed(
+      `${p.id || ''}:${p.updated_at || ''}:${p.release || p.release_id || ''}:${p.latest_commit_sha || ''}:${p.downloads ?? 0}:${p.score ?? 0}:${p.banner || ''}:${Array.isArray(p.tags) ? p.tags.length : 0}`
+    );
+  }
+  const promos = Array.isArray(payload?.promotions) ? payload.promotions : [];
+  feed(`p=${promos.length}`);
+  for (const pr of promos) {
+    if (!pr) continue;
+    feed(
+      `${pr.id || ''}:${pr.updated_at || ''}:${pr.title || ''}:${pr.banner_url || ''}:${pr.row_enabled ? 1 : 0}:${pr.priority ?? 0}`
+    );
+  }
+  if (payload?.latestBlogPost) {
+    feed(`${payload.latestBlogPost.url || ''}:${payload.latestBlogPost.published_at || ''}`);
+  }
+  const recent = Array.isArray(payload?.recentlyAdded) ? payload.recentlyAdded : [];
+  for (let i = 0; i < Math.min(3, recent.length); i++) {
+    feed(`${recent[i]?.id || ''}:${recent[i]?.updated_at || ''}`);
+  }
+  const t10Today = Array.isArray(payload?.top10Today) ? payload.top10Today : [];
+  for (const t of t10Today) {
+    feed(`${t?.id || ''}:${t?.downloads ?? 0}`);
+  }
+  const t10Week = Array.isArray(payload?.top10Week) ? payload.top10Week : [];
+  for (const t of t10Week) {
+    feed(`${t?.id || ''}:${t?.downloads ?? 0}`);
+  }
+  const reviews = Array.isArray(payload?.recentReviews) ? payload.recentReviews : [];
+  for (let i = 0; i < Math.min(3, reviews.length); i++) {
+    feed(`${reviews[i]?.id || ''}:${reviews[i]?.created_at || ''}`);
+  }
+  const tags = Array.isArray(payload?.tags) ? payload.tags : [];
+  feed(`tags=${tags.length}`);
+  return `W/"boot-${(h >>> 0).toString(36)}"`;
+}
+
+function buildBootBundleResponse(
+  payload: any,
+  request: Request,
+  headers: Record<string, string>
+): Response {
+  const etag = buildBootBundleWeakEtag(payload);
+  const outHeaders: Record<string, string> = {
+    ...headers,
+    ETag: etag
+  };
+  const ifNoneMatch = request?.headers?.get('If-None-Match') || '';
+  if (ifNoneMatch && ifNoneMatch.split(',').some(tag => tag.trim() === etag)) {
+    return new Response(null, { status: 304, headers: outHeaders });
+  }
+  return new Response(JSON.stringify(payload), { headers: outHeaders });
+}
+
 interface PromoRowDelta {
   tagMap: Record<string, string[]>;
   repoTagMap?: Record<string, string[]>;
@@ -2231,16 +2299,18 @@ export async function onRequestGet(context: {
           };
         }
       }
-      return new Response(JSON.stringify(edgeBody), {
-        headers: {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': isBootBundle
-            ? 'public, max-age=60, s-maxage=180, stale-while-revalidate=300'
-            : 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
-          'X-LuantiHub-Cache': cachedCatalogHitType
-        }
-      });
+      const hitHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': isBootBundle
+          ? 'public, max-age=60, s-maxage=180, stale-while-revalidate=300'
+          : 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+        'X-LuantiHub-Cache': cachedCatalogHitType
+      };
+      if (isBootBundle) {
+        return buildBootBundleResponse(edgeBody, request, hitHeaders);
+      }
+      return new Response(JSON.stringify(edgeBody), { headers: hitHeaders });
     }
   }
 
@@ -3870,16 +3940,18 @@ export async function onRequestGet(context: {
     }
   }
 
-  return new Response(JSON.stringify(responsePayload), {
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': !noCache
-        ? (isBootBundle
-            ? 'public, max-age=60, s-maxage=180, stale-while-revalidate=300'
-            : 'public, max-age=120, s-maxage=300, stale-while-revalidate=600')
-        : 'no-cache, no-store, must-revalidate',
-      'X-LuantiHub-Cache': !noCache ? 'MISS-EDGE' : 'BYPASS'
-    }
-  });
+  const missHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': !noCache
+      ? (isBootBundle
+          ? 'public, max-age=60, s-maxage=180, stale-while-revalidate=300'
+          : 'public, max-age=120, s-maxage=300, stale-while-revalidate=600')
+      : 'no-cache, no-store, must-revalidate',
+    'X-LuantiHub-Cache': !noCache ? 'MISS-EDGE' : 'BYPASS'
+  };
+  if (isBootBundle && !noCache) {
+    return buildBootBundleResponse(responsePayload, request, missHeaders);
+  }
+  return new Response(JSON.stringify(responsePayload), { headers: missHeaders });
 }

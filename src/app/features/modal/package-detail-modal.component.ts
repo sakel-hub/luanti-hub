@@ -9,6 +9,7 @@ import {
   signal,
   computed,
   effect,
+  untracked,
   OnInit,
   OnChanges,
   AfterViewInit,
@@ -889,6 +890,34 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
       if (pending && this.loadedPackageKey) {
         this.consumeAndApplyPendingFocus();
       }
+    });
+
+    effect(() => {
+      const refreshSeq = this.packageService.detailRefreshedVersion();
+      if (!refreshSeq) return;
+      untracked(() => {
+        if (!this.loadedPackageKey) return;
+        const latestPkg = this.packageService.activePackage() || this.package;
+        if (!latestPkg) return;
+        const latestKey = (latestPkg.id || `${latestPkg.author}/${latestPkg.name}`).toLowerCase();
+        if (latestKey !== this.loadedPackageKey) return;
+
+        const freshReviews = this.packageService.getCachedReviews(latestPkg);
+        if (freshReviews !== undefined) {
+          if (freshReviews !== this.reviews()) {
+            this.reviews.set(freshReviews);
+          }
+          this.isLoadingReviews.set(false);
+        }
+
+        const freshReleases = this.packageService.getCachedReleases(latestPkg);
+        if (freshReleases && freshReleases.length > 0) {
+          if (freshReleases !== this.releases()) {
+            this.releases.set(freshReleases);
+          }
+          this.isLoadingReleases.set(false);
+        }
+      });
     });
   }
 

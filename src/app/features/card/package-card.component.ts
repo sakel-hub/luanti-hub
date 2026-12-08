@@ -106,6 +106,7 @@ export function buildTrustedPreviewVideoEmbed(
       (mouseenter)="onCardMouseEnter()"
       (mouseleave)="onCardMouseLeave()"
       (focusin)="onCardFocusIn()"
+      (focusout)="onCardFocusOut($event)"
       [class.origin-left]="isFirst()"
       [class.origin-right]="isLast()"
       [class.origin-center]="!isFirst() && !isLast()"
@@ -332,6 +333,7 @@ export class PackageCardComponent implements OnDestroy {
   readonly failedBannerUrls = signal<Set<string>>(new Set());
 
   private hoverIntentTimer: ReturnType<typeof setTimeout> | null = null;
+  private detailPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
   private idleWarmupHandle: number | null = null;
   private idleWarmupIsTimeout = false;
   private isPointerHovering = false;
@@ -508,16 +510,42 @@ export class PackageCardComponent implements OnDestroy {
     this.previewPlayerRef()?.handleWindowMessage(event);
   }
 
+  private scheduleDetailPrefetch(): void {
+    const pkg = this.package();
+    if (!pkg?.author || !pkg?.name) return;
+    if (this.detailPrefetchTimer) {
+      clearTimeout(this.detailPrefetchTimer);
+    }
+    this.detailPrefetchTimer = setTimeout(() => {
+      this.detailPrefetchTimer = null;
+      this.packageService.prefetchPackageDetails(this.package());
+    }, 200);
+  }
+
   onCardFocusIn(): void {
+    this.scheduleDetailPrefetch();
     const pkg = this.package();
     if (pkg?.video_url && this.isDesktopHoverViewport()) {
       this.packageService.warmUpVideoPreview(pkg.video_url, pkg.video_thumbnail_url, false);
     }
   }
 
+  onCardFocusOut(event: FocusEvent): void {
+    const currentTarget = event.currentTarget as HTMLElement | null;
+    const nextTarget = event.relatedTarget as Node | null;
+    if (currentTarget && nextTarget && currentTarget.contains(nextTarget)) {
+      return;
+    }
+    if (this.detailPrefetchTimer) {
+      clearTimeout(this.detailPrefetchTimer);
+      this.detailPrefetchTimer = null;
+    }
+  }
+
   onCardMouseEnter(): void {
     if (!this.isDesktopHoverViewport()) return;
     this.isPointerHovering = true;
+    this.scheduleDetailPrefetch();
 
     const pkg = this.package();
     const rawUrl = pkg?.video_url;
@@ -566,6 +594,10 @@ export class PackageCardComponent implements OnDestroy {
     if (this.activeHoverPkgId) {
       this.packageService.clearActiveHoverVideoPackageId(this.activeHoverPkgId);
       this.activeHoverPkgId = null;
+    }
+    if (this.detailPrefetchTimer) {
+      clearTimeout(this.detailPrefetchTimer);
+      this.detailPrefetchTimer = null;
     }
     if (this.hoverIntentTimer) {
       clearTimeout(this.hoverIntentTimer);

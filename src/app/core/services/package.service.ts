@@ -46,6 +46,16 @@ import { rewriteRelativeMarkdownUrls as rewriteRelativeMarkdownDomainUrls } from
 import { buildDualPeriodDateRange } from '../domain/telemetry-series.domain';
 import { createTimeoutSignal } from '../domain/timeout-signal.domain';
 import {
+  PKG_DETAIL_FRESH_MS,
+  PKG_DETAIL_OFFLINE_MAX_AGE_MS,
+  PKG_DETAIL_ONLINE_MAX_AGE_MS,
+  canUsePackageDetailCacheStorage,
+  clearAllCachedPackageDetails,
+  deleteCachedPackageDetail,
+  readCachedPackageDetail,
+  writeCachedPackageDetail
+} from './package-detail-cache.helper';
+import {
   isJam2026PromoTag,
   syncJam2026ClientRowTagIfNeeded,
   resolveJam2026OverlayForHydratedRepo
@@ -193,6 +203,7 @@ export class PackageService {
   private bootCacheSyncTimer: any = null;
   private backgroundRefreshTimer: any = null;
   private lastCatalogSyncAt = 0;
+  private lastBootEtag: string | null = null;
   private isBackgroundRefreshing = false;
   private bulkScoresInFlight: Promise<void> | null = null;
   private blogFeedInFlight: Promise<void> | null = null;
@@ -241,6 +252,10 @@ export class PackageService {
   >();
   private readonly inFlightDetailsCache = this.hydrationService.inFlightDetailsCache;
   private readonly recentlyMutatedPkgKeys = this.hydrationService.recentlyMutatedPkgKeys;
+  private readonly prefetchedDetailIds = new Set<string>();
+  private activePrefetchCount = 0;
+  private readonly _detailRefreshedVersion = signal<number>(0);
+  readonly detailRefreshedVersion = this._detailRefreshedVersion.asReadonly();
   private get mutationSeq(): number { return this.hydrationService.mutationSeq; }
   private set mutationSeq(v: number) { this.hydrationService.mutationSeq = v; }
 
@@ -2918,6 +2933,9 @@ export class PackageService {
           caches.delete(legacyName).catch(() => {});
         }
       }
+      clearAllCachedPackageDetails().catch(() => {});
+      this.prefetchedDetailIds.clear();
+      this.lastBootEtag = null;
     } catch {
       // Ignore storage errors
     }
@@ -4341,13 +4359,24 @@ export class PackageService {
         cache: 'no-cache',
         headers: {
           Accept: 'application/json',
-          'ngsw-bypass': 'true'
+          'ngsw-bypass': 'true',
+          ...(this.lastBootEtag ? { 'If-None-Match': this.lastBootEtag } : {})
         }
       }).catch(() => null);
+
+      if (response && response.status === 304) {
+        this.lastCatalogSyncAt = Date.now();
+        return true;
+      }
 
       if (!response || !response.ok || !(response.headers.get('content-type') || '').includes('application/json')) {
         this.pwaService.requestCatalogBackgroundSync().catch(() => {});
         return false;
+      }
+
+      const respEtag = response.headers?.get?.('etag');
+      if (respEtag) {
+        this.lastBootEtag = respEtag;
       }
 
       const serverHeader = (response.headers.get('server') || '').toLowerCase();
@@ -4464,9 +4493,9 @@ export class PackageService {
         ? `${window.location.origin}/api/packages/?boot=1${forceRefresh ? '&nocache=1' : ''}`
         : 'https://content.luanti.org/api/packages/?fmt=vcs';
 
+      const isLocalBootEndpoint = apiUrl.includes('/api/packages/?boot=1');
       let response: Response | null = null;
       try {
-        const isLocalBootEndpoint = apiUrl.includes('/api/packages/?boot=1');
         response = await fetch(apiUrl, {
           headers: isLocalBootEndpoint
             ? { 'Accept': 'application/json', 'ngsw-bypass': 'true' }
@@ -4478,6 +4507,10 @@ export class PackageService {
       }
 
       if (response && response.ok && (response.headers.get('content-type') || '').includes('application/json')) {
+        const respEtag = response.headers?.get?.('etag');
+        if (respEtag && isLocalBootEndpoint) {
+          this.lastBootEtag = respEtag;
+        }
         const serverHeader = (response.headers.get('server') || '').toLowerCase();
         // If proxied directly to static Apache mirror (contentdb.milcho.org), single-package and /top10 edge routes do not exist
         this.edgeApiAvailable = !serverHeader.includes('apache');
@@ -5878,6 +5911,7 @@ export class PackageService {
   }
 
   private readonly viewedInSessionIds = new Set<string>();
+  private readonly viewBeaconSentIds = new Set<string>();
 
   /**
    * Reactive O(1) user taste profile built from:
@@ -5963,6 +5997,17 @@ export class PackageService {
     this.viewedInSessionIds.add(lowerKey);
     if (options?.skipBeacon) return;
 
+    this.sendPackageViewBeacon(pkg);
+  }
+
+  private sendPackageViewBeacon(pkg: LuantiPackage): void {
+    if (!pkg?.author || !pkg?.name || pkg.author === 'Luanti.org' || !this.edgeApiAvailable) {
+      return;
+    }
+    const lowerKey = `${pkg.author}/${pkg.name}`.toLowerCase();
+    this.viewedInSessionIds.add(lowerKey);
+    this.viewBeaconSentIds.add(lowerKey);
+
     const url = `/api/packages/${encodeURIComponent(pkg.author)}/${encodeURIComponent(pkg.name)}?view=1`;
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
@@ -5984,8 +6029,10 @@ export class PackageService {
     const nextSeq = ++this.mutationSeq;
     this.recentlyMutatedPkgKeys.set(targetIdLower, { ts: Date.now(), seq: nextSeq });
     this.deepHydratedIds.delete(targetIdLower);
+    deleteCachedPackageDetail(pkg.author, pkg.name).catch(() => {});
     this.inFlightDetailsCache.delete(targetIdLower);
     this.inFlightDetailsCache.delete(`${targetIdLower}::deep`);
+    this.inFlightDetailsCache.delete(`${targetIdLower}::deep::bg`);
     this.inFlightDetailsCache.delete(`${targetIdLower}::light`);
 
     const localUserDlCount = Number(this.settingsService.downloadedPackages()[targetIdLower] || 0);
@@ -7094,13 +7141,77 @@ export class PackageService {
     };
   }
 
-  async loadPackageDetails(pkg: LuantiPackage, deepFetch = true): Promise<void> {
+  prefetchPackageDetails(pkg?: LuantiPackage | null): void {
+    if (!pkg?.author || !pkg?.name || !this.edgeApiAvailable || !this.pwaService.isOnline()) {
+      return;
+    }
+    if (typeof navigator !== 'undefined') {
+      const conn = (navigator as any).connection;
+      if (conn?.saveData === true || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+        return;
+      }
+    }
+    const cacheKey = (pkg.id || `${pkg.author}/${pkg.name}`).toLowerCase();
+    if (
+      this.deepHydratedIds.has(cacheKey) ||
+      this.inFlightDetailsCache.has(`${cacheKey}::deep`) ||
+      this.prefetchedDetailIds.has(cacheKey) ||
+      this.recentlyMutatedPkgKeys.has(cacheKey) ||
+      this.activePrefetchCount >= 2
+    ) {
+      return;
+    }
+    if (this.prefetchedDetailIds.size >= 100) {
+      const oldest = this.prefetchedDetailIds.values().next().value;
+      if (oldest) this.prefetchedDetailIds.delete(oldest);
+    }
+    this.prefetchedDetailIds.add(cacheKey);
+    this.activePrefetchCount++;
+    const author = pkg.author;
+    const name = pkg.name;
+    const currentLang = this.i18n.currentLocale();
+    void (async () => {
+      try {
+        const cached = await readCachedPackageDetail(author, name, currentLang);
+        if (cached && Date.now() - cached.ts < PKG_DETAIL_FRESH_MS) {
+          return;
+        }
+        const encAuthor = encodeURIComponent(author);
+        const encName = encodeURIComponent(name);
+        const langSuffix =
+          currentLang && currentLang !== 'en' ? `?lang=${encodeURIComponent(currentLang)}` : '';
+        const res = await fetch(`/api/packages/${encAuthor}/${encName}/${langSuffix}`, {
+          headers: {
+            Accept: 'application/json',
+            'X-Purpose': 'prefetch'
+          }
+        }).catch(() => null);
+        if (res && res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          const json = await res.json().catch(() => null);
+          if (json && typeof json === 'object' && Object.keys(json).length > 0) {
+            await writeCachedPackageDetail(author, name, currentLang, json);
+          }
+        }
+      } catch {
+        // Non-fatal hover prefetch
+      } finally {
+        this.activePrefetchCount = Math.max(0, this.activePrefetchCount - 1);
+      }
+    })();
+  }
+
+  async loadPackageDetails(
+    pkg: LuantiPackage,
+    deepFetch = true,
+    options?: { backgroundRevalidate?: boolean; skipPersistentCache?: boolean }
+  ): Promise<void> {
+    const isBackgroundRevalidate = Boolean(options?.backgroundRevalidate);
     const cacheKey = pkg.id.toLowerCase();
-    if (deepFetch && this.deepHydratedIds.has(cacheKey)) {
+    if (deepFetch && !isBackgroundRevalidate && this.deepHydratedIds.has(cacheKey)) {
       return;
     }
 
-    const inFlightKey = `${cacheKey}::${deepFetch ? 'deep' : 'light'}`;
+    const inFlightKey = `${cacheKey}::${deepFetch ? 'deep' : 'light'}${isBackgroundRevalidate ? '::bg' : ''}`;
     const existingInFlight = this.inFlightDetailsCache.get(inFlightKey);
     if (existingInFlight) {
       return existingInFlight;
@@ -7108,9 +7219,7 @@ export class PackageService {
 
     const startMutationSeq = this.recentlyMutatedPkgKeys.get(cacheKey)?.seq || 0;
     const work = (async () => {
-      if (deepFetch) {
-        this.beginLoadingDetails();
-      }
+      let loadingStarted = false;
       try {
         this.hydratedIds.add(cacheKey);
         let data: any = {};
@@ -7122,34 +7231,67 @@ export class PackageService {
           !pkg.sources?.includes('official') &&
           Boolean(pkg.provider && pkg.provider !== 'contentdb');
 
+        const currentLang = this.i18n.currentLocale();
         const mutationEntry = this.recentlyMutatedPkgKeys.get(cacheKey);
         const mutationTs = mutationEntry?.ts;
         let edgeResolved = false;
-        if (this.edgeApiAvailable) {
-          try {
-            const currentLang = this.i18n.currentLocale();
-            const qsParts: string[] = [];
-            if (!deepFetch) qsParts.push('lite=1');
-            if (deepFetch && currentLang && currentLang !== 'en') {
-              qsParts.push(`lang=${encodeURIComponent(currentLang)}`);
+        let servedFromPersistentCache = false;
+        let persistentCacheTs = 0;
+
+        if (
+          deepFetch &&
+          !mutationTs &&
+          !options?.skipPersistentCache &&
+          !isBackgroundRevalidate &&
+          canUsePackageDetailCacheStorage()
+        ) {
+          const persistedHit = await readCachedPackageDetail(pkg.author, pkg.name, currentLang);
+          if (persistedHit && persistedHit.data) {
+            const maxAgeMs = this.pwaService.isOnline()
+              ? PKG_DETAIL_ONLINE_MAX_AGE_MS
+              : PKG_DETAIL_OFFLINE_MAX_AGE_MS;
+            if (Date.now() - persistedHit.ts < maxAgeMs) {
+              data = persistedHit.data;
+              edgeResolved = true;
+              servedFromPersistentCache = true;
+              persistentCacheTs = persistedHit.ts;
             }
-            if (mutationTs) {
-              qsParts.push(`_t=${mutationTs}`);
-            }
-            const qsSuffix = qsParts.length > 0 ? `?${qsParts.join('&')}` : '';
-            const res = await fetch(
-              `/api/packages/${encAuthor}/${encName}/${qsSuffix}`,
-              mutationTs ? { headers: { 'ngsw-bypass': 'true' } } : undefined
-            ).catch(() => null);
-            if (res && res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-              const resJson = await res.json().catch(() => null);
-              if (resJson && typeof resJson === 'object' && Object.keys(resJson).length > 0) {
-                data = resJson;
-                edgeResolved = true;
+          }
+        }
+
+        if (!servedFromPersistentCache) {
+          if (deepFetch && !isBackgroundRevalidate) {
+            this.beginLoadingDetails();
+            loadingStarted = true;
+          }
+          if (this.edgeApiAvailable) {
+            try {
+              const qsParts: string[] = [];
+              if (!deepFetch) qsParts.push('lite=1');
+              if (deepFetch && currentLang && currentLang !== 'en') {
+                qsParts.push(`lang=${encodeURIComponent(currentLang)}`);
               }
+              if (mutationTs) {
+                qsParts.push(`_t=${mutationTs}`);
+              }
+              const qsSuffix = qsParts.length > 0 ? `?${qsParts.join('&')}` : '';
+              const res = await fetch(
+                `/api/packages/${encAuthor}/${encName}/${qsSuffix}`,
+                mutationTs ? { headers: { 'ngsw-bypass': 'true' } } : undefined
+              ).catch(() => null);
+              if (res && res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+                if (deepFetch && !isBackgroundRevalidate) {
+                  this.viewBeaconSentIds.add(cacheKey);
+                }
+                const resJson = await res.json().catch(() => null);
+                if (resJson && typeof resJson === 'object' && Object.keys(resJson).length > 0) {
+                  data = resJson;
+                  edgeResolved = true;
+                }
+              }
+            } catch {
+              // Fallback below
             }
-          } catch {
-            // Fallback below
           }
         }
 
@@ -7192,6 +7334,7 @@ export class PackageService {
           typeof (globalThis as any).__vitest_worker__ === 'undefined';
 
         if (
+          !servedFromPersistentCache &&
           !isPureGitOnly &&
           isDevServerLocalhost &&
           (cdbGalleryCountInEdge < (deepFetch ? 2 : 1) ||
@@ -7256,6 +7399,7 @@ export class PackageService {
         }
 
         const needsUpstreamDetail =
+          !servedFromPersistentCache &&
           !this.edgeApiAvailable &&
           !hasBundledEdgeResponse &&
           (!edgeResolved ||
@@ -7384,6 +7528,10 @@ export class PackageService {
           }
         }
 
+        if (isBackgroundRevalidate && !edgeResolved && (!data || Object.keys(data).length === 0)) {
+          return;
+        }
+
         let deps: string[] = Array.isArray(data.dependencies)
           ? data.dependencies.map((d: any) => (typeof d === 'string' ? d : d?.name)).filter(Boolean)
           : (Array.isArray(data.hard_dependencies)
@@ -7403,6 +7551,10 @@ export class PackageService {
           this.formatDownloadSize(data.file_size) ||
           pkg.file_size ||
           undefined;
+
+        if ((this.recentlyMutatedPkgKeys.get(cacheKey)?.seq || 0) !== startMutationSeq) {
+          return;
+        }
 
         const normalizedBundledReviews = Array.isArray(data.reviews_list)
           ? this.normalizeContentDbReviews(data.reviews_list, pkg.id)
@@ -7471,7 +7623,7 @@ export class PackageService {
           }
         }
 
-        if (!hasBundledEdgeResponse && this.edgeApiAvailable && deepFetch && deps.length === 0 && optDeps.length === 0) {
+        if (!servedFromPersistentCache && !hasBundledEdgeResponse && this.edgeApiAvailable && deepFetch && deps.length === 0 && optDeps.length === 0) {
           try {
             const depRes = await fetch(`/api/packages/${encodeURIComponent(pkg.author)}/${encodeURIComponent(pkg.name)}/dependencies/`);
             if (depRes.ok && (depRes.headers.get('content-type') || '').includes('application/json')) {
@@ -7508,7 +7660,7 @@ export class PackageService {
         let minVersion = (rawMinVerVal && String(rawMinVerVal).toLowerCase() !== 'none' ? String(rawMinVerVal) : '') || pkg.min_minetest_version || '5.0.0';
 
         // Probe `.cdb.json` client-side only when Edge API did not already bundle/scan the Git repository
-        if (!hasBundledEdgeResponse && (!resolvedLicense || (deepFetch && !data.video_url && !pkg.video_url)) && repoUrl) {
+        if (!servedFromPersistentCache && !hasBundledEdgeResponse && (!resolvedLicense || (deepFetch && !data.video_url && !pkg.video_url)) && repoUrl) {
           const cdbRaw = await this.fetchRawCdbJsonFromRepoUrl(repoUrl, Boolean(resolvedLicense));
           if (cdbRaw) {
             gitRepoStatus = 'verified';
@@ -7540,7 +7692,7 @@ export class PackageService {
 
         // Probe Git repository metadata client-side only when Edge API is offline (e.g. local ng serve)
         let probedGitScreenshot: string | undefined;
-        if (!this.edgeApiAvailable && !resolvedLicense && !hasBundledEdgeResponse) {
+        if (!servedFromPersistentCache && !this.edgeApiAvailable && !resolvedLicense && !hasBundledEdgeResponse) {
           const gitMeta = await this.probeGitRepoMetadata(pkg, repoUrl, deepFetch);
           if (gitMeta.screenshotUrl) {
             probedGitScreenshot = gitMeta.screenshotUrl;
@@ -7592,6 +7744,7 @@ export class PackageService {
             }
           }
         } else if (
+          !servedFromPersistentCache &&
           !this.edgeApiAvailable &&
           !hasBundledEdgeResponse &&
           repoUrl &&
@@ -7945,7 +8098,7 @@ export class PackageService {
           ...(data.default_branch ? { default_branch: String(data.default_branch) } : {}),
           license: resolvedLicense,
           media_license: resolvedMediaLicense,
-          desc: extractedLongDesc,
+          ...(extractedLongDesc !== undefined ? { desc: extractedLongDesc } : {}),
           short_desc: data.short_desc || data.short_description || pkg.short_desc,
           contentdb_downloads: resolvedCdbDownloads,
           luantihub_downloads: resolvedLhDownloads,
@@ -8005,6 +8158,11 @@ export class PackageService {
         const targetIdLower = (pkg.id || `${pkg.author}/${pkg.name}`).toLowerCase();
         const targetAuthorLower = (pkg.author || '').toLowerCase();
         const targetNameLower = (pkg.name || '').toLowerCase();
+
+        const mutatedDuringRun = (this.recentlyMutatedPkgKeys.get(cacheKey)?.seq || 0) !== startMutationSeq;
+        if (mutatedDuringRun) {
+          return;
+        }
 
         // Persist compact hydrated tile metadata locally with TTL + revision stamp
         if (resolvedLicense || resolvedDownloads > 0 || rawTags.length > 0 || badgeTags.length > 0 || preferredGitShot || resolvedAuthorId || reviewThreadCounts || resolvedScore > 0) {
@@ -8138,14 +8296,39 @@ export class PackageService {
         this.queueCatalogPatch(targetIdLower, updatedFields, deepFetch);
         this.scheduleBootCachePersist();
 
-        if (deepFetch && (this.recentlyMutatedPkgKeys.get(cacheKey)?.seq || 0) === startMutationSeq) {
+        if (deepFetch && !mutatedDuringRun) {
           this.deepHydratedIds.add(cacheKey);
           this._deepHydratedVersion.update(v => v + 1);
+          if (!servedFromPersistentCache && edgeResolved && data && Object.keys(data).length > 0) {
+            writeCachedPackageDetail(pkg.author, pkg.name, currentLang, data).catch(() => {});
+          }
+          this._detailRefreshedVersion.update(v => v + 1);
+          const shouldRevalidateBg =
+            servedFromPersistentCache &&
+            !isBackgroundRevalidate &&
+            this.pwaService.isOnline() &&
+            Date.now() - persistentCacheTs >= PKG_DETAIL_FRESH_MS;
+          if (
+            servedFromPersistentCache &&
+            !isBackgroundRevalidate &&
+            !shouldRevalidateBg &&
+            this.edgeApiAvailable &&
+            this.pwaService.isOnline() &&
+            !this.viewBeaconSentIds.has(cacheKey)
+          ) {
+            this.sendPackageViewBeacon(pkg);
+          }
+          if (shouldRevalidateBg) {
+            void this.loadPackageDetails(pkg, true, {
+              backgroundRevalidate: true,
+              skipPersistentCache: true
+            });
+          }
         }
       } catch (err) {
         console.warn(`Could not load full metadata for package ${pkg.id}:`, err);
       } finally {
-        if (deepFetch) {
+        if (loadingStarted) {
           this.endLoadingDetails();
         }
       }
@@ -9060,7 +9243,9 @@ export class PackageService {
           : pkg.latest_commit_sha;
 
       this.deepHydratedIds.delete(cacheKey);
+      deleteCachedPackageDetail(pkg.author, pkg.name).catch(() => {});
       this.inFlightDetailsCache.delete(`${cacheKey}::deep`);
+      this.inFlightDetailsCache.delete(`${cacheKey}::deep::bg`);
       this.inFlightDetailsCache.delete(`${cacheKey}::light`);
       this.recentlyMutatedPkgKeys.set(cacheKey, { ts: Date.now(), seq: ++this.mutationSeq });
       const prevHydrated = this.hydratedMetaCache.get(cacheKey) || {};
@@ -9286,9 +9471,7 @@ export class PackageService {
 
     const currentActive = this._activePackage();
     const shouldHoldLoading = !this.deepHydratedIds.has(initialPkg.id.toLowerCase());
-    if (shouldHoldLoading) {
-      this.beginLoadingDetails();
-    }
+    let loadingStarted = false;
     if (!currentActive || currentActive.id.toLowerCase() !== initialPkg.id.toLowerCase()) {
       this._activePackage.set(initialPkg);
       this.updateSeoMeta(initialPkg);
@@ -9297,25 +9480,63 @@ export class PackageService {
     try {
       const encAuthor = encodeURIComponent(author);
       const encName = encodeURIComponent(name);
+      const currentLang = this.i18n.currentLocale();
       let item: any = null;
-      if (this.edgeApiAvailable) {
-        try {
-          const res = await fetch(`/api/packages/${encAuthor}/${encName}/`, { headers: { Accept: 'application/json' } });
+      let servedFromPersistedDeepLink = false;
+
+      if (
+        canUsePackageDetailCacheStorage() &&
+        !this.recentlyMutatedPkgKeys.has(initialPkg.id.toLowerCase())
+      ) {
+        const persisted = await readCachedPackageDetail(author, name, currentLang);
+        if (reqSeq !== this.modalOpenRequestSeq || (!this.pendingRoutePackage && !this._activePackage())) {
+          return;
+        }
+        if (persisted && persisted.data) {
+          const maxAgeMs = this.pwaService.isOnline()
+            ? PKG_DETAIL_ONLINE_MAX_AGE_MS
+            : PKG_DETAIL_OFFLINE_MAX_AGE_MS;
+          if (Date.now() - persisted.ts < maxAgeMs) {
+            item = persisted.data;
+            servedFromPersistedDeepLink = true;
+          }
+        }
+      }
+
+      if (!item) {
+        if (shouldHoldLoading) {
+          this.beginLoadingDetails();
+          loadingStarted = true;
+        }
+        if (this.edgeApiAvailable) {
+          try {
+            const langSuffix =
+              currentLang && currentLang !== 'en' ? `?lang=${encodeURIComponent(currentLang)}` : '';
+            const res = await fetch(`/api/packages/${encAuthor}/${encName}/${langSuffix}`, {
+              headers: { Accept: 'application/json' }
+            });
+            if (reqSeq !== this.modalOpenRequestSeq || (!this.pendingRoutePackage && !this._activePackage())) {
+              return;
+            }
+            if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+              item = await res.json();
+            }
+          } catch {
+            // Fall back to fetchUpstreamWithMirrorFallback below
+          }
+        }
+        if (!item || (!item.name && !item.title)) {
+          item = await this.fetchUpstreamWithMirrorFallback(`/packages/${encAuthor}/${encName}/`);
+        }
+        if (reqSeq !== this.modalOpenRequestSeq || (!this.pendingRoutePackage && !this._activePackage())) {
+          return;
+        }
+        if (this.edgeApiAvailable && item && (item.name || item.title)) {
+          await writeCachedPackageDetail(author, name, currentLang, item).catch(() => {});
           if (reqSeq !== this.modalOpenRequestSeq || (!this.pendingRoutePackage && !this._activePackage())) {
             return;
           }
-          if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-            item = await res.json();
-          }
-        } catch {
-          // Fall back to fetchUpstreamWithMirrorFallback below
         }
-      }
-      if (!item || (!item.name && !item.title)) {
-        item = await this.fetchUpstreamWithMirrorFallback(`/packages/${encAuthor}/${encName}/`);
-      }
-      if (reqSeq !== this.modalOpenRequestSeq || (!this.pendingRoutePackage && !this._activePackage())) {
-        return;
       }
       if (item && (item.name || item.title)) {
         this.pendingRoutePackage = null;
@@ -9324,13 +9545,19 @@ export class PackageService {
         const pkg = catalogMatch ? this.mergeDualSourcePackage(catalogMatch, normalizedPkg) : normalizedPkg;
         this._activePackage.set(pkg);
         this.updateSeoMeta(pkg);
+        if (servedFromPersistedDeepLink) {
+          this.trackPackageView(pkg, {
+            skipBeacon: true,
+            deferSignalMs: 320
+          });
+        }
         this.loadPackageDetails(pkg, true);
         return;
       }
     } catch {
       // Fallback handled when initCatalog() completes and checks pendingRoutePackage
     } finally {
-      if (shouldHoldLoading) {
+      if (loadingStarted) {
         this.endLoadingDetails();
       }
     }
@@ -9358,6 +9585,13 @@ export class PackageService {
         this.reviewsCache.delete(cacheKey);
         this.reviewsVerifiedEmptyKeys.delete(cacheKey);
         this.deepHydratedIds.delete(cacheKey);
+        const slashIdx = cleanPkgId.indexOf('/');
+        if (slashIdx > 0) {
+          deleteCachedPackageDetail(
+            cleanPkgId.slice(0, slashIdx),
+            cleanPkgId.slice(slashIdx + 1)
+          ).catch(() => {});
+        }
       }
     }
 
@@ -10280,6 +10514,7 @@ export class PackageService {
         this.reviewsCache.delete(cacheKey);
         this.reviewsVerifiedEmptyKeys.delete(cacheKey);
         this.deepHydratedIds.delete(cacheKey);
+        deleteCachedPackageDetail(pkg.author, pkg.name).catch(() => {});
         if (data.score !== undefined) {
           const newScore = Number(data.score) || 0;
           const prevMeta = this.hydratedMetaCache.get(cacheKey);
@@ -10421,6 +10656,7 @@ export class PackageService {
         this.reviewsCache.delete(cacheKey);
         this.reviewsVerifiedEmptyKeys.delete(cacheKey);
         this.deepHydratedIds.delete(cacheKey);
+        deleteCachedPackageDetail(pkg.author, pkg.name).catch(() => {});
         if (data.score !== undefined) {
           const newScore = Number(data.score) || 0;
           const prevMeta = this.hydratedMetaCache.get(cacheKey);
@@ -10628,6 +10864,7 @@ export class PackageService {
 
       const targetId = (pkg.id || `${pkg.author}/${pkg.name}`).toLowerCase();
       this.deepHydratedIds.delete(targetId);
+      deleteCachedPackageDetail(pkg.author, pkg.name).catch(() => {});
       this.clearBootCache();
       if (action === 'remove') {
         this._packages.update(list => list.filter(p => p.id.toLowerCase() !== targetId));

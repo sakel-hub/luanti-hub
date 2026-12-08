@@ -1962,7 +1962,7 @@ export async function fetchGitSmartHttpRefs(
       const parsed = parseGitSmartHttpRefs(text);
       if (parsed.headSha || parsed.tags.length > 0) {
         clearTimeout(timer);
-        await writeEdgeCacheJson(cacheKey, parsed, 120);
+        await writeEdgeCacheJson(cacheKey, parsed, 900);
         return parsed;
       }
     }
@@ -2546,7 +2546,7 @@ export async function fetchGitRepoReleasesAndTags(
   }
 
   if (sortedResults.length > 0) {
-    await writeEdgeCacheJson(relCacheKey, sortedResults, 120);
+    await writeEdgeCacheJson(relCacheKey, sortedResults, 900);
   }
   return sortedResults;
 }

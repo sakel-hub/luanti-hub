@@ -5,6 +5,7 @@ import {
   parseJsonArray,
   detectSpdxFromText,
   readEdgeCacheJson,
+  readEdgeCacheJsonSwr,
   writeEdgeCacheJson,
   invalidateEdgeCacheKeys,
   fetchGitRepoReleasesAndTags,
@@ -289,16 +290,25 @@ function buildDetailWeakEtag(payload: any): string {
   return `W/"lh-${(h >>> 0).toString(36)}"`;
 }
 
+function scheduleBackground(context: any, task: Promise<any>): Promise<void> {
+  const safeTask = Promise.resolve(task).catch(() => {});
+  if (typeof context?.waitUntil === 'function') {
+    context.waitUntil(safeTask);
+    return Promise.resolve();
+  }
+  return safeTask;
+}
+
 function buildPackageDetailResponse(
   payload: any,
   isLite: boolean,
   request?: Request,
-  cacheStatus?: 'HIT-EDGE' | 'MISS-EDGE' | 'BYPASS'
+  cacheStatus?: 'HIT-EDGE' | 'STALE-EDGE' | 'MISS-EDGE' | 'BYPASS'
 ): Response {
   const etag = buildDetailWeakEtag(payload);
   const cacheControl = isLite
-    ? 'public, max-age=120, s-maxage=600, stale-while-revalidate=600'
-    : 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
+    ? 'public, max-age=180, s-maxage=900, stale-while-revalidate=3600'
+    : 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600';
   const baseHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
@@ -514,7 +524,7 @@ function buildNormalizedReviews(d1Reviews: any[], upstreamReviews: any[] | null,
 }
 
 const recentWebViewWrites = new Map<string, number>();
-const WEB_VIEW_COOLDOWN_MS = 10 * 60 * 1000;
+const WEB_VIEW_COOLDOWN_MS = 30 * 60 * 1000;
 
 async function recordWebPackageView(
   db: any,
@@ -532,6 +542,13 @@ async function recordWebPackageView(
   ).toLowerCase();
   if (purpose.includes('prefetch') || purpose.includes('preview') || purpose.includes('prerender')) {
     return false;
+  }
+  try {
+    if (new URL(request.url, 'https://luantihub.local').searchParams.get('prefetch') === '1') {
+      return false;
+    }
+  } catch {
+    // Ignore malformed URL
   }
   const ua = (request.headers.get('User-Agent') || '').toLowerCase();
   if (/(?:bot|crawler|spider|slurp|bingpreview|facebookexternalhit|discordbot|telegrambot|slackbot|whatsapp|headlesschrome|lighthouse)/i.test(ua)) {
@@ -560,7 +577,7 @@ async function recordWebPackageView(
   }
 
   recentWebViewWrites.set(key, now + WEB_VIEW_COOLDOWN_MS);
-  await writeEdgeCacheJson(edgeDedupKey, { ts: now }, 600);
+  await writeEdgeCacheJson(edgeDedupKey, { ts: now }, 1800);
 
   try {
     await db.prepare(`
@@ -593,7 +610,13 @@ async function recordWebPackageView(
   }
 }
 
-export async function onRequestGet(context: { request?: Request; params: { author: string; name: string }; env: Env }) {
+export async function onRequestGet(context: {
+  request?: Request;
+  params: { author: string; name: string };
+  env: Env;
+  waitUntil?: (p: Promise<any>) => void;
+  _internalSwrRebuild?: boolean;
+}) {
   const author = safeDecodeParam(context.params.author);
   const name = safeDecodeParam(context.params.name);
   const pkgId = `${author}/${name}`;
@@ -621,19 +644,37 @@ export async function onRequestGet(context: { request?: Request; params: { autho
     normalizedLang
   );
 
-  if (!isLite && context.env.DB) {
+  if (!isLite && !context._internalSwrRebuild && context.env.DB) {
     const viewTask = recordWebPackageView(context.env.DB, context.request, pkgId, context.env.SESSION_SECRET);
-    if (typeof (context as any).waitUntil === 'function') {
-      (context as any).waitUntil(viewTask);
-    } else {
-      await viewTask;
-    }
+    await scheduleBackground(context, viewTask);
   }
 
-  if (!noCache) {
-    const cachedEdge = await readEdgeCacheJson<any>(edgeCacheKey);
-    if (cachedEdge) {
-      return buildPackageDetailResponse(cachedEdge, isLite, context.request, 'HIT-EDGE');
+  if (!noCache && !context._internalSwrRebuild) {
+    const swrHit = await readEdgeCacheJsonSwr<any>(
+      edgeCacheKey,
+      context.waitUntil,
+      async () => {
+        let rebuildReq = context.request;
+        if (context.request?.url) {
+          const cleanHeaders = new Headers(context.request.headers);
+          cleanHeaders.delete('If-None-Match');
+          cleanHeaders.delete('if-none-match');
+          cleanHeaders.delete('Cookie');
+          cleanHeaders.delete('cookie');
+          cleanHeaders.delete('Authorization');
+          cleanHeaders.delete('authorization');
+          rebuildReq = new Request(context.request.url, { headers: cleanHeaders });
+        }
+        await onRequestGet({
+          ...context,
+          request: rebuildReq,
+          _internalSwrRebuild: true
+        });
+        return null;
+      }
+    );
+    if (swrHit) {
+      return buildPackageDetailResponse(swrHit.data, isLite, context.request, swrHit.hitType);
     }
   }
 
@@ -878,7 +919,10 @@ export async function onRequestGet(context: { request?: Request; params: { autho
       if (!fastRevAvgVal && !d1ParsedRevCounts && !isOfficialFast && Number(d1Pkg.score) > 0) {
         d1Pkg.score = 0;
         if (claimD1BackfillSlot(String(d1Pkg.id), 'heal-lite-score-0')) {
-          context.env.DB.prepare(`UPDATE packages SET score = 0 WHERE id = ?`).bind(d1Pkg.id).run().catch(() => {});
+          await scheduleBackground(
+            context,
+            context.env.DB.prepare(`UPDATE packages SET score = 0 WHERE id = ?`).bind(d1Pkg.id).run()
+          );
         }
       }
       const fastStarScore = computeStarRating(
@@ -967,7 +1011,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
         sources: fastSources,
         git_repo_status: d1Pkg.repo_url ? 'verified' : 'unverified'
       };
-      await writeEdgeCacheJson(edgeCacheKey, fastLitePayload, 600);
+      await writeEdgeCacheJson(edgeCacheKey, fastLitePayload, 900, 7200);
       return buildPackageDetailResponse(fastLitePayload, true, context.request, noCache ? 'BYPASS' : 'MISS-EDGE');
     }
 
@@ -988,7 +1032,10 @@ export async function onRequestGet(context: { request?: Request; params: { autho
           d1ReviewAvg = Number(revAvgRow.avg_rating);
         } else if (d1Pkg && !hasCdbRevCountsInD1 && !isOfficialFast && Number(d1Pkg.score) > 0) {
           d1Pkg.score = 0;
-          context.env.DB.prepare(`UPDATE packages SET score = 0 WHERE id = ?`).bind(d1Pkg.id).run().catch(() => {});
+          await scheduleBackground(
+            context,
+            context.env.DB.prepare(`UPDATE packages SET score = 0 WHERE id = ?`).bind(d1Pkg.id).run()
+          );
         }
         d1DailyDownloadsSum = Number(dailyDlRow?.total_lh || 0);
         d1FavoritesCount = Number(favRow?.cnt || 0);
@@ -1020,7 +1067,10 @@ export async function onRequestGet(context: { request?: Request; params: { autho
         } else if (d1Pkg && !hasCdbRevCountsInD1 && !isOfficialFast && Number(d1Pkg.score) > 0) {
           // Heal legacy DEFAULT 5.0 score in D1 when no reviews exist on a pure non-ContentDB package
           d1Pkg.score = 0;
-          context.env.DB.prepare(`UPDATE packages SET score = 0 WHERE id = ?`).bind(d1Pkg.id).run().catch(() => {});
+          await scheduleBackground(
+            context,
+            context.env.DB.prepare(`UPDATE packages SET score = 0 WHERE id = ?`).bind(d1Pkg.id).run()
+          );
         }
         d1Releases = relRowsRes?.results || [];
         d1DailyDownloadsSum = Number(dailyDlRow?.total_lh || 0);
@@ -1315,7 +1365,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
                   fastGitScan?.gitRepoStatus === 'verified' ? 1 : 0,
                   d1Pkg.id
                 ).run();
-              runWithD1ColumnFallback(context.env.DB, runFastBackfill).catch(() => {});
+              await scheduleBackground(context, runWithD1ColumnFallback(context.env.DB, runFastBackfill));
             }
           }
           if (
@@ -1508,7 +1558,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
             reviews_list: fastBundledReviews
           };
 
-          await writeEdgeCacheJson(edgeCacheKey, fastFullPayload, 300);
+          await writeEdgeCacheJson(edgeCacheKey, fastFullPayload, 600, 7200);
           return buildPackageDetailResponse(fastFullPayload, false, context.request, noCache ? 'BYPASS' : 'MISS-EDGE');
         }
       }
@@ -1524,14 +1574,26 @@ export async function onRequestGet(context: { request?: Request; params: { autho
   // Furthermore, `fetchWithFailover('/packages/:author/:name/')` automatically rewrites to `/for-client/?formspec_version=8`
   // if `content.luanti.org` fails and it has to fall back to `contentdb.milcho.org`!
   // Also note: on `/dependencies/`, do NOT pass `?only_hard=0` because Python Flask treats any non-empty string `"0"` as truthy!
+  const rawD1TagsForShortCircuit = Array.from(
+    new Set([...(d1Pkg ? parseJsonArray(d1Pkg.tags) : []), ...d1PromoTags])
+  ).filter(Boolean);
+  const isDefinitivePureGit = Boolean(
+    d1Pkg &&
+    d1Pkg.repo_url &&
+    d1Pkg.provider !== 'contentdb' &&
+    Number(d1Pkg.contentdb_downloads || 0) === 0 &&
+    !rawD1TagsForShortCircuit.some((t: string) => String(t).trim().toLowerCase() === 'contentdb')
+  );
   const encAuthor = encodeURIComponent(author);
   const encName = encodeURIComponent(name);
-  let [upstreamData, depsPayload, releasesPayload, upstreamReviewsPayload] = await Promise.all([
-    fetchUpstreamJsonCached<any>(`/packages/${encAuthor}/${encName}/`, 600, { lang: normalizedLang }),
-    isLite ? Promise.resolve(null) : fetchUpstreamJsonCached<any>(`/packages/${encAuthor}/${encName}/dependencies/`, 600),
-    isLite ? Promise.resolve(null) : fetchUpstreamJsonCached<any[]>(`/packages/${encAuthor}/${encName}/releases/`, 300),
-    isLite ? Promise.resolve(null) : fetchUpstreamJsonCached<any[]>(`/packages/${encAuthor}/${encName}/reviews/`, 300)
-  ]);
+  let [upstreamData, depsPayload, releasesPayload, upstreamReviewsPayload] = isDefinitivePureGit
+    ? [null, null, null, null]
+    : await Promise.all([
+        fetchUpstreamJsonCached<any>(`/packages/${encAuthor}/${encName}/`, 600, { lang: normalizedLang }),
+        isLite ? Promise.resolve(null) : fetchUpstreamJsonCached<any>(`/packages/${encAuthor}/${encName}/dependencies/`, 600),
+        isLite ? Promise.resolve(null) : fetchUpstreamJsonCached<any[]>(`/packages/${encAuthor}/${encName}/releases/`, 300),
+        isLite ? Promise.resolve(null) : fetchUpstreamJsonCached<any[]>(`/packages/${encAuthor}/${encName}/reviews/`, 300)
+      ]);
   if (Array.isArray(upstreamData) || (upstreamData && typeof upstreamData === 'object' && !upstreamData.name && !upstreamData.title)) {
     upstreamData = null;
   }
@@ -1709,7 +1771,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
   }
 
   // Fallback: If single-package endpoint is unavailable on mirror or author differs from ContentDB (e.g. Git username vs ContentDB username), resolve from cached bulk catalog
-  if (!upstreamData) {
+  if (!upstreamData && !isDefinitivePureGit) {
     const bulkCatalog = await fetchUpstreamJsonCached<any[]>('/packages/?fmt=vcs', 600);
     if (Array.isArray(bulkCatalog)) {
       const lowerAuthor = author.toLowerCase();
@@ -2174,7 +2236,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
         reviews_list: bundledReviews
       };
 
-      await writeEdgeCacheJson(edgeCacheKey, pureGitPayload, isLite ? 900 : 300);
+      await writeEdgeCacheJson(edgeCacheKey, pureGitPayload, isLite ? 900 : 600, 7200);
 
       return buildPackageDetailResponse(pureGitPayload, isLite, context.request, noCache ? 'BYPASS' : 'MISS-EDGE');
     }
@@ -2717,40 +2779,43 @@ export async function onRequestGet(context: { request?: Request; params: { autho
             newTotalDlVal,
             targetRowId
           ).run();
-        runWithD1ColumnFallback(context.env.DB, runCdbMetaBackfill).catch(() => {});
+        await scheduleBackground(context, runWithD1ColumnFallback(context.env.DB, runCdbMetaBackfill));
       }
     }
 
     if (d1Pkg.provider !== 'contentdb' && d1Releases.length === 0 && bundledReleases.length > 0) {
-      (async () => {
-        try {
-          const releaseStmts = bundledReleases.slice(0, MAX_PACKAGE_RELEASES).map(rel =>
-            context.env.DB.prepare(`
-              INSERT INTO releases (package_id, version, tag_name, commit_sha, download_url, min_minetest_version, max_minetest_version, changelog, released_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).bind(
-              targetRowId,
-              rel.version || rel.title || 'latest',
-              rel.tag_name || rel.version || 'latest',
-              rel.commit_sha || 'HEAD',
-              rel.download_url || rel.url || '',
-              rel.min_minetest_version || minVersion || '5.0.0',
-              rel.max_minetest_version || null,
-              sanitizeReleaseNotesText(rel.changelog || rel.release_notes, rel.tag_name || rel.version) || null,
-              rel.released_at || rel.release_date || null
-            )
-          );
-          if (typeof context.env.DB.batch === 'function') {
-            await context.env.DB.batch(releaseStmts);
-          } else {
-            for (const stmt of releaseStmts) {
-              await stmt.run();
+      await scheduleBackground(
+        context,
+        (async () => {
+          try {
+            const releaseStmts = bundledReleases.slice(0, MAX_PACKAGE_RELEASES).map(rel =>
+              context.env.DB.prepare(`
+                INSERT INTO releases (package_id, version, tag_name, commit_sha, download_url, min_minetest_version, max_minetest_version, changelog, released_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `).bind(
+                targetRowId,
+                rel.version || rel.title || 'latest',
+                rel.tag_name || rel.version || 'latest',
+                rel.commit_sha || 'HEAD',
+                rel.download_url || rel.url || '',
+                rel.min_minetest_version || minVersion || '5.0.0',
+                rel.max_minetest_version || null,
+                sanitizeReleaseNotesText(rel.changelog || rel.release_notes, rel.tag_name || rel.version) || null,
+                rel.released_at || rel.release_date || null
+              )
+            );
+            if (typeof context.env.DB.batch === 'function') {
+              await context.env.DB.batch(releaseStmts);
+            } else {
+              for (const stmt of releaseStmts) {
+                await stmt.run();
+              }
             }
+          } catch {
+            // Non-fatal release cache sync
           }
-        } catch {
-          // Non-fatal release cache sync
-        }
-      })();
+        })()
+      );
     }
   } else if (
     context.env.DB &&
@@ -2827,7 +2892,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
         reviewThreadCounts ? JSON.stringify(reviewThreadCounts) : null,
         cacheScore
       ).run();
-    runWithD1ColumnFallback(context.env.DB, runDetailVideoCacheUpsert).catch(() => {});
+    await scheduleBackground(context, runWithD1ColumnFallback(context.env.DB, runDetailVideoCacheUpsert));
   }
 
   const enrichedFrecency = computeLuantiHubFrecencyMetrics({
@@ -2915,7 +2980,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
     reviews_list: bundledReviews
   };
 
-  await writeEdgeCacheJson(edgeCacheKey, enriched, isLite ? 900 : 300);
+  await writeEdgeCacheJson(edgeCacheKey, enriched, isLite ? 900 : 600, 7200);
 
   return buildPackageDetailResponse(enriched, isLite, context.request, noCache ? 'BYPASS' : 'MISS-EDGE');
 }

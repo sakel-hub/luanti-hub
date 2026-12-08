@@ -727,7 +727,7 @@ export function buildPackageCacheInvalidationKeys(
     keys.add(`/__git_repo_scan_v12/${encA}/${encN}`);
     const normRepo = options.repoUrl ? normalizeGitRepoInputUrl(options.repoUrl) : '';
     if (normRepo) {
-      for (const scanVer of ['v13', 'v14']) {
+      for (const scanVer of ['v13', 'v14', 'v15']) {
         const baseScanKey = `/__git_repo_scan_${scanVer}/${encA}/${encN}/${encodeURIComponent(normRepo.toLowerCase())}`;
         keys.add(baseScanKey);
         const cleanSha = String(options.commitSha || '').trim().toLowerCase();
