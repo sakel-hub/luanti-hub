@@ -168,7 +168,13 @@ export class App {
     if (event.key === '/' && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA' && activeTag !== 'SELECT') {
       event.preventDefault();
       document.getElementById('main-search-input')?.focus();
-    } else if (event.key === 'Escape') {
+    } else if (
+      event.key === 'Escape' &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
       if (this.packageService.activeVideoTheater()) {
         this.packageService.closeVideoTheater();
       } else if (this.packageService.activeBlogArticle()) {

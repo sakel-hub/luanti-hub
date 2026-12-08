@@ -198,3 +198,15 @@ WHERE provider = 'contentdb'
   AND LOWER(id) NOT IN (SELECT DISTINCT LOWER(package_id) FROM user_favorites)
   AND LOWER(id) NOT IN (SELECT DISTINCT LOWER(package_id) FROM package_daily_downloads);
 
+-- 13. Sandbox Monthly Quota Circuit Breaker Ledger (Idempotent)
+CREATE TABLE IF NOT EXISTS sandbox_quota_usage (
+    billing_cycle TEXT PRIMARY KEY,
+    awake_seconds INTEGER NOT NULL DEFAULT 0,
+    memory_gib_seconds REAL NOT NULL DEFAULT 0,
+    disk_gb_seconds REAL NOT NULL DEFAULT 0,
+    cpu_vcpu_seconds REAL NOT NULL DEFAULT 0,
+    sessions_count INTEGER NOT NULL DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+

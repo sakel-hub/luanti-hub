@@ -85,6 +85,8 @@ function applyEdgeSecurityHeaders(res: Response, requestUrl?: URL): Response {
     }
     if (!isLocalHttpDev && !headers.has('Strict-Transport-Security')) {
       headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    } else if (isLocalHttpDev) {
+      headers.delete('Strict-Transport-Security');
     }
     if (!headers.has('Cross-Origin-Opener-Policy')) {
       headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
@@ -92,13 +94,18 @@ function applyEdgeSecurityHeaders(res: Response, requestUrl?: URL): Response {
     if (!headers.has('X-Permitted-Cross-Domain-Policies')) {
       headers.set('X-Permitted-Cross-Domain-Policies', 'none');
     }
-    if (!headers.has('Content-Security-Policy')) {
+    const existingCsp = headers.get('Content-Security-Policy');
+    if (!existingCsp || (isLocalHttpDev && existingCsp === ENFORCING_CSP_HEADER)) {
       const cspValue = isLocalHttpDev
         ? ENFORCING_CSP_HEADER
             .replace('; upgrade-insecure-requests', '')
             .replace(
               "connect-src 'self' https:;",
               "connect-src 'self' https: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;"
+            )
+            .replace(
+              "frame-src https:;",
+              "frame-src https: http://localhost:* http://127.0.0.1:*;"
             )
         : ENFORCING_CSP_HEADER;
       headers.set('Content-Security-Policy', cspValue);
@@ -136,6 +143,7 @@ export function checkEdgeRateLimit(
   bucketType:
     | 'auth_verify'
     | 'mutation'
+    | 'sandbox'
     | 'download'
     | 'hydrate'
     | 'api_read'
@@ -544,6 +552,22 @@ export async function onRequest(context: {
     return Response.redirect(`https://luantihub.org${url.pathname}${url.search}`, 301);
   }
 
+  if (
+    pathname === '/cdb-api' ||
+    pathname.startsWith('/cdb-api/') ||
+    pathname === '/mirror-api' ||
+    pathname.startsWith('/mirror-api/') ||
+    pathname === '/blog-api' ||
+    pathname.startsWith('/blog-api/')
+  ) {
+    return withSecurityHeaders(
+      Response.json(
+        { error: 'Dev proxy route is only available on Angular CLI dev server.' },
+        { status: 404 }
+      )
+    );
+  }
+
   // Block known aggressive AI scrapers, automated SEO crawlers & offensive scanners across API, download, and dynamic SSR/D1 routes
   if ((isApiRoute || isDownloadRoute || isDynamicSsrRoute) && BLOCKED_BOT_PATTERN.test(userAgent)) {
     return withSecurityHeaders(
@@ -726,6 +750,7 @@ export async function onRequest(context: {
     (pathname.startsWith('/api/auth/') && !isOAuthFlow && !isReadOnlyAuthStatus) ||
     pathname.startsWith('/api/packages/git') ||
     pathname.startsWith('/api/packages/top10') ||
+    pathname.startsWith('/api/sandbox/') ||
     pathname.startsWith('/api/users/') ||
     pathname.startsWith('/api/admin/') ||
     pathname.startsWith('/api/promotions') ||
@@ -760,16 +785,20 @@ export async function onRequest(context: {
   }
 
   // 3. Per-IP Sliding-Window Edge Rate Limiting (protects Worker & D1 quotas before hitting DB/upstreams)
+  const isLocalDevHost =
+    url.hostname === 'localhost' || url.hostname === '127.0.0.1';
   const isAuthTokenVerifyEndpoint = pathname === '/api/auth/me' && method === 'POST';
   const isGitAuditEndpoint = pathname.startsWith('/api/packages/git');
   const isSyncContentDbEndpoint =
     pathname.startsWith('/api/users/') && pathname.includes('/sync-contentdb');
+  const isSandboxEndpoint = pathname.startsWith('/api/sandbox/');
   const isHydrateEndpoint = pathname.startsWith('/api/packages/hydrate');
   const isProxyImageEndpoint = pathname === '/api/packages' && url.searchParams.has('proxy_image');
   const isHeavyEndpoint =
     !isAuthTokenVerifyEndpoint &&
     !isGitAuditEndpoint &&
     !isSyncContentDbEndpoint &&
+    !isSandboxEndpoint &&
     !isHydrateEndpoint &&
     (isStateMutating ||
       pathname.startsWith('/api/users/') ||
@@ -779,18 +808,20 @@ export async function onRequest(context: {
   const rateCheck = isAuthTokenVerifyEndpoint
     ? checkEdgeRateLimit(clientIp, 'auth_verify', 5, 60_000)
     : isGitAuditEndpoint
-      ? checkEdgeRateLimit(clientIp, 'git_audit', 10, 60_000)
+      ? checkEdgeRateLimit(clientIp, 'git_audit', isLocalDevHost ? 60 : 10, 60_000)
       : isSyncContentDbEndpoint
         ? checkEdgeRateLimit(clientIp, 'sync', 6, 60_000)
-        : isHeavyEndpoint
-          ? checkEdgeRateLimit(clientIp, 'mutation', 15, 60_000)
-          : isHydrateEndpoint
-            ? checkEdgeRateLimit(clientIp, 'hydrate', 30, 60_000)
-            : isDownloadRoute
-              ? checkEdgeRateLimit(clientIp, 'download', 120, 60_000)
-              : isProxyImageEndpoint
-                ? checkEdgeRateLimit(clientIp, 'proxy_image', 120, 60_000)
-                : checkEdgeRateLimit(clientIp, 'api_read', 120, 60_000);
+        : isSandboxEndpoint
+          ? checkEdgeRateLimit(clientIp, 'sandbox', isLocalDevHost ? 300 : 60, 60_000)
+          : isHeavyEndpoint
+            ? checkEdgeRateLimit(clientIp, 'mutation', isLocalDevHost ? 120 : 15, 60_000)
+            : isHydrateEndpoint
+              ? checkEdgeRateLimit(clientIp, 'hydrate', isLocalDevHost ? 600 : 30, 60_000)
+              : isDownloadRoute
+                ? checkEdgeRateLimit(clientIp, 'download', 120, 60_000)
+                : isProxyImageEndpoint
+                  ? checkEdgeRateLimit(clientIp, 'proxy_image', isLocalDevHost ? 600 : 120, 60_000)
+                  : checkEdgeRateLimit(clientIp, 'api_read', isLocalDevHost ? 600 : 120, 60_000);
 
   if (!rateCheck.allowed) {
     return withSecurityHeaders(

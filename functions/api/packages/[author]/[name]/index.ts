@@ -691,7 +691,7 @@ export async function onRequestGet(context: {
     const [fetchedD1Pkg, promoTagRows] = await Promise.all([
       context.env.DB.prepare(
         `SELECT * FROM packages WHERE id IN (?, ?) OR (LOWER(author_name) = LOWER(?) AND (LOWER(name) = LOWER(?) OR LOWER(REPLACE(name, '-', '_')) = ?)) LIMIT 1`
-      ).bind(pkgId, pkgId.toLowerCase(), author, name, sanitizedName).first(),
+      ).bind(pkgId, pkgId.toLowerCase(), author, name, sanitizedName).first().catch(() => null),
       context.env.DB.prepare(
         `SELECT tag_name FROM promo_tag_packages WHERE LOWER(package_id) = LOWER(?)`
       ).bind(pkgId).all().catch(() => ({ results: [] }))

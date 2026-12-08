@@ -104,6 +104,26 @@
               }
             </button>
 
+            <!-- Try in Browser (In-PWA WebAssembly Sandbox) Button -->
+            @if (isSandboxEnabled()) {
+              <button
+                type="button"
+                (click)="openSandboxModal()"
+                data-testid="try-in-browser-btn"
+                [attr.aria-disabled]="isSandboxButtonDisabled() ? 'true' : null"
+                [appTooltip]="isSandboxButtonDisabled() ? (isHydratingDetails() && !sandboxManifestNoSupportedGame() ? ('common.loading' | translate) : ('modal.tryInBrowserNoSupportedGameTooltip' | translate)) : ('modal.tryInBrowserTooltip' | translate)"
+                [appTooltipTap]="isSandboxButtonDisabled()"
+                [class]="isSandboxButtonDisabled()
+                  ? 'h-10 sm:h-11 px-4 sm:px-5 rounded-xl bg-slate-800/60 border border-slate-600/40 text-slate-400 font-bold text-xs sm:text-sm flex items-center gap-2 transition whitespace-nowrap opacity-50 cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70'
+                  : 'h-10 sm:h-11 px-4 sm:px-5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 hover:text-white font-bold text-xs sm:text-sm flex items-center gap-2 transition hover:scale-[1.03] whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70'">
+                <svg
+                  lucidePlay
+                  [class]="isSandboxButtonDisabled() ? 'w-4 h-4 text-slate-400 flex-shrink-0' : 'w-4 h-4 text-emerald-400 flex-shrink-0'">
+                </svg>
+                <span>{{ 'modal.tryInBrowser' | translate }}</span>
+              </button>
+            }
+
             <!-- In-Game Setup Guide Button -->
             <button
               type="button"
@@ -1765,6 +1785,15 @@
           </div>
         }
       </div>
+    }
+
+    @if (isSandboxOpen()) {
+      <app-pwa-sandbox-modal
+        [pkg]="package"
+        (close)="closeSandboxModal()"
+        (downloadRequested)="onDownloadClick()"
+        (click)="$event.stopPropagation()"
+      ></app-pwa-sandbox-modal>
     }
 
   </div>

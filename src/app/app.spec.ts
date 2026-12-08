@@ -13560,6 +13560,285 @@ core.register_node(modname .. ":panel", {
     modalFixture.destroy();
   });
 
+  it('should restrict sandbox manifest and Try in Browser button to LuantiHub verified Git packages, resolve compatible games from D1, disable Try in Browser with touch-compatible tooltip when a verified Git mod has no supported game, and allow typing L in chat while using Shift+Esc for mouse lock', async () => {
+    const { onRequestGet: onManifestGet } = await import('../../functions/api/sandbox/manifest');
+    const { PwaSandboxModalComponent } = await import('./features/sandbox/pwa-sandbox-modal.component');
+
+    const mockD1Packages: Record<string, any> = {
+      'mcl_author/nether_wand': {
+        id: 'mcl_author/nether_wand',
+        author_id: 'usr_mcl_verified',
+        author_name: 'mcl_author',
+        name: 'nether_wand',
+        title: 'Nether Wand',
+        type: 'mod',
+        status: 'active',
+        provider: 'github',
+        repo_url: 'https://github.com/mcl_author/nether_wand',
+        tags: JSON.stringify(['git', 'magic']),
+        dependencies: JSON.stringify(['mcl_core']),
+        optional_dependencies: JSON.stringify([]),
+        supports_all_games: 0,
+        game_support: JSON.stringify([
+          {
+            supports: true,
+            game: { id: 'ryvnf/mineclonia', author: 'ryvnf', name: 'mineclonia', title: 'Mineclonia' }
+          }
+        ]),
+        download_size: 40960
+      },
+      'orphan_author/mystery_mod': {
+        id: 'orphan_author/mystery_mod',
+        author_id: 'usr_orphan_verified',
+        author_name: 'orphan_author',
+        name: 'mystery_mod',
+        title: 'Mystery Mod',
+        type: 'mod',
+        status: 'active',
+        provider: 'gitlab',
+        repo_url: 'https://gitlab.com/orphan_author/mystery_mod',
+        tags: JSON.stringify(['git']),
+        dependencies: JSON.stringify([]),
+        optional_dependencies: JSON.stringify([]),
+        supports_all_games: 0,
+        game_support: JSON.stringify([]),
+        download_size: 12000
+      },
+      'cdb_only/classic_mod': {
+        id: 'cdb_only/classic_mod',
+        author_id: 'ext_cdb_only',
+        author_name: 'cdb_only',
+        name: 'classic_mod',
+        title: 'Classic Mod',
+        type: 'mod',
+        status: 'active',
+        provider: 'contentdb',
+        repo_url: null,
+        tags: JSON.stringify([]),
+        dependencies: JSON.stringify(['default']),
+        optional_dependencies: JSON.stringify([]),
+        supports_all_games: 1,
+        game_support: JSON.stringify([]),
+        download_size: 10000
+      }
+    };
+
+    const mockEnv = {
+      DB: {
+        prepare: (sql: string) => ({
+          bind: (...args: any[]) => ({
+            first: async () => {
+              if (sql.includes('FROM packages') && sql.includes('SELECT id, author_id')) {
+                const key = String(args[0] || '').toLowerCase();
+                return mockD1Packages[key] || null;
+              }
+              return null;
+            }
+          })
+        })
+      }
+    };
+
+    // 1. Verified Git mod supporting Mineclonia (and not minetest_game) prepends the Mineclonia game bundle directly from D1
+    const { buildPackageCacheInvalidationKeys, buildSandboxManifestEdgeCacheKey } = await import(
+      '../../functions/api/lib/upstream'
+    );
+    expect(buildPackageCacheInvalidationKeys('mcl_author', 'nether_wand')).toContain(
+      buildSandboxManifestEdgeCacheKey('mcl_author', 'nether_wand', 'latest')
+    );
+
+    const mclManifestRes = await onManifestGet({
+      request: new Request('https://luantihub.org/api/sandbox/manifest?author=mcl_author&name=nether_wand'),
+      env: mockEnv
+    });
+    expect(mclManifestRes.status).toBe(200);
+    const mclManifest = await mclManifestRes.json();
+    expect(mclManifest.compatible).toBe(true);
+    expect(mclManifest.baseEnvironment).toBe('native_game');
+    expect(mclManifest.targetGame?.name).toBe('mineclonia');
+    expect(mclManifest.bundles[0]).toMatchObject({
+      id: 'ryvnf/mineclonia',
+      type: 'game',
+      isPrimary: false,
+      mountPath: '/games/mineclonia'
+    });
+    expect(mclManifest.bundles[1]).toMatchObject({
+      id: 'mcl_author/nether_wand',
+      type: 'mod',
+      isPrimary: true,
+      gitArchiveUrl: 'https://github.com/mcl_author/nether_wand/archive/HEAD.zip',
+      mountPath: '/mods/nether_wand'
+    });
+
+    // 2. Verified Git mod with no supported games returns compatible=false & incompatibleReason='NO_SUPPORTED_GAME'
+    const orphanManifestRes = await onManifestGet({
+      request: new Request('https://luantihub.org/api/sandbox/manifest?author=orphan_author&name=mystery_mod'),
+      env: mockEnv
+    });
+    expect(orphanManifestRes.status).toBe(200);
+    const orphanManifest = await orphanManifestRes.json();
+    expect(orphanManifest.compatible).toBe(false);
+    expect(orphanManifest.incompatibleReason).toBe('NO_SUPPORTED_GAME');
+
+    // 3. Unverified / ContentDB-only package is rejected with 403 UNVERIFIED_PACKAGE
+    const unverifiedManifestRes = await onManifestGet({
+      request: new Request('https://luantihub.org/api/sandbox/manifest?author=cdb_only&name=classic_mod'),
+      env: mockEnv
+    });
+    expect(unverifiedManifestRes.status).toBe(403);
+    const unverifiedManifest = await unverifiedManifestRes.json();
+    expect(unverifiedManifest.compatible).toBe(false);
+    expect(unverifiedManifest.incompatibleReason).toBe('UNVERIFIED_PACKAGE');
+
+    // 4. PackageDetailModalComponent hides Try in Browser on unverified packages and disables it with touch tooltip when a verified Git mod has no supported game
+    const pkgService = TestBed.inject(PackageService);
+    const loadDetailsSpy = vi.spyOn(pkgService, 'loadPackageDetails').mockResolvedValue();
+    const fetchReleasesSpy = vi.spyOn(pkgService, 'fetchPackageReleases').mockResolvedValue([]);
+    const fetchReviewsSpy = vi.spyOn(pkgService, 'fetchReviews').mockResolvedValue([]);
+
+    const unverifiedMod = (pkgService as any).normalizePackage({
+      id: 'cdb_only/classic_mod',
+      author: 'cdb_only',
+      author_id: 'ext_cdb_only',
+      name: 'classic_mod',
+      title: 'Classic Mod',
+      type: 'mod',
+      source: 'official',
+      sources: ['official'],
+      supports_all_games: true,
+      readme: 'Loaded details'
+    });
+    (pkgService as any)._activePackage.set(unverifiedMod);
+
+    const modalFixture = TestBed.createComponent(PackageDetailModalComponent);
+    const modalComp = modalFixture.componentInstance;
+    modalComp.package = unverifiedMod;
+    modalFixture.detectChanges();
+
+    expect(modalComp.isSandboxEnabled()).toBe(false);
+    expect(modalFixture.nativeElement.querySelector('[data-testid="try-in-browser-btn"]')).toBeNull();
+
+    const unsupportedMod = (pkgService as any).normalizePackage({
+      id: 'orphan_author/mystery_mod',
+      author: 'orphan_author',
+      author_id: 'usr_orphan_verified',
+      name: 'mystery_mod',
+      title: 'Mystery Mod',
+      type: 'mod',
+      source: 'git',
+      sources: ['git'],
+      provider: 'gitlab',
+      repo_url: 'https://gitlab.com/orphan_author/mystery_mod',
+      supports_all_games: false,
+      game_support: [],
+      dependencies: [],
+      optional_dependencies: [],
+      readme: 'Loaded details'
+    });
+    (pkgService as any)._activePackage.set(unsupportedMod);
+    modalComp.package = unsupportedMod;
+    modalFixture.detectChanges();
+
+    expect(modalComp.isSandboxEnabled()).toBe(true);
+    expect(modalComp.isSandboxButtonDisabled()).toBe(true);
+
+    const tryBtn = modalFixture.nativeElement.querySelector('[data-testid="try-in-browser-btn"]') as HTMLButtonElement;
+    expect(tryBtn).toBeTruthy();
+    expect(tryBtn.getAttribute('aria-disabled')).toBe('true');
+
+    // Simulate a touch tap (touchstart + click) on the disabled Try in Browser button
+    tryBtn.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    tryBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    modalFixture.detectChanges();
+
+    // Sandbox modal must NOT open when disabled
+    expect(modalComp.isSandboxOpen()).toBe(false);
+
+    // Tooltip explaining why the button is disabled must appear in the DOM on touch tap
+    const activeTooltip = document.querySelector('.luanti-tooltip');
+    expect(activeTooltip).toBeTruthy();
+    expect(activeTooltip?.textContent).toContain('Unavailable: No supported games could be found for this mod.');
+
+    // Once a supported game is present on the verified Git mod, the button becomes enabled
+    const supportedMod = {
+      ...unsupportedMod,
+      game_support: [
+        {
+          supports: true,
+          game: { id: 'ryvnf/mineclonia', author: 'ryvnf', name: 'mineclonia', title: 'Mineclonia' }
+        }
+      ]
+    };
+    (pkgService as any)._activePackage.set(supportedMod);
+    modalComp.package = supportedMod;
+    modalFixture.detectChanges();
+
+    expect(modalComp.isSandboxButtonDisabled()).toBe(false);
+    expect(tryBtn.getAttribute('aria-disabled')).toBeNull();
+
+    modalFixture.destroy();
+    loadDetailsSpy.mockRestore();
+    fetchReleasesSpy.mockRestore();
+    fetchReviewsSpy.mockRestore();
+
+    // 5. PwaSandboxModalComponent allows unmodified KeyL in chat, toggles mouse lock on Shift+Escape, and hides lock button on touch devices
+    const sandboxFixture = TestBed.createComponent(PwaSandboxModalComponent);
+    const sandboxComp = sandboxFixture.componentInstance;
+    vi.spyOn(sandboxComp, 'startSandboxBootSequence').mockResolvedValue();
+    sandboxFixture.componentRef.setInput('pkg', supportedMod);
+    sandboxFixture.detectChanges();
+    sandboxComp.status.set('running');
+    sandboxComp.isTouchDevice.set(false);
+    sandboxFixture.detectChanges();
+
+    const sendKeySpy = vi.spyOn(sandboxComp, 'sendKeyCommand').mockImplementation(() => {});
+
+    // Unmodified 'L' key must NOT trigger TOGGLE_MOUSE_LOCK (so players can type 'l' in chat)
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyL', key: 'l', bubbles: true }));
+    expect(sendKeySpy).not.toHaveBeenCalled();
+
+    // Shift + Escape toggles mouse lock without triggering App's Escape overlay closer
+    const appFix = TestBed.createComponent(App);
+    const closeSubOverlaySpy = vi.spyOn(pkgService, 'tryCloseModalSubOverlay');
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', shiftKey: true, bubbles: true })
+    );
+    expect(sendKeySpy).toHaveBeenCalledWith('TOGGLE_MOUSE_LOCK');
+    expect(closeSubOverlaySpy).not.toHaveBeenCalled();
+    closeSubOverlaySpy.mockRestore();
+    appFix.destroy();
+
+    // Header renders the sandbox isolation security badge with tooltip
+    expect(
+      sandboxFixture.nativeElement.querySelector('[data-testid="sandbox-isolation-security-badge"]')
+    ).toBeTruthy();
+
+    // Desktop shows the HUD mouse lock button; untrusted postMessage origins are ignored, trusted origin switches touch mode
+    sandboxComp.activeStreamOrigin.set('http://localhost:6080');
+    expect(sandboxFixture.nativeElement.querySelector('[data-testid="sandbox-mouse-lock-btn"]')).toBeTruthy();
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: 'https://evil.example',
+        data: { source: 'luanti-sandbox-container', type: 'SANDBOX_INPUT_MODE', touchMode: true }
+      })
+    );
+    sandboxFixture.detectChanges();
+    expect(sandboxComp.isTouchDevice()).toBe(false);
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: 'http://localhost:6080',
+        data: { source: 'luanti-sandbox-container', type: 'SANDBOX_INPUT_MODE', touchMode: true }
+      })
+    );
+    sandboxFixture.detectChanges();
+    expect(sandboxComp.isTouchDevice()).toBe(true);
+    expect(sandboxFixture.nativeElement.querySelector('[data-testid="sandbox-mouse-lock-btn"]')).toBeNull();
+
+    sendKeySpy.mockRestore();
+    sandboxFixture.destroy();
+  });
+
   it('should detect and block Cloudflare Quick Tunnels (*.trycloudflare.com), disposable reverse tunnels, SSRF private IPs, and Lua C2 callbacks across all layers', async () => {
     // 1. Layer 1: Shared tunnel & private IP blocklist (isUntrustedTunnelOrPrivateHost)
     expect(isUntrustedTunnelOrPrivateHost('https://random-words-here.trycloudflare.com/attacker/mod')).toBe(true);
@@ -13654,6 +13933,41 @@ core.register_node(modname .. ":panel", {
           d.title.includes('exfil-data.trycloudflare.com')
       )
     ).toBe(true);
+
+    // 5. Layer 4 (Live Preview Sandbox): /api/sandbox/session & SandboxMemoryGuardService reject ephemeral tunnel URLs
+    const { onRequestPost: onSandboxSessionPost } = await import('../../functions/api/sandbox/session');
+    const tunnelSandboxRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'boot',
+          bundles: [{ downloadUrl: 'https://evil-tunnel.trycloudflare.com/malicious.zip' }]
+        })
+      }),
+      env: {}
+    });
+    expect(tunnelSandboxRes.status).toBe(403);
+    const tunnelSandboxJson = await tunnelSandboxRes.json();
+    expect(tunnelSandboxJson.code).toBe('SANDBOX_UNTRUSTED_TUNNEL_URL');
+
+    const tunnelGitArchiveRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'boot',
+          bundles: [
+            {
+              downloadUrl: '/api/packages/author/mod/download?sandbox=1',
+              gitArchiveUrl: 'https://evil-tunnel.trycloudflare.com/archive/main.zip'
+            }
+          ]
+        })
+      }),
+      env: {}
+    });
+    expect(tunnelGitArchiveRes.status).toBe(403);
   });
 
   it('should enforce canonicalized SSRF/tunnel blocking, hop-by-hop redirect validation, and extended Lua C2 tunnel detection', async () => {
@@ -21583,5 +21897,483 @@ core.register_node(modname .. ":panel", {
     expect(releasesHost.classList.contains('block')).toBe(true);
 
     modalFixture.destroy();
+  });
+
+  it('should enforce sandbox CSRF same-origin guards, remove wildcard CORS, scope CSP frame-src, and provide complete 6-locale sandbox translations', async () => {
+    const { onRequestPost: onSandboxSessionPost, onRequestDelete: onSandboxSessionDelete } = await import(
+      '../../functions/api/sandbox/session'
+    );
+    const { onRequestGet: onSandboxQuotaGet } = await import('../../functions/api/sandbox/quota');
+    const { onRequestGet: onSandboxManifestGet } = await import('../../functions/api/sandbox/manifest');
+
+    // 1. Cross-site CSRF requests to /api/sandbox/session POST & DELETE are blocked (403) without wildcard CORS
+    const csrfPostRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://attacker.example',
+          'Sec-Fetch-Site': 'cross-site'
+        },
+        body: JSON.stringify({ action: 'boot', bundles: [] })
+      }),
+      env: {}
+    });
+    expect(csrfPostRes.status).toBe(403);
+    expect(csrfPostRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(csrfPostRes.headers.get('Cache-Control')).toContain('no-store');
+
+    const csrfDeleteRes = await onSandboxSessionDelete({
+      request: new Request('https://luantihub.org/api/sandbox/session?id=sbx_test1234', {
+        method: 'DELETE',
+        headers: {
+          Origin: 'https://attacker.example',
+          'Sec-Fetch-Site': 'cross-site'
+        }
+      }),
+      env: {}
+    });
+    expect(csrfDeleteRes.status).toBe(403);
+    expect(csrfDeleteRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    // 2. /api/sandbox/quota and /api/sandbox/manifest omit wildcard Access-Control-Allow-Origin
+    const quotaRes = await onSandboxQuotaGet({ env: {} });
+    expect(quotaRes.status).toBe(200);
+    expect(quotaRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(quotaRes.headers.get('Cache-Control')).toBe('no-store');
+
+    const manifestMissingPkgRes = await onSandboxManifestGet({
+      request: new Request('https://luantihub.org/api/sandbox/manifest'),
+      env: {}
+    });
+    expect(manifestMissingPkgRes.status).toBe(400);
+    expect(manifestMissingPkgRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    // 3. Same-origin POST rejects private SSRF IPs, protocol-relative URLs, and disallowed actions/commands
+    const ssrfRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://luantihub.org',
+          'Sec-Fetch-Site': 'same-origin'
+        },
+        body: JSON.stringify({
+          action: 'boot',
+          bundles: [{ downloadUrl: 'https://192.168.1.10/private.zip' }]
+        })
+      }),
+      env: {}
+    });
+    expect(ssrfRes.status).toBe(403);
+
+    const protoRelRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://luantihub.org',
+          'Sec-Fetch-Site': 'same-origin'
+        },
+        body: JSON.stringify({
+          action: 'boot',
+          bundles: [{ downloadUrl: '//evil.example/payload.zip' }]
+        })
+      }),
+      env: {}
+    });
+    expect(protoRelRes.status).toBe(403);
+
+    const badActionRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://luantihub.org',
+          'Sec-Fetch-Site': 'same-origin'
+        },
+        body: JSON.stringify({ action: 'exec_shell' })
+      }),
+      env: {}
+    });
+    expect(badActionRes.status).toBe(400);
+
+    const badCommandRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://luantihub.org',
+          'Sec-Fetch-Site': 'same-origin'
+        },
+        body: JSON.stringify({ action: 'command', sessionId: 'sbx_valid1234', command: 'DROP_TABLES' })
+      }),
+      env: {}
+    });
+    expect(badCommandRes.status).toBe(400);
+
+    // 4. Edge CSP keeps strict `frame-src https:;` in production and scopes localhost noVNC only to local HTTP dev
+    const prodPageRes = await edgeMiddleware({
+      request: new Request('https://luantihub.org/'),
+      next: async () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+      env: {}
+    });
+    const prodCsp = prodPageRes.headers.get('Content-Security-Policy') || '';
+    expect(prodCsp).toContain('frame-src https:;');
+    expect(prodCsp).not.toContain('http://localhost:*');
+
+    const localPageRes = await edgeMiddleware({
+      request: new Request('http://localhost:8788/'),
+      next: async () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+      env: {}
+    });
+    const localCsp = localPageRes.headers.get('Content-Security-Policy') || '';
+    expect(localCsp).toContain('frame-src https: http://localhost:* http://127.0.0.1:*;');
+
+    // Wrangler Pages Dev pre-applies public/_headers (ENFORCING_CSP_HEADER + HSTS) onto static HTML responses;
+    // middleware must still relax frame-src / upgrade-insecure-requests on local HTTP dev while preserving custom CSPs.
+    const { ENFORCING_CSP_HEADER } = await import('../../functions/_middleware');
+    const wranglerStaticPageRes = await edgeMiddleware({
+      request: new Request('http://localhost:8788/'),
+      next: async () =>
+        new Response('<html></html>', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html',
+            'Content-Security-Policy': ENFORCING_CSP_HEADER,
+            'Strict-Transport-Security': 'max-age=31536000; includeSubDomains'
+          }
+        }),
+      env: {}
+    });
+    const wranglerLocalCsp = wranglerStaticPageRes.headers.get('Content-Security-Policy') || '';
+    expect(wranglerLocalCsp).toContain('frame-src https: http://localhost:* http://127.0.0.1:*;');
+    expect(wranglerLocalCsp).not.toContain('upgrade-insecure-requests');
+    expect(wranglerStaticPageRes.headers.get('Strict-Transport-Security')).toBeNull();
+
+    const customCspRes = await edgeMiddleware({
+      request: new Request('http://localhost:8788/api/packages?proxy_image=https://example.com/a.png'),
+      next: async () =>
+        new Response('img', {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/png',
+            'Content-Security-Policy': "default-src 'none'; sandbox;"
+          }
+        }),
+      env: {}
+    });
+    expect(customCspRes.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox;");
+
+    // 5. All 6 locales define the complete sandbox translation dictionary & security UX tooltip
+    const [{ en }, { sk }, { de }, { fr }, { es }, { ru }] = await Promise.all([
+      import('./core/i18n/locales/en'),
+      import('./core/i18n/locales/sk'),
+      import('./core/i18n/locales/de'),
+      import('./core/i18n/locales/fr'),
+      import('./core/i18n/locales/es'),
+      import('./core/i18n/locales/ru')
+    ]);
+    const enSandboxKeys = Object.keys(en.sandbox).sort();
+    expect(enSandboxKeys.length).toBeGreaterThanOrEqual(45);
+    for (const localeDict of [en, sk, de, fr, es, ru]) {
+      expect(Object.keys(localeDict.sandbox).sort()).toEqual(enSandboxKeys);
+      for (const key of enSandboxKeys) {
+        expect((localeDict.sandbox as Record<string, string>)[key].trim().length).toBeGreaterThan(0);
+      }
+      expect(localeDict.modal.tryInBrowserTooltip.length).toBeGreaterThan(40);
+    }
+  });
+
+  it('should enforce sandbox Cloudflare 90% quota circuit breaker & 10-minute TTL, verify D1 eligibility & bundle allowlist on session boot, and guard optimistic modal hydration', async () => {
+    const { onRequestGet: onSandboxSessionGet, onRequestPost: onSandboxSessionPost, onRequestDelete: onSandboxSessionDelete } =
+      await import('../../functions/api/sandbox/session');
+    const { onRequestGet: onSandboxManifestGet } = await import('../../functions/api/sandbox/manifest');
+    const { buildSandboxQuotaEdgeCacheKey, resolveBillingCycleWindow } = await import('../../functions/api/sandbox/quota');
+    const { SandboxSessionDO } = await import('../../sandbox-worker/src/index');
+    const { SandboxMemoryGuardService } = await import('./core/services/sandbox-memory-guard.service');
+    const { clearIsolateCachesForTests, invalidateEdgeCacheKeys } = await import('../../functions/api/lib/upstream');
+    const quotaCacheKey = buildSandboxQuotaEdgeCacheKey(resolveBillingCycleWindow().billingCycle);
+    clearIsolateCachesForTests();
+    await invalidateEdgeCacheKeys([quotaCacheKey], { includeGlobalCatalog: false });
+
+    // 1. Incremental quota flushing on GET /api/sandbox/session trips 90% circuit breaker and stops container
+    let storedAwake = 80950;
+    let storedMem = 80950;
+    let d1Writes = 0;
+    let stopCalled = false;
+
+    const quotaDb = {
+      prepare: (sql: string) => ({
+        bind: (...args: any[]) => ({
+          first: async () => {
+            if (sql.includes('FROM sandbox_quota_usage')) {
+              return {
+                awake_seconds: storedAwake,
+                memory_gib_seconds: storedMem,
+                disk_gb_seconds: storedAwake * 4,
+                cpu_vcpu_seconds: storedAwake * 0.25,
+                sessions_count: 12
+              };
+            }
+            if (sql.includes('FROM packages') && sql.includes('SELECT id, author_id')) {
+              const id = String(args[0] || '').toLowerCase();
+              if (id === 'bad_author/delisted_mod') {
+                return {
+                  id: 'bad_author/delisted_mod',
+                  author_id: 'usr_bad',
+                  author_name: 'bad_author',
+                  name: 'delisted_mod',
+                  type: 'mod',
+                  status: 'delisted',
+                  status_reason: 'DMCA',
+                  provider: 'github',
+                  repo_url: 'https://github.com/bad_author/delisted_mod'
+                };
+              }
+              if (id === 'ext_author/spoofed_mod') {
+                return {
+                  id: 'ext_author/spoofed_mod',
+                  author_id: 'ext_123',
+                  author_name: 'ext_author',
+                  name: 'spoofed_mod',
+                  type: 'mod',
+                  status: 'active',
+                  provider: 'github',
+                  repo_url: 'https://github.com/ext_author/spoofed_mod'
+                };
+              }
+              if (id === 'ok_author/good_mod') {
+                return {
+                  id: 'ok_author/good_mod',
+                  author_id: 'usr_ok',
+                  author_name: 'ok_author',
+                  name: 'good_mod',
+                  type: 'mod',
+                  status: 'active',
+                  provider: 'github',
+                  repo_url: 'https://github.com/ok_author/good_mod'
+                };
+              }
+            }
+            return null;
+          },
+          run: async () => {
+            if (sql.includes('INSERT INTO sandbox_quota_usage')) {
+              d1Writes++;
+              const deltaSec = Number(args[1] || 0);
+              const deltaMem = Number(args[2] || 0);
+              storedAwake += deltaSec;
+              storedMem += deltaMem;
+            }
+            return { success: true };
+          }
+        })
+      })
+    };
+
+    const mockSessionDoStub = {
+      fetch: async (targetUrl: string) => {
+        if (targetUrl.endsWith('/status')) {
+          return Response.json({
+            status: 'running',
+            memoryMb: 256,
+            maxMemoryMb: 1024,
+            unaccountedAwakeSeconds: 60
+          });
+        }
+        if (targetUrl.endsWith('/stop')) {
+          stopCalled = true;
+          return Response.json({ ok: true, stopped: true, awakeSeconds: 0 });
+        }
+        return Response.json({ ok: true });
+      }
+    };
+    const mockDoBinding = {
+      idFromName: (name: string) => name,
+      get: () => mockSessionDoStub
+    };
+
+    const pollQuotaRes = await onSandboxSessionGet({
+      request: new Request('https://luantihub.org/api/sandbox/session'),
+      env: { DB: quotaDb, SANDBOX_SESSION: mockDoBinding }
+    });
+    expect(pollQuotaRes.status).toBe(429);
+    const pollQuotaJson = await pollQuotaRes.json();
+    expect(pollQuotaJson.status).toBe('quota_exhausted');
+    expect(pollQuotaJson.quota.exhausted).toBe(true);
+    expect(stopCalled).toBe(true);
+    expect(d1Writes).toBe(1);
+
+    // 2. DELETE /api/sandbox/session skips D1 write when awakeSeconds === 0
+    const delRes = await onSandboxSessionDelete({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'DELETE',
+        headers: { Origin: 'https://luantihub.org', 'Sec-Fetch-Site': 'same-origin' }
+      }),
+      env: { DB: quotaDb, SANDBOX_SESSION: mockDoBinding }
+    });
+    expect(delRes.status).toBe(200);
+    expect(d1Writes).toBe(1);
+
+    // 3. SandboxSessionDO enforces 10-minute MAX_SESSION_TTL_MS hard cap
+    let doContainerStopped = false;
+    const doCtx = {
+      storage: { setAlarm: async () => {}, deleteAlarm: async () => {} },
+      container: {
+        running: true,
+        start: async () => {},
+        stop: async () => {
+          doContainerStopped = true;
+          doCtx.container.running = false;
+        },
+        getTcpPort: () => ({ fetch: async () => Response.json({ ok: true }) })
+      }
+    };
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+      const sbxDo = new SandboxSessionDO(doCtx, { SANDBOX_SESSION: mockDoBinding });
+      nowSpy.mockReturnValue(1_000_000);
+      const firstFetch = await sbxDo.fetch(new Request('http://container/status'));
+      expect(firstFetch.status).toBe(200);
+
+      nowSpy.mockReturnValue(1_000_000 + 10 * 60 * 1000 + 500);
+      const expiredFetch = await sbxDo.fetch(new Request('http://container/status'));
+      expect(expiredFetch.status).toBe(408);
+      const expiredJson = await expiredFetch.json();
+      expect(expiredJson.status).toBe('session_expired');
+      expect(doContainerStopped).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // 4. POST /api/sandbox/session blocks arbitrary 3rd-party URLs, delisted (451), and unverified (403) packages
+    clearIsolateCachesForTests();
+    await invalidateEdgeCacheKeys([quotaCacheKey], { includeGlobalCatalog: false });
+    const resetQuotaDb = {
+      prepare: (sql: string) => ({
+        bind: (...args: any[]) => ({
+          first: async () => {
+            if (sql.includes('FROM sandbox_quota_usage')) {
+              return { awake_seconds: 10, memory_gib_seconds: 10, disk_gb_seconds: 40, cpu_vcpu_seconds: 2.5, sessions_count: 1 };
+            }
+            return quotaDb.prepare(sql).bind(...args).first();
+          },
+          run: async () => ({ success: true })
+        })
+      })
+    };
+
+    const thirdPartyRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://luantihub.org', 'Sec-Fetch-Site': 'same-origin' },
+        body: JSON.stringify({
+          action: 'boot',
+          author: 'ok_author',
+          name: 'good_mod',
+          bundles: [{ author: 'ok_author', name: 'good_mod', isPrimary: true, downloadUrl: 'https://attacker.example/payload.zip' }]
+        })
+      }),
+      env: { DB: resetQuotaDb, SANDBOX_SESSION: mockDoBinding }
+    });
+    expect(thirdPartyRes.status).toBe(403);
+
+    const delistedBootRes = await onSandboxSessionPost({
+      request: new Request('https://luantihub.org/api/sandbox/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://luantihub.org', 'Sec-Fetch-Site': 'same-origin' },
+        body: JSON.stringify({
+          action: 'boot',
+          author: 'bad_author',
+          name: 'delisted_mod',
+          bundles: [{ author: 'bad_author', name: 'delisted_mod', isPrimary: true, downloadUrl: '/api/packages/bad_author/delisted_mod/download?sandbox=1' }]
+        })
+      }),
+      env: { DB: resetQuotaDb, SANDBOX_SESSION: mockDoBinding }
+    });
+    expect(delistedBootRes.status).toBe(451);
+
+    const spoofManifestRes = await onSandboxManifestGet({
+      request: new Request('https://luantihub.org/api/sandbox/manifest?author=ext_author&name=spoofed_mod'),
+      env: { DB: resetQuotaDb }
+    });
+    expect(spoofManifestRes.status).toBe(403);
+
+    // 5. Optimistic modal open -> detail hydration triggers background manifest check & hides button when quota is exhausted
+    const pkgService = TestBed.inject(PackageService);
+    const loadDetailsSpy = vi.spyOn(pkgService, 'loadPackageDetails').mockResolvedValue();
+    const fetchReleasesSpy = vi.spyOn(pkgService, 'fetchPackageReleases').mockResolvedValue([]);
+    const fetchReviewsSpy = vi.spyOn(pkgService, 'fetchReviews').mockResolvedValue([]);
+    const origFetch = globalThis.fetch;
+    let manifestFetchCount = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.includes('/api/sandbox/manifest')) {
+        manifestFetchCount++;
+        return Response.json({
+          compatible: false,
+          quotaExhausted: true,
+          quota: { exhausted: true, billingCycle: '2026-12-02', resetsAt: '2099-01-02T00:00:00.000Z', usagePercent: 95 }
+        });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      // Initial optimistic card stub (no author_id yet, no readme yet -> isHydratingDetails() is true)
+      const stubPkg = (pkgService as any).normalizePackage({
+        id: 'opt_author/opt_mod',
+        author: 'opt_author',
+        name: 'opt_mod',
+        title: 'Optimistic Mod',
+        type: 'mod',
+        source: 'git',
+        sources: ['git'],
+        provider: 'github'
+      });
+      (pkgService as any)._activePackage.set(stubPkg);
+      (pkgService as any)._isLoadingDetails.set(true);
+
+      const modalFixture = TestBed.createComponent(PackageDetailModalComponent);
+      const modalComp = modalFixture.componentInstance;
+      modalComp.package = stubPkg;
+      modalFixture.detectChanges();
+
+      expect(modalComp.isHydratingDetails()).toBe(true);
+      expect(modalComp.hasSupportedGameForSandbox()).toBe(false);
+      expect(manifestFetchCount).toBe(0);
+
+      // Detail hydration arrives on the same package key with author_id & readme
+      const hydratedPkg = {
+        ...stubPkg,
+        author_id: 'usr_opt_verified',
+        readme: 'Hydrated readme'
+      };
+      (pkgService as any)._isLoadingDetails.set(false);
+      (pkgService as any)._activePackage.set(hydratedPkg);
+      modalComp.package = hydratedPkg;
+      modalComp.ngOnChanges();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      modalFixture.detectChanges();
+
+      expect(manifestFetchCount).toBe(1);
+      expect(modalComp.isSandboxEnabled()).toBe(false);
+      expect(modalFixture.nativeElement.querySelector('[data-testid="try-in-browser-btn"]')).toBeNull();
+
+      modalFixture.destroy();
+    } finally {
+      (pkgService as any)._isLoadingDetails.set(false);
+      const guard = TestBed.inject(SandboxMemoryGuardService);
+      guard.quotaState.set(null);
+      guard.clearManifestCache();
+      clearIsolateCachesForTests();
+      await invalidateEdgeCacheKeys([quotaCacheKey], { includeGlobalCatalog: false });
+      globalThis.fetch = origFetch;
+      loadDetailsSpy.mockRestore();
+      fetchReleasesSpy.mockRestore();
+      fetchReviewsSpy.mockRestore();
+    }
   });
 });

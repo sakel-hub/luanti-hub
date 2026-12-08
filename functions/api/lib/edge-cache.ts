@@ -76,6 +76,7 @@ export const UPDATES_EPOCH_CACHE_KEY = 'https://cache.luantihub.internal/__updat
 export const PACKAGE_DETAIL_CACHE_VERSION = 'pkg-detail-v25';
 export const AUTHOR_PROFILE_CACHE_PREFIX = '/__api_author_profile_v2';
 export const PACKAGE_REVIEWS_CACHE_PREFIX = '/__pkg_reviews_v2';
+export const SANDBOX_MANIFEST_CACHE_PREFIX = '/__sandbox_manifest_v6';
 
 interface EdgeCacheEnvelope<T = any> {
   __lhCacheV1: 1;
@@ -425,6 +426,7 @@ export async function invalidateEdgeCacheKeys(
       }
       expandedUrls.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${a}/${n}/hard`);
       expandedUrls.add(`https://cache.luantihub.internal${PKG_DEPS_CACHE_PREFIX}/${a}/${n}/all`);
+      expandedUrls.add(`https://cache.luantihub.internal${SANDBOX_MANIFEST_CACHE_PREFIX}/${a}/${n}/latest`);
     }
   }
 
@@ -447,6 +449,8 @@ export async function invalidateEdgeCacheKeys(
         k.startsWith('https://cache.luantihub.internal/__api_updates_v') ||
         k.startsWith('https://cache.luantihub.internal/__for_client_v') ||
         k.startsWith('https://cache.luantihub.internal/__pkg_deps_v') ||
+        k.startsWith('https://cache.luantihub.internal/__sandbox_manifest_v') ||
+        k.startsWith('https://cache.luantihub.internal/__sandbox_quota_v') ||
         k.startsWith('https://cache.luantihub.internal/__git_zip_size_v') ||
         k.startsWith('https://cache.luantihub.internal/__promo_row_sync_v') ||
         k.startsWith('https://cache.luantihub.internal/__jam_2026_standalone_delta_v') ||
@@ -461,6 +465,7 @@ export async function invalidateEdgeCacheKeys(
       mutatedPackageSlugs.length > 0 &&
       (k.startsWith('https://cache.luantihub.internal/__for_client_v') ||
         k.startsWith('https://cache.luantihub.internal/__pkg_deps_v') ||
+        k.startsWith('https://cache.luantihub.internal/__sandbox_manifest_v') ||
         k.startsWith('https://cache.luantihub.internal/__api_hydrate_v') ||
         k.includes('/__git_repo_scan_v')) &&
       matchesMutatedSlug(k)
@@ -643,6 +648,17 @@ export function buildAuthorStatsEdgeCacheKey(username: string, days: number): st
   return `/__author_stats_v1/${encU}/${Number(days) || 30}`;
 }
 
+export function buildSandboxManifestEdgeCacheKey(
+  author: string,
+  name: string,
+  release = 'latest'
+): string {
+  const encA = encodeURIComponent(String(author || '').trim().toLowerCase());
+  const encN = encodeURIComponent(String(name || '').trim().toLowerCase());
+  const encRel = encodeURIComponent(String(release || 'latest').trim() || 'latest');
+  return `https://cache.luantihub.internal${SANDBOX_MANIFEST_CACHE_PREFIX}/${encA}/${encN}/${encRel}`;
+}
+
 export interface PackageCacheInvalidationOptions {
   includeBootCatalog?: boolean;
   includeAuthorProfile?: boolean;
@@ -666,6 +682,7 @@ export function buildPackageCacheInvalidationKeys(
     buildPackageDetailEdgeCacheKey(lowerA, lowerN, 'lite', 'en'),
     buildPackageDetailEdgeCacheKey(lowerA, lowerN, 'full-readme', 'en'),
     buildPackageReviewsEdgeCacheKey(lowerA, lowerN),
+    buildSandboxManifestEdgeCacheKey(lowerA, lowerN, 'latest'),
     `/__api_hydrate_v11_${encodeURIComponent(`${lowerA}/${lowerN}`)}`,
     `/__api_hydrate_v12_${encodeURIComponent(`${lowerA}/${lowerN}`)}`,
     `/__api_hydrate_v13_${encodeURIComponent(`${lowerA}/${lowerN}`)}`,

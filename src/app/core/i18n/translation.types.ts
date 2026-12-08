@@ -260,6 +260,9 @@ export interface TranslationDictionary {
     installInGame: string;
     setupGuide: string;
     setupGuideTooltip: string;
+    tryInBrowser: string;
+    tryInBrowserTooltip: string;
+    tryInBrowserNoSupportedGameTooltip: string;
     directZipDownload: string;
     downloadZip: string;
     viewGitRepo: string;
@@ -764,6 +767,53 @@ export interface TranslationDictionary {
     packageBreakdownTitle: string;
     clickPackageToFilter: string;
   };
+  sandbox: {
+    badgeLabel: string;
+    isolationSecurityBadge: string;
+    isolationSecurityTooltip: string;
+    telemetryTooltip: string;
+    ramLabel: string;
+    modsLabel: string;
+    quotaLabel: string;
+    maximizeWindow: string;
+    restoreWindow: string;
+    closeSandboxAria: string;
+    exitBtn: string;
+    engineLabel: string;
+    resolvingClosureTitle: string;
+    checkingQuotaSubtitle: string;
+    verifyingArchiveSubtitle: string;
+    bootingContainerTitle: string;
+    mountingBundlesSubtitle: string;
+    connectingStreamTitle: string;
+    inventoryHintSubtitle: string;
+    guardBadgeSuffix: string;
+    retryConnectionBtn: string;
+    downloadForNativeBtn: string;
+    iframeTitle: string;
+    controlsLabel: string;
+    mouseLockBtn: string;
+    mouseLockTooltip: string;
+    inventoryBtn: string;
+    inventoryTooltip: string;
+    flyBtn: string;
+    flyTooltip: string;
+    fastBtn: string;
+    fastTooltip: string;
+    menuBtn: string;
+    menuTooltip: string;
+    restartWorldBtn: string;
+    restartWorldTooltip: string;
+    downloadPackageBtn: string;
+    faultGuardBlockedTitle: string;
+    faultContainerNotRunningTitle: string;
+    faultUnableToConnectTitle: string;
+    faultStartContainerHint: string;
+    faultUnsafeStreamTitle: string;
+    faultUnsafeStreamMessage: string;
+    faultQuotaExhaustedMessage: string;
+    dialogAriaLabel: string;
+  };
 }
 
 export type TranslationKey =
@@ -781,4 +831,5 @@ export type TranslationKey =
   | `common.${keyof TranslationDictionary['common']}`
   | `footer.${keyof TranslationDictionary['footer']}`
   | `author.${keyof TranslationDictionary['author']}`
-  | `analytics.${keyof TranslationDictionary['analytics']}`;
+  | `analytics.${keyof TranslationDictionary['analytics']}`
+  | `sandbox.${keyof TranslationDictionary['sandbox']}`;

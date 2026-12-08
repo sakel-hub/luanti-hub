@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS packages (
     license TEXT NOT NULL,
     media_license TEXT NOT NULL,
     tags TEXT,                           -- JSON array of tag strings
-    badge_tags TEXT,                     -- JSON array of curator badge tags
+    badge_tags TEXT,                     -- JSON array of verified LuantiHub / curator badge tags
     dependencies TEXT,                   -- JSON array of required dependency names
     optional_dependencies TEXT,          -- JSON array of optional dependency names
     min_minetest_version TEXT DEFAULT '5.0.0',
@@ -253,6 +253,17 @@ CREATE TABLE IF NOT EXISTS moderation_reports (
     resolved_by TEXT,
     resolved_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 14. Sandbox Monthly Quota Circuit Breaker Ledger (Tracks Cloudflare Container $5/mo included quota per billing cycle)
+CREATE TABLE IF NOT EXISTS sandbox_quota_usage (
+    billing_cycle TEXT PRIMARY KEY,      -- e.g. "2026-11-02" (resets on the 2nd of each month)
+    awake_seconds INTEGER NOT NULL DEFAULT 0,
+    memory_gib_seconds REAL NOT NULL DEFAULT 0,
+    disk_gb_seconds REAL NOT NULL DEFAULT 0,
+    cpu_vcpu_seconds REAL NOT NULL DEFAULT 0,
+    sessions_count INTEGER NOT NULL DEFAULT 0,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 

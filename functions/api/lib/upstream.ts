@@ -49,6 +49,8 @@ import {
   buildAuthorProfileEdgeCacheKey,
   buildPackageStatsEdgeCacheKey,
   buildAuthorStatsEdgeCacheKey,
+  buildSandboxManifestEdgeCacheKey,
+  SANDBOX_MANIFEST_CACHE_PREFIX,
   type PackageCacheInvalidationOptions,
   buildPackageCacheInvalidationKeys
 } from './edge-cache';
@@ -103,6 +105,8 @@ export {
   buildAuthorProfileEdgeCacheKey,
   buildPackageStatsEdgeCacheKey,
   buildAuthorStatsEdgeCacheKey,
+  buildSandboxManifestEdgeCacheKey,
+  SANDBOX_MANIFEST_CACHE_PREFIX,
   type PackageCacheInvalidationOptions,
   buildPackageCacheInvalidationKeys,
   readResponseBytesBounded,

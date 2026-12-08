@@ -36,6 +36,7 @@ import {
 } from '../../core/config/git-providers.config';
 import {
   hasOrganicCodeTag,
+  inferGameSupportFromDependencies,
   ORGANIC_CODE_TAG,
   parseBadgeTagsArray
 } from '../../core/config/package-utils.config';
@@ -43,6 +44,8 @@ import { PackageService } from '../../core/services/package.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { PwaService } from '../../core/services/pwa.service';
 import { AuthService } from '../../core/services/auth.service';
+import { SandboxMemoryGuardService } from '../../core/services/sandbox-memory-guard.service';
+import { PwaSandboxModalComponent } from '../sandbox/pwa-sandbox-modal.component';
 import { ImgFallbackDirective } from '../../shared/directives/img-fallback.directive';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { OverlayFocusDirective } from '../../shared/directives/overlay-focus.directive';
@@ -116,6 +119,7 @@ import {
     BackToTopComponent,
     TranslatePipe,
     ThemeIconComponent,
+    PwaSandboxModalComponent,
     PackageDependenciesSectionComponent,
     PackageReviewsSectionComponent,
     PackageReleasesSectionComponent,
@@ -160,9 +164,47 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   readonly settingsService = inject(SettingsService);
   readonly pwaService = inject(PwaService);
   readonly authService = inject(AuthService);
+  readonly sandboxGuard = inject(SandboxMemoryGuardService);
   private readonly i18n = inject(TranslationService);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly ngZone = inject(NgZone);
+
+  readonly isSandboxOpen = signal<boolean>(false);
+  readonly sandboxManifestCompatible = signal<boolean>(true);
+  readonly sandboxManifestNoSupportedGame = signal<boolean>(false);
+  readonly sandboxManifestHasSupportedGame = signal<boolean>(false);
+  private sandboxVerifiedForKey = '';
+
+  readonly hasSupportedGameForSandbox = computed<boolean>(() => {
+    const pkg = this.packageService.activePackage() || this.package;
+    if (!pkg) return false;
+    if (pkg.type === 'game' || pkg.type === 'txp') return true;
+    if (this.sandboxManifestNoSupportedGame()) return false;
+    if (
+      pkg.supports_all_games ||
+      this.compatibleGames().length > 0 ||
+      this.sandboxManifestHasSupportedGame()
+    ) {
+      return true;
+    }
+    if (inferGameSupportFromDependencies(pkg.dependencies, pkg.optional_dependencies).length > 0) {
+      return true;
+    }
+    return false;
+  });
+
+  readonly isSandboxButtonDisabled = computed<boolean>(() => !this.hasSupportedGameForSandbox());
+
+  readonly isSandboxEnabled = computed<boolean>(() => {
+    if (!this.sandboxGuard.isSandboxFeatureEnabled() || this.isPackageDelisted()) {
+      return false;
+    }
+    const pkg = this.packageService.activePackage() || this.package;
+    return (
+      this.sandboxManifestCompatible() &&
+      this.sandboxGuard.isPackageEligibleForSandbox(pkg, this.releases())
+    );
+  });
 
   readonly activeTab = signal<'reviews' | 'releases' | 'compliance' | 'analytics'>('reviews');
   readonly reviews = signal<CommunityReview[]>([]);
@@ -1166,6 +1208,10 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
 
   ngOnInit(): void {
     this.packageService.registerModalSubOverlayCloser(() => {
+      if (this.isSandboxOpen()) {
+        this.closeSandboxModal();
+        return true;
+      }
       if (this.lightboxImageUrl()) {
         this.closeLightbox();
         return true;
@@ -1447,6 +1493,9 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     const resolvedAuthor = this.package.author || (this.package as any).author_name || '';
     const key = (this.package.id || `${resolvedAuthor}/${this.package.name}`).toLowerCase();
     if (this.loadedPackageKey === key) {
+      if (this.sandboxVerifiedForKey !== key) {
+        this.verifySandboxEligibilityInBackground(resolvedAuthor, this.package.name, key);
+      }
       if (this.packageService.startInEditTagsMode()) {
         this.packageService.startInEditTagsMode.set(false);
         this.openEditTags();
@@ -1483,6 +1532,11 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     this.isLoadingReadme.set(false);
     this.dependenciesManualOverride.set(null);
     this.reverseDepsManualOverride.set(null);
+    this.sandboxVerifiedForKey = '';
+    this.sandboxManifestCompatible.set(true);
+    this.sandboxManifestNoSupportedGame.set(false);
+    this.sandboxManifestHasSupportedGame.set(false);
+    this.verifySandboxEligibilityInBackground(resolvedAuthor, this.package.name, key);
 
     const initialCachedReviews = this.packageService.getCachedReviews(this.package);
     if (initialCachedReviews !== undefined && initialCachedReviews.length > 0) {
@@ -2135,6 +2189,15 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
         ...(res.sources ? { sources: res.sources } : {}),
         ...(res.latest_commit_sha ? { latest_commit_sha: res.latest_commit_sha } : {})
       };
+      this.sandboxGuard.clearManifestCache();
+      this.sandboxVerifiedForKey = '';
+      this.sandboxManifestNoSupportedGame.set(false);
+      this.sandboxManifestHasSupportedGame.set(false);
+      this.verifySandboxEligibilityInBackground(
+        this.package.author || (this.package as any).author_name || '',
+        this.package.name,
+        this.loadedPackageKey
+      );
       this.isEditingTags.set(false);
       this.pwaService.showToast('Package metadata updated!');
     } else if (res.message) {
@@ -2199,7 +2262,14 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     this.isSyncingReleases.set(true);
     try {
       const freshReleases = await this.packageService.fetchPackageReleases(pkg, true);
+      this.sandboxGuard.clearManifestCache();
+      this.sandboxVerifiedForKey = '';
       if (this.loadedPackageKey === targetKey) {
+        this.verifySandboxEligibilityInBackground(
+          pkg.author || (pkg as any).author_name || '',
+          pkg.name,
+          targetKey
+        );
         this.releases.set(freshReleases);
         this.releasesPage.set(1);
         this.releaseNotesByKey.set(new Map());
@@ -2353,6 +2423,7 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   }
 
   onBackdropClick(_event: MouseEvent): void {
+    if (this.isSandboxOpen()) return;
     this.packageService.closePackageModal();
   }
 
@@ -2360,6 +2431,79 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
     const pkg = this.packageService.activePackage() || this.package;
     this.packageService.closePackageModal(false);
     this.packageService.openSetupModal(true, pkg);
+  }
+
+  openSandboxModal(): void {
+    if (!this.isSandboxEnabled() || this.isSandboxButtonDisabled()) return;
+    this.isSandboxOpen.set(true);
+  }
+
+  closeSandboxModal(): void {
+    this.isSandboxOpen.set(false);
+  }
+
+  private applySandboxManifestEligibility(data: any): void {
+    if (!data) return;
+    if (data.quota) {
+      this.sandboxGuard.updateQuotaStatus(data.quota);
+    }
+    if (
+      data.quotaExhausted === true ||
+      data.incompatibleReason === 'UNVERIFIED_PACKAGE' ||
+      (data.compatible === false && data.incompatibleReason !== 'NO_SUPPORTED_GAME')
+    ) {
+      this.sandboxManifestCompatible.set(false);
+    }
+    if (data.incompatibleReason === 'NO_SUPPORTED_GAME') {
+      this.sandboxManifestNoSupportedGame.set(true);
+      this.sandboxManifestHasSupportedGame.set(false);
+    } else if (data.compatible === true) {
+      this.sandboxManifestNoSupportedGame.set(false);
+      this.sandboxManifestHasSupportedGame.set(true);
+    }
+  }
+
+  private verifySandboxEligibilityInBackground(author: string, name: string, expectedKey: string): void {
+    if (typeof fetch === 'undefined' || !this.sandboxGuard.isSandboxFeatureEnabled()) return;
+    if (!author || !name) return;
+    const pkg = this.packageService.activePackage() || this.package;
+    if (!this.sandboxGuard.isVerifiedGitPackage(pkg)) return;
+
+    this.sandboxVerifiedForKey = expectedKey;
+    const cached = this.sandboxGuard.getCachedManifest(author, name, 'latest');
+    if (cached) {
+      this.applySandboxManifestEligibility(cached);
+      return;
+    }
+
+    const url = `/api/sandbox/manifest?author=${encodeURIComponent(author)}&name=${encodeURIComponent(name)}`;
+    fetch(url, { headers: { Accept: 'application/json', 'X-Purpose': 'preview' } })
+      .then(async res => ({
+        status: res.status,
+        ok: res.ok,
+        data: await res.json().catch(() => null)
+      }))
+      .then(({ status, ok, data }) => {
+        if (data && (ok || status === 429)) {
+          this.sandboxGuard.setCachedManifest(author, name, 'latest', data);
+        } else if (status === 403 || status === 451) {
+          this.sandboxGuard.setCachedManifest(author, name, 'latest', {
+            compatible: false,
+            incompatibleReason: data?.incompatibleReason || 'UNVERIFIED_PACKAGE',
+            ...(data?.quota ? { quota: data.quota } : {}),
+            ...(data?.quotaExhausted !== undefined ? { quotaExhausted: data.quotaExhausted } : {}),
+            bundles: []
+          });
+        }
+        if (this.loadedPackageKey !== expectedKey) return;
+        if (status === 403 || status === 451) {
+          this.sandboxManifestCompatible.set(false);
+        }
+        if (data) {
+          this.applySandboxManifestEligibility(data);
+        }
+      })
+      .catch(() => {});
   }
 
   openSignInForReview(): void {

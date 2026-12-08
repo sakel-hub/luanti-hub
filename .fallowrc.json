@@ -5,6 +5,9 @@
     "functions/**/*.ts",
     "scripts/*.mjs"
   ],
+  "ignorePatterns": [
+    "sandbox-worker/**"
+  ],
   "dynamicallyLoaded": [
     "public/custom-sw.js",
     "src/app/core/i18n/locales/*.ts"
@@ -15,7 +18,8 @@
     "lighthouse-mcp"
   ],
   "ignoreBinaries": [
-    "fallow"
+    "fallow",
+    "sqlite3"
   ],
   "ignoreExportsUsedInFile": true,
   "rules": {
