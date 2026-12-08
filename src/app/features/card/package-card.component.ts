@@ -13,7 +13,11 @@ import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { LuantiPackage } from '../../core/models/package.model';
 import { PackageService } from '../../core/services/package.service';
 import { SettingsService } from '../../core/services/settings.service';
-import { formatContentDbCdnUrl, isContentDbThumbnailUrl } from '../../core/config/git-providers.config';
+import {
+  buildDirectGitScreenshotFallbackUrls,
+  formatContentDbCdnUrl,
+  isContentDbThumbnailUrl
+} from '../../core/config/git-providers.config';
 import { ImgFallbackDirective } from '../../shared/directives/img-fallback.directive';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
 import { CompactNumberPipe } from '../../shared/pipes/compact-number.pipe';
@@ -428,8 +432,14 @@ export class PackageCardComponent implements OnDestroy {
         return formatContentDbCdnUrl(proxied, 'tile') || proxied;
       })
       .filter((u): u is string => Boolean(u) && u !== 'logo.svg');
+    const primary = candidates.find(u => !failed.has(u));
+    if (primary) return primary;
+    for (const u of candidates) {
+      if (!this.packageService.isGitScreenshotUrl(u)) continue;
+      const alt = buildDirectGitScreenshotFallbackUrls(u).find(v => !failed.has(v));
+      if (alt) return alt;
+    }
     return (
-      candidates.find(u => !failed.has(u)) ||
       candidates.find(u => !this.packageService.isGitScreenshotUrl(u)) ||
       'logo.svg'
     );

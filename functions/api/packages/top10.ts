@@ -245,7 +245,9 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
             ])
           );
 
-          const rowScreenshots = parseJsonArray(r.screenshots);
+          const rowScreenshots = parseJsonArray(r.screenshots)
+            .map((s: string) => sanitizePackageImageUrl(s))
+            .filter(Boolean);
           const cleanRowThumb =
             upgradeContentDbThumbnailUrl(r.thumbnail_url) ||
             (rowScreenshots[0] ? formatContentDbCdnUrl(rowScreenshots[0], 'tile') : '') ||

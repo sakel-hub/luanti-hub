@@ -15,6 +15,7 @@ import {
   detectGitProviderFromUrl,
   normalizeRepoComparisonKey,
   toProxiedGitImageIfNeeded,
+  resolveJamBrewImageToDirectGitUrl,
   isMesehubArchiveHost,
   buildForgejoApiArchiveUrl
 } from '../config/git-providers.config';
@@ -103,8 +104,11 @@ export function convertJam2026BrewToRawPackage(
   const rawScreenshotUrl = entry.hasScreenshot
     ? buildJam2026ClientImageUrl(entry.repository, commit)
     : null;
-  const proxiedScreenshot = rawScreenshotUrl
-    ? `/api/packages?proxy_image=${encodeURIComponent(rawScreenshotUrl)}`
+  const directScreenshot = rawScreenshotUrl
+    ? resolveJamBrewImageToDirectGitUrl(rawScreenshotUrl)
+    : undefined;
+  const resolvedScreenshot = rawScreenshotUrl
+    ? (directScreenshot || `/api/packages?proxy_image=${encodeURIComponent(rawScreenshotUrl)}`)
     : null;
 
   const publishedIso = entry.publishedAt
@@ -124,9 +128,9 @@ export function convertJam2026BrewToRawPackage(
     repo: cleanRepoUrl,
     default_branch: commit,
     download_zip_url: downloadZipUrl,
-    thumbnail: proxiedScreenshot,
-    banner: proxiedScreenshot,
-    screenshots: proxiedScreenshot ? [proxiedScreenshot] : [],
+    thumbnail: resolvedScreenshot,
+    banner: resolvedScreenshot,
+    screenshots: resolvedScreenshot ? [resolvedScreenshot] : [],
     tags: ['jam_game_2026', 'gamejam', 'game', 'git', provider],
     badge_tags: ['jam_game_2026'],
     provider,

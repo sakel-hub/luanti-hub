@@ -1149,13 +1149,13 @@ export async function onRequestGet(context: { request?: Request; params: { autho
             d1Pkg.long_desc || extractLongDescriptionText(fastCdbDetail?.long_description)
           );
           const fastGitScanVerified = Boolean(fastGitScan && fastGitScan.gitRepoStatus === 'verified');
-          const fastGitShotRaw = fastGitScanVerified
-            ? fastGitScan?.screenshotUrl
-            : (fastGitScan?.screenshotUrl ||
-               (isGitRepositoryAssetUrl(d1Pkg.banner_url) ? String(d1Pkg.banner_url) : undefined) ||
-               (isGitRepositoryAssetUrl(d1Pkg.thumbnail_url) ? String(d1Pkg.thumbnail_url) : undefined));
+          const hasVerifiedFastScanShot = Boolean(fastGitScanVerified && fastGitScan?.screenshotUrl);
+          const fastGitShotRaw =
+            fastGitScan?.screenshotUrl ||
+            (isGitRepositoryAssetUrl(d1Pkg.banner_url) ? String(d1Pkg.banner_url) : undefined) ||
+            (isGitRepositoryAssetUrl(d1Pkg.thumbnail_url) ? String(d1Pkg.thumbnail_url) : undefined);
           const fastGitShot = fastGitShotRaw ? sanitizePackageImageUrl(fastGitShotRaw) : undefined;
-          const fastFilteredD1Screenshots = fastGitScanVerified
+          const fastFilteredD1Screenshots = hasVerifiedFastScanShot
             ? d1Screenshots.filter((s: string) => !isGitRepositoryAssetUrl(s) && !isDeadMirrorScreenshotUrl(s))
             : d1Screenshots.filter((s: string) => !isDeadMirrorScreenshotUrl(s));
           const nonGitFastD1Thumb =
@@ -1166,7 +1166,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
           const nonLogoFastD1Banner = sanitizePackageImageUrl(d1Pkg.banner_url);
           const fastCdbThumb = sanitizePackageImageUrl(fastCdbDetail?.thumbnail);
           const fastMergedScreenshots = mergeScreenshotsPreferringGit(
-            [fastGitShot, fastCdbThumb, !fastGitScanVerified ? nonLogoFastD1Thumb : nonGitFastD1Thumb],
+            [fastGitShot, fastCdbThumb, !hasVerifiedFastScanShot ? nonLogoFastD1Thumb : nonGitFastD1Thumb],
             fastGitScan?.screenshots,
             fastFilteredD1Screenshots,
             fastCdbDetail?.screenshots
@@ -1176,10 +1176,10 @@ export async function onRequestGet(context: { request?: Request; params: { autho
             nonGitFastD1Thumb ||
             fastMergedScreenshots.find(s => !isGitRepositoryAssetUrl(s));
           const fastThumb = sanitizePackageImageUrl(
-            nonGitFastThumb || fastGitShot || (!fastGitScanVerified ? nonLogoFastD1Thumb : undefined)
+            nonGitFastThumb || fastGitShot || (!hasVerifiedFastScanShot ? nonLogoFastD1Thumb : undefined)
           );
           const fastBanner = sanitizePackageImageUrl(
-            fastGitShot || fastMergedScreenshots[0] || (!fastGitScanVerified ? nonLogoFastD1Banner : undefined) || fastThumb
+            fastGitShot || fastMergedScreenshots[0] || (!hasVerifiedFastScanShot ? nonLogoFastD1Banner : undefined) || fastThumb
           );
           const fastScore = computeStarRating(
             {
@@ -1216,9 +1216,18 @@ export async function onRequestGet(context: { request?: Request; params: { autho
             !(Number(d1Pkg.score) >= 1 && Number(d1Pkg.score) <= 5) && fastScore >= 1 && fastScore <= 5
               ? fastScore
               : null;
+          const isFastEphemeralD1Img = (val?: string | null): boolean => {
+            const s = String(val || '');
+            return s.includes('jam.greenxenith.com') || s.includes('/api/brews/') || (s.includes('proxy_image=') && s.includes('minetest.land'));
+          };
+          const hasFastEphemeralUpgrade = Boolean(
+            (isFastEphemeralD1Img(d1Pkg.thumbnail_url) && fastThumb) ||
+            (isFastEphemeralD1Img(d1Pkg.banner_url) && fastBanner) ||
+            (isFastEphemeralD1Img(d1Pkg.screenshots) && fastMergedScreenshots.length > 0)
+          );
           const shouldPersistFastShots =
             fastMergedScreenshots.length > 0 &&
-            (fastMergedScreenshots.length >= d1Screenshots.length || !d1Pkg.screenshots);
+            (fastMergedScreenshots.length >= d1Screenshots.length || !d1Pkg.screenshots || isFastEphemeralD1Img(d1Pkg.screenshots));
           const fastLicenseOverridden = Number(d1Pkg.license_override || 0) === 1;
           const fastScannedLicense =
             fastGitScan?.gitRepoStatus === 'verified'
@@ -1247,6 +1256,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
             (!hasStoredGitShotFast && fastGitShot) ||
             (!d1Pkg.thumbnail_url && fastThumb) ||
             (!d1Pkg.banner_url && fastBanner) ||
+            hasFastEphemeralUpgrade ||
             shouldPersistFastShots ||
             newlyDiscoveredRevCountsFast ||
             newlyDiscoveredScoreFast !== null ||
@@ -1261,11 +1271,11 @@ export async function onRequestGet(context: { request?: Request; params: { autho
                   SET video_url = COALESCE(video_url, ?),
                       video_thumbnail_url = COALESCE(video_thumbnail_url, ?),
                       thumbnail_url = CASE
-                        WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%/storage/screenshots/%' OR thumbnail_url LIKE '%/shot-0.png' THEN COALESCE(?, thumbnail_url)
+                        WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%/storage/screenshots/%' OR thumbnail_url LIKE '%/shot-0.png' OR thumbnail_url LIKE '%jam.greenxenith.com%' OR thumbnail_url LIKE '%/api/brews/%' OR (thumbnail_url LIKE '%proxy_image=%' AND thumbnail_url LIKE '%minetest.land%') THEN COALESCE(?, thumbnail_url)
                         ELSE thumbnail_url
                       END,
                       banner_url = CASE
-                        WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%/storage/screenshots/%' OR banner_url LIKE '%/shot-0.png' THEN COALESCE(?, banner_url)
+                        WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%/storage/screenshots/%' OR banner_url LIKE '%/shot-0.png' OR banner_url LIKE '%jam.greenxenith.com%' OR banner_url LIKE '%/api/brews/%' OR (banner_url LIKE '%proxy_image=%' AND banner_url LIKE '%minetest.land%') THEN COALESCE(?, banner_url)
                         ELSE COALESCE(?, banner_url)
                       END,
                       screenshots = CASE
@@ -1977,19 +1987,35 @@ export async function onRequestGet(context: { request?: Request; params: { autho
         !pureLicenseOverridden &&
         ((Boolean(verifiedScanLicense) && verifiedScanLicense !== d1Pkg?.license) ||
           (Boolean(verifiedScanMediaLic) && verifiedScanMediaLic !== d1Pkg?.media_license));
+      const isPureEphemeralD1Img = (val?: string | null): boolean => {
+        const s = String(val || '');
+        return s.includes('jam.greenxenith.com') || s.includes('/api/brews/') || (s.includes('proxy_image=') && s.includes('minetest.land'));
+      };
+      const hasPureEphemeralUpgrade = Boolean(
+        d1Pkg &&
+          ((isPureEphemeralD1Img(d1Pkg.thumbnail_url) && Boolean(resolvedGitScreenshot)) ||
+            (isPureEphemeralD1Img(d1Pkg.banner_url) && Boolean(resolvedGitScreenshot)) ||
+            (isPureEphemeralD1Img(d1Pkg.screenshots) && mergedGitScreenshots.length > 0))
+      );
       const needsPureGitBackfill =
         Boolean(d1Pkg) &&
         (pureLicenseChanged ||
           (!d1Pkg?.metadata_synced_at && gitScan?.gitRepoStatus === 'verified') ||
           (!d1Pkg.license && Boolean(mergedLicense)) ||
           (!d1Pkg.short_desc && Boolean(mergedShortDesc)) ||
-          ((!d1Pkg.banner_url || d1Pkg.banner_url === 'logo.svg' || !isGitRepositoryAssetUrl(d1Pkg.banner_url)) &&
-            Boolean(gitScan?.screenshotUrl)) ||
-          (!d1Pkg.screenshots && mergedGitScreenshots.length > 0) ||
+          ((!d1Pkg.banner_url || d1Pkg.banner_url === 'logo.svg' || !isGitRepositoryAssetUrl(d1Pkg.banner_url) || isPureEphemeralD1Img(d1Pkg.banner_url)) &&
+            Boolean(resolvedGitScreenshot)) ||
+          ((!d1Pkg.screenshots || isPureEphemeralD1Img(d1Pkg.screenshots)) && mergedGitScreenshots.length > 0) ||
+          hasPureEphemeralUpgrade ||
           (!d1Pkg.video_url && Boolean(resolvedGitVideo.video_url)) ||
           (!d1Pkg.dependencies && mergedHardDeps.length > 0));
-      if (context.env.DB && d1Pkg && gitScan && gitScan.gitRepoStatus === 'verified' && needsPureGitBackfill) {
-        const pureBackfillSig = `${mergedLicense}|${mergedMediaLicense}|${mergedShortDesc.slice(0, 40)}|${gitScan.screenshotUrl || ''}`;
+      if (
+        context.env.DB &&
+        d1Pkg &&
+        ((gitScan && gitScan.gitRepoStatus === 'verified') || hasPureEphemeralUpgrade) &&
+        needsPureGitBackfill
+      ) {
+        const pureBackfillSig = `${mergedLicense}|${mergedMediaLicense}|${mergedShortDesc.slice(0, 40)}|${resolvedGitScreenshot || ''}`;
         if (claimD1BackfillSlot(String(d1Pkg.id), pureBackfillSig)) {
           const runPureGitBackfill = () =>
             context.env.DB.prepare(`
@@ -2000,30 +2026,39 @@ export async function onRequestGet(context: { request?: Request; params: { autho
                 min_minetest_version = COALESCE(?, min_minetest_version),
                 max_minetest_version = COALESCE(?, max_minetest_version),
                 thumbnail_url = CASE
-                  WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' THEN COALESCE(?, thumbnail_url)
+                  WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%jam.greenxenith.com%' OR thumbnail_url LIKE '%/api/brews/%' OR (thumbnail_url LIKE '%proxy_image=%' AND thumbnail_url LIKE '%minetest.land%') THEN COALESCE(?, thumbnail_url)
                   ELSE thumbnail_url
                 END,
-                banner_url = COALESCE(?, banner_url),
-                screenshots = COALESCE(?, screenshots),
+                banner_url = CASE
+                  WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%jam.greenxenith.com%' OR banner_url LIKE '%/api/brews/%' OR (banner_url LIKE '%proxy_image=%' AND banner_url LIKE '%minetest.land%') THEN COALESCE(?, banner_url)
+                  ELSE COALESCE(?, banner_url)
+                END,
+                screenshots = CASE
+                  WHEN COALESCE(screenshots, '') = '' OR screenshots = '[]' OR screenshots LIKE '%jam.greenxenith.com%' OR screenshots LIKE '%/api/brews/%' OR (screenshots LIKE '%proxy_image=%' AND screenshots LIKE '%minetest.land%') THEN COALESCE(?, screenshots)
+                  ELSE COALESCE(screenshots, ?)
+                END,
                 video_url = COALESCE(video_url, ?),
                 video_thumbnail_url = COALESCE(video_thumbnail_url, ?),
                 dependencies = COALESCE(dependencies, ?),
                 optional_dependencies = COALESCE(optional_dependencies, ?),
-                metadata_synced_at = CURRENT_TIMESTAMP
+                metadata_synced_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE metadata_synced_at END
               WHERE id = ?
             `).bind(
               mergedLicense || null,
               mergedMediaLicense || null,
               mergedShortDesc || null,
-              gitScan.minVersion || null,
-              gitScan.maxVersion || null,
-              gitScan.screenshotUrl || null,
-              gitScan.screenshotUrl || null,
+              gitScan?.minVersion || null,
+              gitScan?.maxVersion || null,
+              resolvedGitScreenshot || null,
+              resolvedGitScreenshot || null,
+              resolvedGitScreenshot || null,
+              mergedGitScreenshots.length > 0 ? JSON.stringify(mergedGitScreenshots) : null,
               mergedGitScreenshots.length > 0 ? JSON.stringify(mergedGitScreenshots) : null,
               resolvedGitVideo.video_url || null,
               resolvedGitVideo.video_thumbnail_url || null,
               mergedHardDeps.length > 0 ? JSON.stringify(mergedHardDeps) : null,
               mergedSoftDeps.length > 0 ? JSON.stringify(mergedSoftDeps) : null,
+              gitScan?.gitRepoStatus === 'verified' ? 1 : 0,
               d1Pkg.id
             ).run();
           runWithD1ColumnFallback(context.env.DB, runPureGitBackfill).catch(() => {});
@@ -2289,11 +2324,11 @@ export async function onRequestGet(context: { request?: Request; params: { autho
 
   // Normalize & merge screenshots array (preferring Git repository screenshot.png / .cdb.json first, followed by ContentDB gallery)
   const gitProbeVerified = Boolean(gitProbeScan && gitProbeScan.gitRepoStatus === 'verified');
-  const gitScreenshotRaw = gitProbeVerified
-    ? gitProbeScan?.screenshotUrl
-    : (gitProbeScan?.screenshotUrl ||
-       (isGitRepositoryAssetUrl(d1Pkg?.banner_url) ? String(d1Pkg.banner_url) : undefined) ||
-       (isGitRepositoryAssetUrl(d1Pkg?.thumbnail_url) ? String(d1Pkg.thumbnail_url) : undefined));
+  const hasVerifiedProbeShot = Boolean(gitProbeVerified && gitProbeScan?.screenshotUrl);
+  const gitScreenshotRaw =
+    gitProbeScan?.screenshotUrl ||
+    (isGitRepositoryAssetUrl(d1Pkg?.banner_url) ? String(d1Pkg.banner_url) : undefined) ||
+    (isGitRepositoryAssetUrl(d1Pkg?.thumbnail_url) ? String(d1Pkg.thumbnail_url) : undefined);
   const gitScreenshot = gitScreenshotRaw ? sanitizePackageImageUrl(gitScreenshotRaw) : undefined;
   const rawScreenshotsSource = Array.isArray(upstreamData.screenshots)
     ? upstreamData.screenshots
@@ -2301,7 +2336,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
   const d1ParsedShots = parseJsonArray(d1Pkg?.screenshots).filter(
     (s: string) => !isDeadMirrorScreenshotUrl(s)
   );
-  const filteredD1Shots = gitProbeVerified
+  const filteredD1Shots = hasVerifiedProbeShot
     ? d1ParsedShots.filter((s: string) => !isGitRepositoryAssetUrl(s))
     : d1ParsedShots;
   const nonGitD1Thumb =
@@ -2312,7 +2347,7 @@ export async function onRequestGet(context: { request?: Request; params: { autho
   const nonLogoD1Banner = sanitizePackageImageUrl(d1Pkg?.banner_url);
   const sanitizedUpstreamThumb = upgradeContentDbThumbnailUrl(upstreamData.thumbnail);
   const screenshots: string[] = mergeScreenshotsPreferringGit(
-    [gitScreenshot, sanitizedUpstreamThumb, gitProbeVerified ? nonGitD1Thumb : nonLogoD1Thumb],
+    [gitScreenshot, sanitizedUpstreamThumb, hasVerifiedProbeShot ? nonGitD1Thumb : nonLogoD1Thumb],
     gitProbeScan?.screenshots,
     filteredD1Shots,
     rawScreenshotsSource
@@ -2329,13 +2364,13 @@ export async function onRequestGet(context: { request?: Request; params: { autho
   const nonGitDetailThumb = nonGitDetailThumbRaw
     ? (formatContentDbCdnUrl(nonGitDetailThumbRaw, 'tile') || nonGitDetailThumbRaw)
     : undefined;
-  const resolvedThumbRaw = nonGitDetailThumb || gitScreenshot || (!gitProbeVerified ? nonLogoD1Thumb : null) || null;
+  const resolvedThumbRaw = nonGitDetailThumb || gitScreenshot || (!hasVerifiedProbeShot ? nonLogoD1Thumb : null) || null;
   const resolvedThumb = sanitizePackageImageUrl(resolvedThumbRaw) || null;
   const resolvedBanner =
     selectSharpPackageBanner(
       gitScreenshot,
       screenshots,
-      !gitProbeVerified ? nonLogoD1Banner : null,
+      !hasVerifiedProbeShot ? nonLogoD1Banner : null,
       resolvedThumb
     ) || null;
 

@@ -65,7 +65,7 @@ export function normalizeGitRepoInputUrl(rawUrl?: string): string | undefined {
  * Single source of truth for Cloudflare Edge Cache key versions and builders.
  * Centralizes key construction and mutation invalidation so version bumps never leave stale cache entries.
  */
-export const BOOT_CATALOG_EDGE_CACHE_KEY = '/__api_boot_catalog_bundle_v27';
+export const BOOT_CATALOG_EDGE_CACHE_KEY = '/__api_boot_catalog_bundle_v28';
 export const IN_GAME_CATALOG_CACHE_PREFIX = '/__catalog_edge_v17_';
 export const IN_GAME_CATALOG_EPOCH_KEY = 'https://cache.luantihub.internal/__ingame_catalog_epoch_v1';
 export const FOR_CLIENT_CACHE_PREFIX = '/__for_client_v8';
@@ -73,7 +73,7 @@ export const PKG_DEPS_CACHE_PREFIX = '/__pkg_deps_v3';
 export const UPDATES_EDGE_CACHE_KEY = 'https://cache.luantihub.internal/__api_updates_v6';
 export const UPDATES_D1_OVERLAY_CACHE_KEY = 'https://cache.luantihub.internal/__api_updates_v6_d1_overlay';
 export const UPDATES_EPOCH_CACHE_KEY = 'https://cache.luantihub.internal/__updates_epoch_v1';
-export const PACKAGE_DETAIL_CACHE_VERSION = 'pkg-detail-v24';
+export const PACKAGE_DETAIL_CACHE_VERSION = 'pkg-detail-v25';
 export const AUTHOR_PROFILE_CACHE_PREFIX = '/__api_author_profile_v2';
 export const PACKAGE_REVIEWS_CACHE_PREFIX = '/__pkg_reviews_v2';
 

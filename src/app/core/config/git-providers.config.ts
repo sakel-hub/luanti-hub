@@ -537,15 +537,216 @@ export function findRootScreenshotEntry<T extends { name: string; type?: string 
   return undefined;
 }
 
+function isMesehubImageHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return (
+    lower === 'git.minetest.land' ||
+    lower.endsWith('.minetest.land') ||
+    lower === 'mese.hub'
+  );
+}
+
 /**
- * Rewrites raw image URLs hosted on Anubis PoW-protected Git forges (`git.minetest.land`, `mese.hub`)
- * through `/api/packages?proxy_image=...` so browsers receive verified `image/*` MIME headers
- * and edge-cached responses without failing PoW challenges.
+ * Rewrites MeseHub (`git.minetest.land` / `mese.hub`) web raw or media URLs into direct
+ * Forgejo REST API raw URLs (`/api/v1/repos/<owner>/<repo>/raw/<path>[?ref=<ref>]`), which
+ * bypass Anubis HTML challenges and load directly in browsers with `image/*` MIME headers.
+ */
+export function buildMesehubForgejoApiRawUrl(rawUrl?: string | null): string | undefined {
+  const unwrapped = unwrapProxiedImageUrl(rawUrl);
+  if (!unwrapped || !/^https?:\/\//i.test(unwrapped) || isUntrustedTunnelOrPrivateHost(unwrapped)) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(unwrapped);
+    if (parsed.protocol !== 'https:') return undefined;
+    const host = parsed.hostname.toLowerCase();
+    if (!isMesehubImageHost(host)) return undefined;
+
+    const apiRawMatch = parsed.pathname.match(/^\/api\/v1\/repos\/([^/]+)\/([^/]+)\/raw\/(.+)$/i);
+    if (apiRawMatch) {
+      const [, owner, repo, filePath] = apiRawMatch;
+      const ref = (parsed.searchParams.get('ref') || '').trim();
+      const base = `https://${host}/api/v1/repos/${owner}/${repo}/raw/${filePath.replace(/^\/+/, '')}`;
+      return ref && ref.toUpperCase() !== 'HEAD' ? `${base}?ref=${encodeURIComponent(ref)}` : base;
+    }
+
+    const webTypedMatch = parsed.pathname.match(
+      /^\/([^/]+)\/([^/]+)\/(?:raw|media)\/(?:branch|commit|tag)\/([^/]+)\/(.+)$/i
+    );
+    if (webTypedMatch) {
+      const [, owner, repo, ref, filePath] = webTypedMatch;
+      const base = `https://${host}/api/v1/repos/${owner}/${repo}/raw/${filePath.replace(/^\/+/, '')}`;
+      let cleanRef = ref.trim();
+      try { cleanRef = decodeURIComponent(cleanRef); } catch { /* keep literal */ }
+      return cleanRef && cleanRef.toUpperCase() !== 'HEAD'
+        ? `${base}?ref=${encodeURIComponent(cleanRef)}`
+        : base;
+    }
+
+    const webDirectMatch = parsed.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:raw|media)\/([^/]+)\/(.+)$/i);
+    if (webDirectMatch) {
+      const [, owner, repo, ref, filePath] = webDirectMatch;
+      const base = `https://${host}/api/v1/repos/${owner}/${repo}/raw/${filePath.replace(/^\/+/, '')}`;
+      let cleanRef = ref.trim();
+      try { cleanRef = decodeURIComponent(cleanRef); } catch { /* keep literal */ }
+      return cleanRef && cleanRef.toUpperCase() !== 'HEAD'
+        ? `${base}?ref=${encodeURIComponent(cleanRef)}`
+        : base;
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+  return undefined;
+}
+
+/**
+ * Translates an ephemeral `jam.greenxenith.com/api/brews/image?repository=...&commit=...` URL
+ * (raw or `/api/packages?proxy_image=...`) into a permanent, commit-pinned direct Git image URL.
+ */
+export function resolveJamBrewImageToDirectGitUrl(
+  rawUrl?: string | null,
+  fileName = 'screenshot.png'
+): string | undefined {
+  const unwrapped = unwrapProxiedImageUrl(rawUrl);
+  if (!unwrapped || !/^https?:\/\//i.test(unwrapped) || isUntrustedTunnelOrPrivateHost(unwrapped)) {
+    return undefined;
+  }
+  try {
+    const u = new URL(unwrapped);
+    if (u.origin.toLowerCase() !== 'https://jam.greenxenith.com' || u.pathname !== '/api/brews/image') {
+      return undefined;
+    }
+    const repository = (u.searchParams.get('repository') || '').trim();
+    const commit = (u.searchParams.get('commit') || '').trim().toLowerCase();
+    if (!repository || !/^[0-9a-f]{7,40}$/.test(commit) || isUntrustedTunnelOrPrivateHost(repository)) {
+      return undefined;
+    }
+
+    const repoUrl = new URL(repository);
+    if (repoUrl.protocol !== 'https:' && repoUrl.protocol !== 'http:') return undefined;
+    const host = repoUrl.hostname.toLowerCase().replace(/^www\./, '');
+    if (isUntrustedTunnelOrPrivateHost(host)) return undefined;
+
+    const cleanedPath = repoUrl.pathname
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+/, '');
+    const rawParts = cleanedPath.split('/').filter(Boolean);
+    if (rawParts.length < 2) return undefined;
+
+    const owner = rawParts[0];
+    const repoSegments = rawParts.slice(1);
+    const stopIdx = repoSegments.findIndex((seg) =>
+      ['-', 'tree', 'commit', 'src', 'blob', 'raw', 'archive', 'releases'].includes(seg.toLowerCase())
+    );
+    const effectiveSegments = stopIdx > 0 ? repoSegments.slice(0, stopIdx) : repoSegments;
+    const parts = [owner, ...effectiveSegments];
+    const rawRepoName = parts[parts.length - 1]?.replace(/\.git$/i, '') || '';
+    if (!owner || !rawRepoName) return undefined;
+
+    const cleanFile = String(fileName || 'screenshot.png').replace(/^(?:\.\/+|\/+)+/, '');
+    if (host === 'github.com') {
+      return `https://raw.githubusercontent.com/${owner}/${rawRepoName}/${commit}/${cleanFile}`;
+    }
+    if (host === 'gitlab.com' || host === 'gitgud.io' || host.includes('gitlab')) {
+      return `https://${host}/${parts.join('/')}/-/raw/${commit}/${cleanFile}`;
+    }
+    if (host === 'bitbucket.org') {
+      return `https://bitbucket.org/${owner.toLowerCase()}/${rawRepoName.toLowerCase()}/raw/${commit}/${cleanFile}`;
+    }
+    if (isMesehubImageHost(host)) {
+      return `https://${host}/api/v1/repos/${owner}/${rawRepoName}/raw/${cleanFile}?ref=${commit}`;
+    }
+    return `https://${host}/${owner}/${rawRepoName}/raw/commit/${commit}/${cleanFile}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Builds an ordered list of direct browser-loadable fallback URLs for a failing package image
+ * (unwrapping `/api/packages?proxy_image=`, converting Jam/MeseHub URLs to direct Git/Forgejo API URLs,
+ * and stepping root `screenshot.png` -> `.jpg` -> `.jpeg` -> `.webp`).
+ */
+export function buildDirectGitScreenshotFallbackUrls(rawUrl?: string | null): string[] {
+  const trimmed = rawUrl?.trim() ?? '';
+  if (!trimmed || trimmed === 'logo.svg') return [];
+
+  const candidates: string[] = [];
+  const pushCandidate = (candidate?: string | null) => {
+    const clean = candidate?.trim() ?? '';
+    if (!clean || !clean.startsWith('https://') || isUntrustedTunnelOrPrivateHost(clean)) {
+      return;
+    }
+    if (!candidates.includes(clean)) {
+      candidates.push(clean);
+    }
+  };
+
+  const isProxied = trimmed.startsWith('/api/packages?proxy_image=') || trimmed.includes('/api/packages?proxy_image=');
+  const unwrapped = unwrapProxiedImageUrl(trimmed);
+  const jamResolved = resolveJamBrewImageToDirectGitUrl(unwrapped);
+  const mesehubResolved = buildMesehubForgejoApiRawUrl(unwrapped);
+
+  if (isProxied) {
+    if (jamResolved) pushCandidate(jamResolved);
+    if (mesehubResolved) pushCandidate(mesehubResolved);
+    if (
+      !jamResolved &&
+      !mesehubResolved &&
+      unwrapped.startsWith('https://') &&
+      !unwrapped.toLowerCase().startsWith('https://jam.greenxenith.com/')
+    ) {
+      pushCandidate(unwrapped);
+    }
+  } else {
+    if (jamResolved) pushCandidate(jamResolved);
+    if (mesehubResolved) pushCandidate(mesehubResolved);
+    if (trimmed.startsWith('https://')) pushCandidate(trimmed);
+  }
+
+  for (const baseUrl of [...candidates]) {
+    try {
+      const parsed = new URL(baseUrl);
+      const extMatch = parsed.pathname.match(/^(.*\/)(screenshot)\.(png|jpe?g|webp)$/i);
+      if (!extMatch) continue;
+      const [, prefix, stem, currentExtRaw] = extMatch;
+      const currentExt = currentExtRaw.toLowerCase();
+      for (const ext of ['png', 'jpg', 'jpeg', 'webp']) {
+        if (ext === currentExt) continue;
+        const variant = new URL(baseUrl);
+        variant.pathname = `${prefix}${stem}.${ext}`;
+        pushCandidate(variant.toString());
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+
+  return candidates.filter((c) => c !== trimmed);
+}
+
+/**
+ * Normalizes Git image URLs for browser rendering:
+ * - Upgrades ephemeral `jam.greenxenith.com/api/brews/image` URLs to permanent commit-pinned Git URLs.
+ * - Converts MeseHub (`git.minetest.land` / `mese.hub`) raw URLs (including legacy `proxy_image=` URLs)
+ *   to direct Forgejo API raw URLs (`/api/v1/repos/<owner>/<repo>/raw/<path>[?ref=<ref>]`) so browsers
+ *   load them directly without hitting Cloudflare Worker IP blocks or Anubis HTML challenges.
+ * - Preserves `&ngsw-bypass=true` on any remaining `/api/packages?proxy_image=...` URLs.
  */
 export function toProxiedGitImageIfNeeded(url?: string | null): string {
   const trimmed = url?.trim() ?? '';
   if (!trimmed) {
     return '';
+  }
+  const directJamUrl = resolveJamBrewImageToDirectGitUrl(trimmed);
+  if (directJamUrl) {
+    return directJamUrl;
+  }
+  const unwrapped = unwrapProxiedImageUrl(trimmed);
+  const directMesehubUrl = buildMesehubForgejoApiRawUrl(unwrapped);
+  if (directMesehubUrl) {
+    return directMesehubUrl;
   }
   if (trimmed.startsWith('/api/packages?proxy_image=')) {
     return trimmed.includes('ngsw-bypass=true') ? trimmed : `${trimmed}&ngsw-bypass=true`;
@@ -556,11 +757,7 @@ export function toProxiedGitImageIfNeeded(url?: string | null): string {
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'git.minetest.land' ||
-      host.endsWith('.minetest.land') ||
-      host === 'mese.hub'
-    ) {
+    if (isMesehubImageHost(host)) {
       return `/api/packages?proxy_image=${encodeURIComponent(trimmed)}&ngsw-bypass=true`;
     }
   } catch {
@@ -961,7 +1158,8 @@ export function toLegacyLuantiClientThumbnailUrl(rawUrl?: string | null): string
     }
   }
 
-  const unwrapped = unwrapProxiedImageUrl(trimmed);
+  const rawUnwrapped = unwrapProxiedImageUrl(trimmed);
+  const unwrapped = resolveJamBrewImageToDirectGitUrl(rawUnwrapped) || rawUnwrapped;
   if (!unwrapped || !/^https?:\/\//i.test(unwrapped) || isDeadMirrorScreenshotUrl(unwrapped)) {
     return undefined;
   }
@@ -984,14 +1182,21 @@ export function toLegacyLuantiClientThumbnailUrl(rawUrl?: string | null): string
       }
     }
 
-    // Rewrite Gitea/Codeberg `/api/v1/repos/<owner>/<repo>/raw/<path>?ref=<branch>` to branch path without query string
+    // Rewrite Gitea/Forgejo `/api/v1/repos/<owner>/<repo>/raw/<path>[?ref=<branch|sha>]` to a query-free path
+    // compatible with Luanti's C++ `screenshots.lua` (`get_file_extension()` splits on `.` without stripping `?query`).
     const giteaRawMatch = u.pathname.match(/^\/api\/v1\/repos\/([^/]+)\/([^/]+)\/raw\/(.+)$/i);
     if (giteaRawMatch) {
       if (/\.(?:webp|avif|svg)$/i.test(giteaRawMatch[3])) {
         return undefined;
       }
-      const ref = (u.searchParams.get('ref') || 'HEAD').trim();
-      u.pathname = `/${giteaRawMatch[1]}/${giteaRawMatch[2]}/raw/branch/${encodeURIComponent(ref)}/${giteaRawMatch[3]}`;
+      const ref = (u.searchParams.get('ref') || '').trim();
+      if (!ref || ref.toUpperCase() === 'HEAD') {
+        u.search = '';
+        u.hash = '';
+        return u.toString();
+      }
+      const refKind = /^[0-9a-f]{7,40}$/i.test(ref) ? 'commit' : 'branch';
+      u.pathname = `/${giteaRawMatch[1]}/${giteaRawMatch[2]}/raw/${refKind}/${encodeURIComponent(ref)}/${giteaRawMatch[3]}`;
       u.search = '';
       u.hash = '';
       return u.toString();

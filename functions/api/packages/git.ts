@@ -60,7 +60,8 @@ import {
   type GitProviderId,
   LUA_TUNNEL_C2_PATTERN,
   FALLBACK_ROOT_SCREENSHOT_FILENAMES,
-  isRootScreenshotFilename
+  isRootScreenshotFilename,
+  findRootScreenshotEntry
 } from '../../../src/app/core/config/git-providers.config';
 import { detectSpdxFromLicenseText } from '../../../src/app/core/config/package-utils.config';
 import {
@@ -1643,31 +1644,66 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
         : (confMeta.rawFullDesc || confMeta.rawDesc || 'Decentralized Luanti community package.');
 
       const isValidAuditShotResponse = (res: Response | null): boolean => {
-        if (!res || !res.ok) return false;
+        if (!res || (!res.ok && res.status !== 206)) return false;
         const ct = (res.headers?.get('content-type') || '').toLowerCase();
-        return !ct.includes('text/html') && !ct.includes('application/json') && !ct.includes('text/plain');
+        if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
+          return false;
+        }
+        const cl = res.headers?.get('content-length');
+        if (cl !== null && cl !== '') {
+          const len = Number(cl);
+          if (Number.isFinite(len) && len >= 0 && len < 32) {
+            return false;
+          }
+        }
+        return true;
+      };
+
+      const probeAuditScreenshotFile = async (relPath: string): Promise<boolean> => {
+        try {
+          const targetMeta = buildAuditRawUrl(branch, relPath);
+          const isForgejoApi = targetMeta.url.includes('/api/v1/repos/');
+          if (!isForgejoApi) {
+            const headRes = await fetchAuditFileResponse(branch, relPath, { method: 'HEAD' }).catch(() => null);
+            if (isValidAuditShotResponse(headRes)) {
+              return true;
+            }
+            const headCt = (headRes?.headers?.get('content-type') || '').toLowerCase();
+            const shouldRetryGet =
+              !headRes ||
+              headRes.status === 405 ||
+              headRes.status === 403 ||
+              headRes.status === 501 ||
+              (headRes.ok && headCt.includes('text/html'));
+            if (!shouldRetryGet) {
+              return false;
+            }
+          }
+          const getRes = await fetchAuditFileResponse(branch, relPath, {
+            method: 'GET',
+            headers: { Range: 'bytes=0-63' }
+          }).catch(() => null);
+          return isValidAuditShotResponse(getRes);
+        } catch {
+          return false;
+        }
       };
 
       let foundScreenshotFile: string | undefined;
-      try {
-        const pngRes = await fetchAuditFileResponse(branch, 'screenshot.png', { method: 'HEAD' });
-        if (isValidAuditShotResponse(pngRes)) {
-          foundScreenshotFile = 'screenshot.png';
-        }
-      } catch {
-        // Fallback to non-PNG root screenshot filenames below
+      const rootShotEntry = findRootScreenshotEntry(discoveredRootEntries);
+      if (rootShotEntry?.name) {
+        foundScreenshotFile = rootShotEntry.name;
+      }
+
+      if (!foundScreenshotFile && (await probeAuditScreenshotFile('screenshot.png'))) {
+        foundScreenshotFile = 'screenshot.png';
       }
 
       if (!foundScreenshotFile) {
         const fallbackResults = await Promise.all(
-          FALLBACK_ROOT_SCREENSHOT_FILENAMES.map(async (fileName) => {
-            try {
-              const res = await fetchAuditFileResponse(branch, fileName, { method: 'HEAD' });
-              return isValidAuditShotResponse(res) ? fileName : undefined;
-            } catch {
-              return undefined;
-            }
-          })
+          FALLBACK_ROOT_SCREENSHOT_FILENAMES.map(async (fileName) =>
+            (await probeAuditScreenshotFile(fileName)) ? fileName : undefined
+          )
         );
         foundScreenshotFile = fallbackResults.find((f) => Boolean(f));
       }
@@ -1711,11 +1747,19 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
         await Promise.all(
           candidateCdbScreenshots.map(async (item) => {
             try {
-              const r = item.relPath
-                ? await fetchAuditFileResponse(branch, item.relPath, { method: 'HEAD' })
+              if (item.relPath) {
+                return (await probeAuditScreenshotFile(item.relPath))
+                  ? toProxiedGitImageIfNeeded(item.storedUrl)
+                  : '';
+              }
+              const isApiUrl = item.storedUrl.includes('/api/v1/repos/');
+              const r = isApiUrl
+                ? await fetchWithAnubisSupport(item.storedUrl, {
+                    method: 'GET',
+                    headers: { Range: 'bytes=0-63' }
+                  })
                 : await fetchWithAnubisSupport(item.storedUrl, { method: 'HEAD' });
-              const ct = (r.headers.get('content-type') || '').toLowerCase();
-              if (r.ok && !ct.includes('text/html') && !ct.includes('text/plain')) {
+              if (isValidAuditShotResponse(r)) {
                 return toProxiedGitImageIfNeeded(item.storedUrl);
               }
             } catch {

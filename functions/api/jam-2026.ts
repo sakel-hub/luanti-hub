@@ -10,6 +10,7 @@
 
 import { fetchJam2026BrewsCached } from './lib/jam-2026';
 import { shouldHonorAuthenticatedNoCache } from './auth/lib/session';
+import { toProxiedGitImageIfNeeded } from '../../src/app/core/config/git-providers.config';
 
 interface Env {
   DB?: any;
@@ -63,22 +64,26 @@ export async function onRequestGet(context: { request?: Request; env?: Env }): P
               byId.get(String(b.id || '').toLowerCase()) ||
               (b.repo_url ? byRepo.get(String(b.repo_url).trim().toLowerCase()) : undefined);
             if (!match) return b;
-            const matchThumb =
+            const rawMatchThumb =
               typeof match.thumbnail_url === 'string' && match.thumbnail_url.trim() && match.thumbnail_url.trim() !== 'logo.svg'
                 ? match.thumbnail_url.trim()
                 : undefined;
-            const matchBanner =
+            const rawMatchBanner =
               typeof match.banner_url === 'string' && match.banner_url.trim() && match.banner_url.trim() !== 'logo.svg'
                 ? match.banner_url.trim()
                 : undefined;
+            const matchThumb = rawMatchThumb ? (toProxiedGitImageIfNeeded(rawMatchThumb) || rawMatchThumb) : undefined;
+            const matchBanner = rawMatchBanner ? (toProxiedGitImageIfNeeded(rawMatchBanner) || rawMatchBanner) : undefined;
             let matchShots: string[] | undefined;
             if ((!Array.isArray(b.screenshots) || b.screenshots.length === 0) && match.screenshots) {
               try {
                 const parsed = JSON.parse(String(match.screenshots));
                 if (Array.isArray(parsed)) {
-                  const clean = parsed.filter(
-                    (s: unknown): s is string => typeof s === 'string' && Boolean(s.trim()) && s.trim() !== 'logo.svg'
-                  );
+                  const clean = parsed
+                    .filter(
+                      (s: unknown): s is string => typeof s === 'string' && Boolean(s.trim()) && s.trim() !== 'logo.svg'
+                    )
+                    .map((s) => toProxiedGitImageIfNeeded(s) || s);
                   if (clean.length > 0) matchShots = clean;
                 }
               } catch {

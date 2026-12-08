@@ -863,16 +863,28 @@ async function handleHydrateRequest(
               mergedD1Tags.length > existingD1Tags.length ||
               (isPoisonedHydrateRow && existingD1Tags.some(t => String(t || '').trim().toLowerCase() === 'contentdb'));
             const newTagsJson = tagsChanged ? JSON.stringify(mergedD1Tags) : null;
+            const isEphemeralJamOrMesehubThumb =
+              String(existingD1Row.thumbnail_url || '').includes('jam.greenxenith.com') ||
+              String(existingD1Row.thumbnail_url || '').includes('/api/brews/') ||
+              (String(existingD1Row.thumbnail_url || '').includes('proxy_image=') &&
+                String(existingD1Row.thumbnail_url || '').includes('minetest.land'));
+            const isEphemeralJamOrMesehubBanner =
+              String(existingD1Row.banner_url || '').includes('jam.greenxenith.com') ||
+              String(existingD1Row.banner_url || '').includes('/api/brews/') ||
+              (String(existingD1Row.banner_url || '').includes('proxy_image=') &&
+                String(existingD1Row.banner_url || '').includes('minetest.land'));
             const newThumb =
               (!sanitizePackageImageUrl(existingD1Row.thumbnail_url) ||
-                String(existingD1Row.thumbnail_url || '').includes('/thumbnails/')) &&
+                String(existingD1Row.thumbnail_url || '').includes('/thumbnails/') ||
+                isEphemeralJamOrMesehubThumb) &&
               resolvedHydrateThumb
                 ? resolvedHydrateThumb
                 : null;
             const newBanner =
               (!sanitizePackageImageUrl(existingD1Row.banner_url) ||
                 (isContentDbThumbnailUrl(existingD1Row.banner_url) && !isContentDbThumbnailUrl(resolvedHydrateBanner)) ||
-                (!isGitRepositoryAssetUrl(existingD1Row.banner_url) && Boolean(primaryGitShot))) &&
+                (!isGitRepositoryAssetUrl(existingD1Row.banner_url) && Boolean(primaryGitShot)) ||
+                isEphemeralJamOrMesehubBanner) &&
               resolvedHydrateBanner
                 ? resolvedHydrateBanner
                 : null;
@@ -898,15 +910,15 @@ async function handleHydrateRequest(
                   SET provider = COALESCE(?, provider),
                       long_desc = COALESCE(long_desc, ?),
                       thumbnail_url = CASE
-                        WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%/storage/screenshots/%' OR thumbnail_url LIKE '%/shot-0.png' OR thumbnail_url LIKE '%/thumbnails/%' THEN COALESCE(?, thumbnail_url)
+                        WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%/storage/screenshots/%' OR thumbnail_url LIKE '%/shot-0.png' OR thumbnail_url LIKE '%/thumbnails/%' OR thumbnail_url LIKE '%jam.greenxenith.com%' OR thumbnail_url LIKE '%/api/brews/%' OR (thumbnail_url LIKE '%proxy_image=%' AND thumbnail_url LIKE '%minetest.land%') THEN COALESCE(?, thumbnail_url)
                         ELSE thumbnail_url
                       END,
                       banner_url = CASE
-                        WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%/storage/screenshots/%' OR banner_url LIKE '%/shot-0.png' OR banner_url LIKE '%/thumbnails/%' THEN COALESCE(?, banner_url)
+                        WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%/storage/screenshots/%' OR banner_url LIKE '%/shot-0.png' OR banner_url LIKE '%/thumbnails/%' OR banner_url LIKE '%jam.greenxenith.com%' OR banner_url LIKE '%/api/brews/%' OR (banner_url LIKE '%proxy_image=%' AND banner_url LIKE '%minetest.land%') THEN COALESCE(?, banner_url)
                         ELSE COALESCE(?, banner_url)
                       END,
                       screenshots = CASE
-                        WHEN COALESCE(screenshots, '') = '' OR screenshots LIKE '%/storage/screenshots/%' THEN COALESCE(?, screenshots)
+                        WHEN COALESCE(screenshots, '') = '' OR screenshots LIKE '%/storage/screenshots/%' OR screenshots LIKE '%jam.greenxenith.com%' OR screenshots LIKE '%/api/brews/%' OR (screenshots LIKE '%proxy_image=%' AND screenshots LIKE '%minetest.land%') THEN COALESCE(?, screenshots)
                         ELSE COALESCE(screenshots, ?)
                       END,
                       license = CASE

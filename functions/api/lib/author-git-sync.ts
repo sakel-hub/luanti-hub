@@ -19,6 +19,7 @@ import {
   mergeScreenshotsPreferringGit,
   isGitRepositoryAssetUrl,
   upgradeContentDbThumbnailUrl,
+  toProxiedGitImageIfNeeded,
   extractEmbeddedVideo,
   ensureExtendedPackageColumns,
   ensureModerationColumns,
@@ -933,13 +934,19 @@ export async function syncVerifiedAuthorGitPackages(
           const mergedScreenshots = mergeScreenshotsPreferringGit(
             [scan.screenshotUrl, cdbThumb],
             scan.screenshots,
-            parseJsonArray(existingD1?.screenshots).filter((s: string) => !isGitRepositoryAssetUrl(s)),
+            scan.screenshotUrl
+              ? parseJsonArray(existingD1?.screenshots).filter((s: string) => !isGitRepositoryAssetUrl(s))
+              : parseJsonArray(existingD1?.screenshots),
             cdbDetail?.screenshots || item.screenshots
           );
-          const resolvedThumbnail =
+          const rawThumb =
             cdbThumb || scan.screenshotUrl || existingD1?.thumbnail_url || 'logo.svg';
-          const resolvedBanner =
+          const resolvedThumbnail =
+            rawThumb === 'logo.svg' ? 'logo.svg' : toProxiedGitImageIfNeeded(rawThumb) || rawThumb;
+          const rawBanner =
             scan.screenshotUrl || mergedScreenshots[0] || resolvedThumbnail;
+          const resolvedBanner =
+            rawBanner === 'logo.svg' ? 'logo.svg' : toProxiedGitImageIfNeeded(rawBanner) || rawBanner;
 
           const cdbDownloads = Math.max(
             Number(cdbDetail?.downloads || 0),

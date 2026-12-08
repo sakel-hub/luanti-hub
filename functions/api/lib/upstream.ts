@@ -3336,7 +3336,7 @@ export async function scanGitRepoMetadataCached(
       : hasCommitSha
         ? Math.max(ttlSeconds, 86400)
         : Math.min(ttlSeconds, 3600);
-  const cacheKey = `/__git_repo_scan_v14/${encodeURIComponent(author.toLowerCase())}/${encodeURIComponent(name.toLowerCase())}/${encodeURIComponent((normalizedInputUrl || '').toLowerCase())}${shaSegment}`;
+  const cacheKey = `/__git_repo_scan_v15/${encodeURIComponent(author.toLowerCase())}/${encodeURIComponent(name.toLowerCase())}/${encodeURIComponent((normalizedInputUrl || '').toLowerCase())}${shaSegment}`;
   if (!options?.bypassCache && effectiveTtl > 0) {
     const cached = await readEdgeCacheJson<GitRepoScanResult>(cacheKey);
     if (cached && cached.gitRepoStatus) {
@@ -3368,6 +3368,13 @@ export async function scanGitRepoMetadataCached(
       const commitParts = parsedCommitUrl.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
       if ((commitHost === 'codeberg.org' || commitHost.includes('minetest.land')) && commitParts.length >= 2) {
         const canonicalForgeUrl = `https://${commitHost}/${commitParts[0]}/${commitParts[1]}`;
+        if (commitHost.includes('minetest.land')) {
+          commitCandidates.push({
+            base: `https://${commitHost}/api/v1/repos/${commitParts[0]}/${commitParts[1]}/raw?ref=${encodeURIComponent(cleanCommitSha)}`,
+            repoUrl: canonicalForgeUrl,
+            provider: 'mesehub'
+          });
+        }
         commitCandidates.push({
           base: `${canonicalForgeUrl}/raw/commit/${cleanCommitSha}`,
           repoUrl: canonicalForgeUrl,
@@ -3448,34 +3455,48 @@ export async function scanGitRepoMetadataCached(
     return !ct || ct.startsWith('image/') || ct.includes('octet-stream') || ct.includes('binary');
   };
 
+  const buildCandidateFileUrl = (baseUrl: string, relativeFile: string): string => {
+    const cleanRel = relativeFile.replace(/^(?:\.\/+|\/+)+/, '');
+    const qIdx = baseUrl.indexOf('?');
+    if (qIdx !== -1) {
+      const basePart = baseUrl.slice(0, qIdx).replace(/\/+$/, '');
+      const queryPart = baseUrl.slice(qIdx);
+      return `${basePart}/${cleanRel}${queryPart}`;
+    }
+    return `${baseUrl.replace(/\/+$/, '')}/${cleanRel}`;
+  };
+
   const probeRawScreenshotUrl = async (
     baseUrl: string,
     signal: AbortSignal,
     relativeFile = 'screenshot.png'
   ): Promise<string | undefined> => {
-    const cleanRel = relativeFile.replace(/^(?:\.\/+|\/+)+/, '');
-    const shotUrl = `${baseUrl.replace(/\/+$/, '')}/${cleanRel}`;
+    const shotUrl = buildCandidateFileUrl(baseUrl, relativeFile);
+    const isForgejoApiRaw = shotUrl.includes('/api/v1/repos/');
     try {
-      const headRes = await fetchWithAnubisSupport(shotUrl, { method: 'HEAD', signal }).catch(() => null);
-      if (headRes && headRes.ok && isValidScreenshotResponse(headRes)) {
-        return shotUrl;
-      }
-      const headCt = (headRes?.headers?.get('content-type') || '').toLowerCase();
-      if (
-        !headRes ||
-        headRes.status === 405 ||
-        headRes.status === 403 ||
-        headRes.status === 501 ||
-        (headRes.ok && headCt.includes('text/html'))
-      ) {
-        const getRes = await fetchWithAnubisSupport(shotUrl, {
-          method: 'GET',
-          headers: { Range: 'bytes=0-63' },
-          signal
-        }).catch(() => null);
-        if (getRes && (getRes.ok || getRes.status === 206) && isValidScreenshotResponse(getRes)) {
+      if (!isForgejoApiRaw) {
+        const headRes = await fetchWithAnubisSupport(shotUrl, { method: 'HEAD', signal }).catch(() => null);
+        if (headRes && headRes.ok && isValidScreenshotResponse(headRes)) {
           return shotUrl;
         }
+        const headCt = (headRes?.headers?.get('content-type') || '').toLowerCase();
+        const shouldRetryGet =
+          !headRes ||
+          headRes.status === 405 ||
+          headRes.status === 403 ||
+          headRes.status === 501 ||
+          (headRes.ok && headCt.includes('text/html'));
+        if (!shouldRetryGet) {
+          return undefined;
+        }
+      }
+      const getRes = await fetchWithAnubisSupport(shotUrl, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-63' },
+        signal
+      }).catch(() => null);
+      if (getRes && (getRes.ok || getRes.status === 206) && isValidScreenshotResponse(getRes)) {
+        return shotUrl;
       }
     } catch {
       // Ignore screenshot probe error
@@ -3489,11 +3510,11 @@ export async function scanGitRepoMetadataCached(
       const timer = setTimeout(() => controller.abort(), 1600);
       try {
         const [res, cdbRes, probedScreenshotUrl, jam2026Res] = await Promise.all([
-          fetchWithAnubisSupport(`${cand.base}/${confFile}`, { signal: controller.signal }),
-          fetchWithAnubisSupport(`${cand.base}/.cdb.json`, { signal: controller.signal }).catch(() => null),
+          fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, confFile), { signal: controller.signal }),
+          fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, '.cdb.json'), { signal: controller.signal }).catch(() => null),
           probeRawScreenshotUrl(cand.base, controller.signal),
           shouldProbeJam2026Md
-            ? fetchWithAnubisSupport(`${cand.base}/JAM2026.md`, { signal: controller.signal }).catch(() => null)
+            ? fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, 'JAM2026.md'), { signal: controller.signal }).catch(() => null)
             : Promise.resolve(null)
         ]);
         clearTimeout(timer);
@@ -3530,11 +3551,11 @@ export async function scanGitRepoMetadataCached(
           const fallbackTimer = setTimeout(() => fallbackCtrl.abort(), 1400);
           try {
             const [modpackRes, initRes, readmeRes, descTxtRes, depsTxtRes] = await Promise.all([
-              fetchWithAnubisSupport(`${cand.base}/modpack.conf`, { signal: fallbackCtrl.signal }).catch(() => null),
-              fetchWithAnubisSupport(`${cand.base}/init.lua`, { signal: fallbackCtrl.signal }).catch(() => null),
-              fetchWithAnubisSupport(`${cand.base}/README.md`, { signal: fallbackCtrl.signal }).catch(() => null),
-              fetchWithAnubisSupport(`${cand.base}/description.txt`, { signal: fallbackCtrl.signal }).catch(() => null),
-              fetchWithAnubisSupport(`${cand.base}/depends.txt`, { signal: fallbackCtrl.signal }).catch(() => null)
+              fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, 'modpack.conf'), { signal: fallbackCtrl.signal }).catch(() => null),
+              fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, 'init.lua'), { signal: fallbackCtrl.signal }).catch(() => null),
+              fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, 'README.md'), { signal: fallbackCtrl.signal }).catch(() => null),
+              fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, 'description.txt'), { signal: fallbackCtrl.signal }).catch(() => null),
+              fetchWithAnubisSupport(buildCandidateFileUrl(cand.base, 'depends.txt'), { signal: fallbackCtrl.signal }).catch(() => null)
             ]);
             clearTimeout(fallbackTimer);
 
@@ -3749,7 +3770,7 @@ export async function scanGitRepoMetadataCached(
       const licResults = await Promise.all(
         licFiles.map(async (licFile) => {
           try {
-            const licRes = await fetchWithAnubisSupport(`${resolvedRawBaseUrl}/${licFile}`, {
+            const licRes = await fetchWithAnubisSupport(buildCandidateFileUrl(resolvedRawBaseUrl!, licFile), {
               signal: licCtrl.signal
             });
             if (!licRes.ok) return '';

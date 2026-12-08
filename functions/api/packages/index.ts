@@ -67,6 +67,11 @@ import {
 } from '../lib/upstream';
 import { normalizePromotionRow } from '../promotions/index';
 import {
+  buildMesehubForgejoApiRawUrl,
+  resolveJamBrewImageToDirectGitUrl,
+  ROOT_SCREENSHOT_FILENAMES
+} from '../../../src/app/core/config/git-providers.config';
+import {
   isJam2026AllowedImageHost,
   isJam2026Tag,
   resolveJam2026ClientScreenshotUrl,
@@ -937,7 +942,7 @@ export async function onRequestGet(context: {
         return isStaticAllowedHost(nextHost) || (isAllowedCustomRepoHost && nextHost === targetHost);
       };
 
-      const proxyCacheKey = `https://cache.luantihub.internal/__proxy_git_img_v5/${encodeURIComponent(targetUrl.toString())}`;
+      const proxyCacheKey = `https://cache.luantihub.internal/__proxy_git_img_v6/${encodeURIComponent(targetUrl.toString())}`;
       const edgeCache = typeof caches !== 'undefined' ? (caches as any).default : null;
       const proxyCacheReq = edgeCache ? new Request(proxyCacheKey, { method: 'GET' }) : null;
       if (edgeCache && proxyCacheReq) {
@@ -951,41 +956,114 @@ export async function onRequestGet(context: {
         }
       }
 
-      const candidateUrls: string[] = [targetUrl.toString()];
-      const giteaRawMatch = targetUrl.pathname.match(
-        /^\/([^/]+)\/([^/]+)\/raw\/branch\/([^/]+)\/(.+)$/i
-      );
-      if (giteaRawMatch) {
-        const [, owner, repo, branch, filePath] = giteaRawMatch;
-        candidateUrls.push(
-          `https://${targetUrl.host}/api/v1/repos/${owner}/${repo}/raw/${filePath}?ref=${encodeURIComponent(branch)}`,
-          `https://${targetUrl.host}/api/v1/repos/${owner}/${repo}/raw/${filePath}`
-        );
+      const candidateUrls: string[] = [];
+      const pushCandidateUrl = (cand: string | undefined | null) => {
+        if (cand && !candidateUrls.includes(cand)) {
+          candidateUrls.push(cand);
+        }
+      };
+      pushCandidateUrl(targetUrl.toString());
+
+      if (targetHost === 'jam.greenxenith.com' && targetUrl.pathname === '/api/brews/image') {
+        for (const shotFile of ROOT_SCREENSHOT_FILENAMES) {
+          pushCandidateUrl(resolveJamBrewImageToDirectGitUrl(targetUrl.toString(), shotFile));
+        }
       } else {
-        const giteaApiRawMatch = targetUrl.pathname.match(
-          /^\/api\/v1\/repos\/([^/]+)\/([^/]+)\/raw\/(.+)$/i
+        const giteaRawMatch = targetUrl.pathname.match(
+          /^\/([^/]+)\/([^/]+)\/raw\/(?:branch|commit|tag)\/([^/]+)\/(.+)$/i
         );
-        if (giteaApiRawMatch) {
-          const [, owner, repo, filePath] = giteaApiRawMatch;
-          candidateUrls.push(
-            `https://${targetUrl.host}/${owner}/${repo}/raw/branch/main/${filePath}`,
-            `https://${targetUrl.host}/${owner}/${repo}/raw/branch/master/${filePath}`
+        if (giteaRawMatch) {
+          const [, owner, repo, ref, filePath] = giteaRawMatch;
+          const cleanRef = ref.trim();
+          if (cleanRef && cleanRef.toUpperCase() !== 'HEAD') {
+            pushCandidateUrl(
+              `https://${targetUrl.host}/api/v1/repos/${owner}/${repo}/raw/${filePath}?ref=${encodeURIComponent(cleanRef)}`
+            );
+          }
+          pushCandidateUrl(`https://${targetUrl.host}/api/v1/repos/${owner}/${repo}/raw/${filePath}`);
+        } else {
+          const giteaApiRawMatch = targetUrl.pathname.match(
+            /^\/api\/v1\/repos\/([^/]+)\/([^/]+)\/raw\/(.+)$/i
           );
+          if (giteaApiRawMatch) {
+            const [, owner, repo, filePath] = giteaApiRawMatch;
+            pushCandidateUrl(`https://${targetUrl.host}/${owner}/${repo}/raw/branch/main/${filePath}`);
+            pushCandidateUrl(`https://${targetUrl.host}/${owner}/${repo}/raw/branch/master/${filePath}`);
+          }
         }
       }
 
+      const resolveSafeDirectRedirectTarget = (candUrl: string): string | null => {
+        const directTarget =
+          resolveJamBrewImageToDirectGitUrl(candUrl) ||
+          buildMesehubForgejoApiRawUrl(candUrl) ||
+          candUrl;
+        try {
+          const parsed = new URL(directTarget);
+          const host = parsed.hostname.toLowerCase();
+          if (
+            parsed.protocol !== 'https:' ||
+            host === 'jam.greenxenith.com' ||
+            isUntrustedTunnelOrPrivateHost(directTarget) ||
+            !allowProxyRedirectHost(host, directTarget) ||
+            !/\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(parsed.pathname)
+          ) {
+            return null;
+          }
+          return directTarget;
+        } catch {
+          return null;
+        }
+      };
+
+      let workerBlockedRedirectUrl: string | null = null;
+      const recordWorkerBlockedCandidate = (candUrl: string) => {
+        if (workerBlockedRedirectUrl) return;
+        // Only record a 302 fallback when the target Git host itself blocks the Worker
+        // (never from an upstream jam.greenxenith.com 502 before checking the Git host).
+        try {
+          if (new URL(candUrl).hostname.toLowerCase() === 'jam.greenxenith.com') {
+            return;
+          }
+        } catch {
+          return;
+        }
+        const safeTarget = resolveSafeDirectRedirectTarget(candUrl);
+        if (safeTarget) {
+          workerBlockedRedirectUrl = safeTarget;
+        }
+      };
+
       for (const candUrl of candidateUrls) {
-        const upstreamRes = await fetchWithAnubisSupport(
-          candUrl,
-          {
-            headers: {
-              'Accept': 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.5',
-              'User-Agent': 'LuantiHub-NotificationImageProxy/1.0 (+https://luantihub.org)'
-            }
-          },
-          { allowHost: allowProxyRedirectHost }
-        );
+        let upstreamRes: Response;
+        try {
+          upstreamRes = await fetchWithAnubisSupport(
+            candUrl,
+            {
+              headers: {
+                'Accept': 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.5',
+                'User-Agent': 'LuantiHub-NotificationImageProxy/1.0 (+https://luantihub.org)'
+              }
+            },
+            { allowHost: allowProxyRedirectHost }
+          );
+        } catch {
+          recordWorkerBlockedCandidate(candUrl);
+          continue;
+        }
+        const redirectBlocked = upstreamRes.headers?.get?.('X-LuantiHub-Redirect-Blocked') === '1';
         if (!upstreamRes.ok) {
+          if (
+            !redirectBlocked &&
+            (upstreamRes.status === 401 ||
+              upstreamRes.status === 403 ||
+              upstreamRes.status === 429 ||
+              upstreamRes.status === 500 ||
+              upstreamRes.status === 502 ||
+              upstreamRes.status === 503)
+          ) {
+            recordWorkerBlockedCandidate(candUrl);
+          }
           continue;
         }
         const rawContentType = upstreamRes.headers.get('content-type') || '';
@@ -995,6 +1073,17 @@ export async function onRequestGet(context: {
         }
         const resolvedMime = detectImageMimeType(rawContentType, boundedBytes);
         if (!resolvedMime) {
+          if (!redirectBlocked && rawContentType.toLowerCase().includes('text/html')) {
+            const htmlPreview = new TextDecoder().decode(boundedBytes.subarray(0, 2048)).toLowerCase();
+            if (
+              htmlPreview.includes('anubis') ||
+              htmlPreview.includes('within.website') ||
+              htmlPreview.includes('proof-of-work') ||
+              htmlPreview.includes('oh noes')
+            ) {
+              recordWorkerBlockedCandidate(candUrl);
+            }
+          }
           continue;
         }
         const safeBodyBuffer = boundedBytes.buffer.slice(
@@ -1015,6 +1104,17 @@ export async function onRequestGet(context: {
           await edgeCache.put(proxyCacheReq, okRes.clone()).catch(() => {});
         }
         return okRes;
+      }
+      if (workerBlockedRedirectUrl) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            'Location': workerBlockedRedirectUrl,
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'public, max-age=300',
+            'X-Proxy-Fallback': 'worker-blocked-redirect'
+          }
+        });
       }
       return new Response('Upstream image not found', {
         status: 404,
@@ -3542,8 +3642,13 @@ export async function onRequestGet(context: {
               pkg.score <= 5
                 ? pkg.score
                 : null;
+            const isEphemeralD1Img = (val?: string | null): boolean => {
+              const s = String(val || '');
+              return s.includes('jam.greenxenith.com') || s.includes('/api/brews/') || (s.includes('proxy_image=') && s.includes('minetest.land'));
+            };
             const newShot =
               (!sanitizePackageImageUrl(existingD1.banner_url) ||
+                isEphemeralD1Img(existingD1.banner_url) ||
                 (isContentDbThumbnailUrl(existingD1.banner_url) && !isContentDbThumbnailUrl(pkg.banner)) ||
                 (!isGitRepositoryAssetUrl(existingD1.banner_url) && isGitRepositoryAssetUrl(pkg.banner))) &&
               sanitizePackageImageUrl(pkg.banner)
@@ -3551,6 +3656,7 @@ export async function onRequestGet(context: {
                 : null;
             const newThumb =
               (!sanitizePackageImageUrl(existingD1.thumbnail_url) ||
+                isEphemeralD1Img(existingD1.thumbnail_url) ||
                 String(existingD1.thumbnail_url || '').includes('/thumbnails/')) &&
               sanitizePackageImageUrl(pkg.thumbnail)
                 ? sanitizePackageImageUrl(pkg.thumbnail)!
@@ -3563,15 +3669,15 @@ export async function onRequestGet(context: {
                 env.DB.prepare(`
                   UPDATE packages
                   SET thumbnail_url = CASE
-                        WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%/storage/screenshots/%' OR thumbnail_url LIKE '%/shot-0.png' OR thumbnail_url LIKE '%/thumbnails/%' THEN COALESCE(?, thumbnail_url)
+                        WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%/storage/screenshots/%' OR thumbnail_url LIKE '%/shot-0.png' OR thumbnail_url LIKE '%/thumbnails/%' OR thumbnail_url LIKE '%jam.greenxenith.com%' OR thumbnail_url LIKE '%/api/brews/%' OR (thumbnail_url LIKE '%proxy_image=%' AND thumbnail_url LIKE '%minetest.land%') THEN COALESCE(?, thumbnail_url)
                         ELSE thumbnail_url
                       END,
                       banner_url = CASE
-                        WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%/storage/screenshots/%' OR banner_url LIKE '%/shot-0.png' OR banner_url LIKE '%/thumbnails/%' THEN COALESCE(?, banner_url)
+                        WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%/storage/screenshots/%' OR banner_url LIKE '%/shot-0.png' OR banner_url LIKE '%/thumbnails/%' OR banner_url LIKE '%jam.greenxenith.com%' OR banner_url LIKE '%/api/brews/%' OR (banner_url LIKE '%proxy_image=%' AND banner_url LIKE '%minetest.land%') THEN COALESCE(?, banner_url)
                         ELSE COALESCE(?, banner_url)
                       END,
                       screenshots = CASE
-                        WHEN COALESCE(screenshots, '') = '' OR screenshots LIKE '%/storage/screenshots/%' THEN COALESCE(?, screenshots)
+                        WHEN COALESCE(screenshots, '') = '' OR screenshots LIKE '%/storage/screenshots/%' OR screenshots LIKE '%jam.greenxenith.com%' OR screenshots LIKE '%/api/brews/%' OR (screenshots LIKE '%proxy_image=%' AND screenshots LIKE '%minetest.land%') THEN COALESCE(?, screenshots)
                         ELSE COALESCE(screenshots, ?)
                       END,
                       license = CASE WHEN COALESCE(license_override, 0) = 1 THEN license ELSE COALESCE(?, license) END,

@@ -27,6 +27,7 @@ import {
   reconcilePackageDownloadCounts
 } from '../../core/models/package.model';
 import {
+  buildDirectGitScreenshotFallbackUrls,
   buildRawDirectoryBaseUrl,
   formatContentDbCdnUrl,
   isContentDbThumbnailUrl,
@@ -806,6 +807,20 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
         !this.packageService.isGitScreenshotUrl(upgradedThumb)
       ) {
         return upgradedThumb;
+      }
+    }
+    if (failed.size > 0) {
+      for (const rawCandidate of [
+        pkg?.banner,
+        ...(pkg?.screenshots ?? []),
+        this.package?.banner,
+        ...(this.package?.screenshots ?? []),
+        pkg?.thumbnail,
+        this.package?.thumbnail
+      ]) {
+        if (!rawCandidate || !this.packageService.isGitScreenshotUrl(rawCandidate)) continue;
+        const alt = buildDirectGitScreenshotFallbackUrls(rawCandidate).find(u => !failed.has(u));
+        if (alt) return alt;
       }
     }
     return 'logo.svg';

@@ -1,4 +1,4 @@
-import { ElementRef } from '@angular/core';
+import { Component, ElementRef, signal } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, RouteReuseStrategy } from '@angular/router';
@@ -7423,11 +7423,11 @@ supported_games = minetest_game, voxelibre
     expect(pkgService.trendingPackages().some(p => p.id === 'active/good_mod')).toBe(true);
   });
 
-  it('proxies git.minetest.land raw screenshot URLs through /api/packages?proxy_image= with ngsw-bypass=true and prunes failed gallery slides', () => {
+  it('normalizes git.minetest.land raw screenshot URLs to direct Forgejo API URLs and prunes failed gallery slides', () => {
     const pkgService = TestBed.inject(PackageService);
     const rawMeseHubShot = 'https://git.minetest.land/VoxeLibre/VoxeLibre/raw/branch/master/screenshot.png';
     const proxied = pkgService.toProxiedGitImageIfNeeded(rawMeseHubShot);
-    expect(proxied).toBe(`/api/packages?proxy_image=${encodeURIComponent(rawMeseHubShot)}&ngsw-bypass=true`);
+    expect(proxied).toBe('https://git.minetest.land/api/v1/repos/VoxeLibre/VoxeLibre/raw/screenshot.png?ref=master');
     expect(pkgService.isGitScreenshotUrl(proxied)).toBe(true);
 
     const cdbShot1 = 'https://content.luanti.org/uploads/shot1.png';
@@ -7514,7 +7514,7 @@ supported_games = minetest_game, voxelibre
     expect(dangerBox.textContent).not.toContain('Cloudflare D1');
   });
 
-  it('falls back to fallbackThumbnail (and proxies git.minetest.land) in ImgFallbackDirective before falling back to logo.svg', () => {
+  it('falls back to fallbackThumbnail (and normalizes git.minetest.land) in ImgFallbackDirective before stepping extensions and logo.svg', () => {
     const imgEl = document.createElement('img');
     imgEl.src = 'https://codeberg.org/broken/repo/raw/branch/main/screenshot.png';
     TestBed.configureTestingModule({
@@ -7524,11 +7524,23 @@ supported_games = minetest_game, voxelibre
     (directive as any).fallbackThumbnail = () =>
       'https://git.minetest.land/VoxeLibre/VoxeLibre/raw/branch/master/screenshot.png';
 
-    // First error: falls back to proxied fallbackThumbnail
+    // First error: falls back to direct Forgejo API fallbackThumbnail
     directive.onError();
-    expect(imgEl.src).toContain('/api/packages?proxy_image=');
+    expect(imgEl.src).toBe('https://git.minetest.land/api/v1/repos/VoxeLibre/VoxeLibre/raw/screenshot.png?ref=master');
 
-    // Second error: falls back to logo.svg
+    // Subsequent errors step through .jpg -> .jpeg -> .webp before terminating at logo.svg
+    directive.onError();
+    expect(imgEl.src).toContain('screenshot.jpg');
+    directive.onError();
+    expect(imgEl.src).toContain('screenshot.jpeg');
+    directive.onError();
+    expect(imgEl.src).toContain('screenshot.webp');
+    directive.onError();
+    expect(imgEl.src).toContain('screenshot.jpg');
+    directive.onError();
+    expect(imgEl.src).toContain('screenshot.jpeg');
+    directive.onError();
+    expect(imgEl.src).toContain('screenshot.webp');
     directive.onError();
     expect(imgEl.src).toContain('logo.svg');
   });
@@ -7637,11 +7649,17 @@ supported_games = minetest_game, voxelibre
     expect(errSpy).toHaveBeenCalled();
     errSpy.mockRestore();
 
-    // 7. Image proxy detects PNG magic bytes on application/octet-stream and returns 200 fallback SVG instead of 415 on HTML
+    // 7. Image proxy detects PNG magic bytes on application/octet-stream, returns 302 direct fallback on Anubis challenges, and 404 on plain HTML
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
       const target = typeof input === 'string' ? input : input?.url || '';
       if (target.includes('broadleaf')) {
         return new Response('<!DOCTYPE html><html><body>Anubis</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' }
+        });
+      }
+      if (target.includes('plainhtml')) {
+        return new Response('<!DOCTYPE html><html><body>Not an image</body></html>', {
           status: 200,
           headers: { 'Content-Type': 'text/html' }
         });
@@ -7659,8 +7677,20 @@ supported_games = minetest_game, voxelibre
       ),
       env: {}
     });
-    expect(htmlProxyRes.status).toBe(404);
-    expect(htmlProxyRes.headers.get('X-Proxy-Fallback')).toBe('non-image-upstream');
+    expect(htmlProxyRes.status).toBe(302);
+    expect(htmlProxyRes.headers.get('Location')).toBe(
+      'https://git.minetest.land/api/v1/repos/MeseHub/broadleaf/raw/screenshot.png?ref=master'
+    );
+    expect(htmlProxyRes.headers.get('X-Proxy-Fallback')).toBe('worker-blocked-redirect');
+
+    const plainHtmlProxyRes = await packagesApiGet({
+      request: new Request(
+        'https://luantihub.org/api/packages?proxy_image=https%3A%2F%2Fgit.minetest.land%2FMeseHub%2Fplainhtml%2Fraw%2Fbranch%2Fmaster%2Fscreenshot.png'
+      ),
+      env: {}
+    });
+    expect(plainHtmlProxyRes.status).toBe(404);
+    expect(plainHtmlProxyRes.headers.get('X-Proxy-Fallback')).toBe('non-image-upstream');
 
     const octetPngProxyRes = await packagesApiGet({
       request: new Request(
@@ -7772,13 +7802,13 @@ supported_games = minetest_game, voxelibre
       getCanonicalScreenshotKey('https://contentdb.milcho.org/uploads/abc1234.png')
     );
 
-    // 2. MeseHub raw URLs are proxied through /api/packages?proxy_image=..., while Codeberg raw URLs stay direct
+    // 2. MeseHub raw URLs are normalized to direct Forgejo API raw URLs, while Codeberg raw URLs stay direct
     const codebergRawShot = 'https://codeberg.org/api/v1/repos/tenplus1/mobs_redo/raw/screenshot.png';
     const proxiedCodebergShot = pkgService.toProxiedGitImageIfNeeded(codebergRawShot);
     expect(proxiedCodebergShot).toBe(codebergRawShot);
     const mesehubRawShot = 'https://git.minetest.land/VoxeLibre/VoxeLibre/raw/branch/master/screenshot.png';
     expect(pkgService.toProxiedGitImageIfNeeded(mesehubRawShot)).toBe(
-      `/api/packages?proxy_image=${encodeURIComponent(mesehubRawShot)}&ngsw-bypass=true`
+      'https://git.minetest.land/api/v1/repos/VoxeLibre/VoxeLibre/raw/screenshot.png?ref=master'
     );
 
     // 3. Single-screenshot package (Mobs Redo API scenario): never synthesizes a 404 /uploads/.png URL from a /thumbnails/1/.png URL
@@ -7837,7 +7867,7 @@ supported_games = minetest_game, voxelibre
       [voxeCdbDup0, voxeCdbShot1, voxeCdbShot2, voxeCdbShot3]
     );
     expect(mergedVoxe.length).toBe(4);
-    expect(mergedVoxe[0]).toContain('proxy_image=');
+    expect(mergedVoxe[0]).toBe('https://git.minetest.land/api/v1/repos/VoxeLibre/VoxeLibre/raw/screenshot.png');
     expect(mergedVoxe.slice(1)).toEqual([voxeCdbShot1, voxeCdbShot2, voxeCdbShot3]);
 
     // When a ContentDB package has 4 screenshots and no separate Git screenshot.png, all 4 ContentDB screenshots are preserved
@@ -15150,7 +15180,7 @@ core.register_node(modname .. ":panel", {
 
     const renderedMd = String(modalComp.renderedReadme());
     expect(renderedMd).toContain('https://cdn.content.luanti.org/uploads/valid.png');
-    expect(renderedMd).toContain('/api/packages?proxy_image=https%3A%2F%2Fgit.minetest.land%2FSaKeL%2Feverness%2Fraw%2Fbranch%2Fmain%2Fshot.png&amp;ngsw-bypass=true');
+    expect(renderedMd).toContain('https://git.minetest.land/api/v1/repos/SaKeL/everness/raw/shot.png?ref=main');
     expect(renderedMd).not.toContain('127.0.0.1');
     expect(renderedMd).not.toContain('http://example.com/bad.png');
     expect(renderedMd).not.toContain('192.168.1.1');
@@ -20628,5 +20658,253 @@ core.register_node(modname .. ":panel", {
         UPDATES_EDGE_CACHE_KEY
       ]);
     }
+  });
+
+  it('handles Forgejo 405 HEAD probes, mixed-case Screenshot.JPG root entries, Luanti C++ commit URLs, and ImgFallbackDirective no-referrer self-healing', async () => {
+    const { scanGitRepoMetadataCached, clearIsolateCachesForTests } = await import('../../functions/api/lib/upstream');
+    const { onRequestPost: postGitImport } = await import('../../functions/api/packages/git');
+    const { createAuditProofToken } = await import('../../functions/api/auth/lib/session');
+    const { toLegacyLuantiClientThumbnailUrl } = await import('./core/config/git-providers.config');
+
+    // 1. toLegacyLuantiClientThumbnailUrl formats Forgejo API SHA, branch, and default-branch URLs cleanly
+    const commitSha = '88b7b0c69bb902fb431ec82382a46296f4a4c445';
+    expect(
+      toLegacyLuantiClientThumbnailUrl(
+        `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.png?ref=${commitSha}`
+      )
+    ).toBe(`https://git.minetest.land/futuray-pgm/melies/raw/commit/${commitSha}/screenshot.png`);
+    expect(
+      toLegacyLuantiClientThumbnailUrl(
+        'https://git.minetest.land/api/v1/repos/VoxeLibre/VoxeLibre/raw/screenshot.png?ref=master'
+      )
+    ).toBe('https://git.minetest.land/VoxeLibre/VoxeLibre/raw/branch/master/screenshot.png');
+    expect(
+      toLegacyLuantiClientThumbnailUrl(
+        'https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/raw/screenshot.png'
+      )
+    ).toBe('https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/raw/screenshot.png');
+
+    // 2. ImgFallbackDirective sets referrerpolicy="no-referrer", unwraps failed proxy_image, and steps .png -> .jpg -> .jpeg -> .webp -> logo.svg
+    @Component({
+      imports: [ImgFallbackDirective],
+      template: `<img [src]="src" appImgFallback />`
+    })
+    class ImgHostTestComponent {
+      src =
+        '/api/packages?proxy_image=' +
+        encodeURIComponent(
+          `https://jam.greenxenith.com/api/brews/image?repository=${encodeURIComponent(
+            'https://git.minetest.land/futuray-pgm/melies'
+          )}&commit=${commitSha}`
+        ) +
+        '&ngsw-bypass=true';
+    }
+    const hostFixture = TestBed.createComponent(ImgHostTestComponent);
+    hostFixture.detectChanges();
+    const hostImg = hostFixture.nativeElement.querySelector('img') as HTMLImageElement;
+    expect(hostImg.getAttribute('referrerpolicy')).toBe('no-referrer');
+    hostImg.dispatchEvent(new Event('error'));
+    expect(hostImg.src).toBe(
+      `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.png?ref=${commitSha}`
+    );
+    hostImg.dispatchEvent(new Event('error'));
+    expect(hostImg.src).toBe(
+      `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.jpg?ref=${commitSha}`
+    );
+    hostImg.dispatchEvent(new Event('error'));
+    expect(hostImg.src).toBe(
+      `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.jpeg?ref=${commitSha}`
+    );
+    hostImg.dispatchEvent(new Event('error'));
+    expect(hostImg.src).toBe(
+      `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.webp?ref=${commitSha}`
+    );
+    hostImg.dispatchEvent(new Event('error'));
+    expect(hostImg.src).toContain('logo.svg');
+
+    // 3. scanGitRepoMetadataCached skips HEAD (uses GET Range) on Forgejo /api/v1/repos/.../raw/ and discovers screenshot.jpg even if HEAD returns 405
+    const origFetch = globalThis.fetch;
+    const origCaches = (globalThis as any).caches;
+    (globalThis as any).caches = undefined;
+    clearIsolateCachesForTests();
+    const headCallsOnApi: string[] = [];
+    globalThis.fetch = vi.fn(async (input: any, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : String(input?.url || '');
+      const method = (init?.method || 'GET').toUpperCase();
+      if (urlStr.includes('/api/v1/repos/') && method === 'HEAD') {
+        headCallsOnApi.push(urlStr);
+        return new Response('Method Not Allowed', { status: 405 });
+      }
+      if (urlStr.includes('/game.conf')) {
+        return new Response('title = Melies\ndescription = Cinema story\nlicense = MIT\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain' }
+        });
+      }
+      if (urlStr.includes('/raw/screenshot.jpg')) {
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(60).fill(0)]), {
+          status: 206,
+          headers: { 'Content-Type': 'image/jpeg', 'Content-Length': '64' }
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as any;
+
+    try {
+      const scanRes = await scanGitRepoMetadataCached(
+        'futuray-pgm',
+        'melies',
+        'game',
+        'https://git.minetest.land/futuray-pgm/melies',
+        0,
+        { commitSha, bypassCache: true }
+      );
+      expect(scanRes.gitRepoStatus).toBe('verified');
+      expect(headCallsOnApi).toEqual([]);
+      expect(scanRes.screenshotUrl).toBe(
+        `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.jpg?ref=${commitSha}`
+      );
+
+      // 4. POST /api/packages/git pre-flight audit discovers mixed-case Screenshot.JPG from root listing without failing 405 HEAD
+      let auditHeadAttempts = 0;
+      globalThis.fetch = vi.fn(async (input: any, init?: RequestInit) => {
+        const urlStr = typeof input === 'string' ? input : String(input?.url || '');
+        const method = (init?.method || 'GET').toUpperCase();
+        if (urlStr.includes('/info/refs?service=git-upload-pack')) {
+          return new Response('Not found', { status: 404 });
+        }
+        if (urlStr === 'https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/contents?ref=main') {
+          return new Response(
+            JSON.stringify([
+              { name: 'game.conf', type: 'file' },
+              { name: 'mods', type: 'dir' },
+              { name: 'Screenshot.JPG', type: 'file' }
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (urlStr.includes('/game.conf')) {
+          return new Response('title = ALL THE TIME\ndescription = Time game\nlicense = MIT\n', {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain' }
+          });
+        }
+        if (urlStr.includes('/mods')) {
+          return new Response(JSON.stringify([{ name: 'core', type: 'dir' }]), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (method === 'HEAD' && /screenshot/i.test(urlStr)) {
+          auditHeadAttempts++;
+          return new Response('Method Not Allowed', { status: 405 });
+        }
+        return new Response('Not found', { status: 404 });
+      }) as any;
+
+      const auditSecret = 'test-audit-secret-2026';
+      const sessionCookie = await createSessionToken('usr_anthony', auditSecret, {
+        provider: 'mesehub',
+        username: 'anthony_blanthony'
+      });
+      const auditReq = new Request('https://luantihub.org/api/packages/git', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://luantihub.org',
+          Cookie: `lh_session=${sessionCookie}`
+        },
+        body: JSON.stringify({
+          dryRun: true,
+          repoUrl: 'https://git.minetest.land/anthony_blanthony/all_the_time'
+        })
+      });
+      const auditRes = await postGitImport({
+        request: auditReq,
+        env: { SESSION_SECRET: auditSecret }
+      } as any);
+      expect(auditRes.status).toBe(200);
+      const auditJson: any = await auditRes.json();
+      expect(auditJson.package?.thumbnail).toBe(
+        'https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/raw/Screenshot.JPG?ref=main'
+      );
+      expect(auditJson.package?.banner).toBe(
+        'https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/raw/Screenshot.JPG?ref=main'
+      );
+      expect(auditHeadAttempts).toBe(0);
+      expect(createAuditProofToken).toBeDefined();
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as any).caches = origCaches;
+      clearIsolateCachesForTests();
+    }
+  });
+
+  it('resets ImgFallbackDirective on recycled img elements, steps pure-Git card banners across extensions, and avoids double-encoding Forgejo refs', async () => {
+    const {
+      buildMesehubForgejoApiRawUrl,
+      buildDirectGitScreenshotFallbackUrls
+    } = await import('./core/config/git-providers.config');
+
+    // 1. Pre-encoded Forgejo refs are decoded once before re-encoding; invalid Jam URLs never leak bare jam.greenxenith.com URLs
+    expect(
+      buildMesehubForgejoApiRawUrl('https://git.minetest.land/owner/repo/raw/branch/release%2F1.0/screenshot.png')
+    ).toBe('https://git.minetest.land/api/v1/repos/owner/repo/raw/screenshot.png?ref=release%2F1.0');
+    expect(
+      buildDirectGitScreenshotFallbackUrls(
+        '/api/packages?proxy_image=' +
+          encodeURIComponent('https://jam.greenxenith.com/api/brews/other-endpoint?foo=bar') +
+          '&ngsw-bypass=true'
+      )
+    ).toEqual([]);
+
+    // 2. ImgFallbackDirective detects recycled <img> elements when Angular rebinds [src]
+    @Component({
+      imports: [ImgFallbackDirective],
+      template: `<img [src]="src()" appImgFallback />`
+    })
+    class RecycledImgHostComponent {
+      readonly src = signal('https://git.minetest.land/api/v1/repos/authorA/pkgA/raw/screenshot.png?ref=main');
+    }
+    const recycledFixture = TestBed.createComponent(RecycledImgHostComponent);
+    recycledFixture.detectChanges();
+    const recycledImg = recycledFixture.nativeElement.querySelector('img') as HTMLImageElement;
+
+    recycledImg.dispatchEvent(new Event('error'));
+    expect(recycledImg.src).toBe('https://git.minetest.land/api/v1/repos/authorA/pkgA/raw/screenshot.jpg?ref=main');
+
+    // Simulate Angular recycling the same <img> DOM node for a new package without triggering load/fallbackThumbnail change
+    recycledFixture.componentInstance.src.set(
+      'https://git.minetest.land/api/v1/repos/authorB/pkgB/raw/screenshot.png?ref=main'
+    );
+    recycledFixture.detectChanges();
+    recycledImg.dispatchEvent(new Event('error'));
+    expect(recycledImg.src).toBe('https://git.minetest.land/api/v1/repos/authorB/pkgB/raw/screenshot.jpg?ref=main');
+
+    // 3. PackageCardComponent cardBannerUrl steps pure-Git .png -> .jpg instead of jumping directly to logo.svg
+    const cardFixture = TestBed.createComponent(PackageCardComponent);
+    cardFixture.componentRef.setInput('package', {
+      id: 'git_futuray-pgm_melies',
+      author: 'futuray-pgm',
+      name: 'melies',
+      title: 'Méliès',
+      short_description: 'A cinema story',
+      type: 'game',
+      provider: 'mesehub',
+      downloads: 3,
+      score: 100,
+      banner: 'https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.png?ref=main',
+      screenshots: ['https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.png?ref=main']
+    } as any);
+    cardFixture.detectChanges();
+    expect(cardFixture.componentInstance.cardBannerUrl()).toBe(
+      'https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.png?ref=main'
+    );
+    cardFixture.componentInstance.onCardBannerError(
+      'https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.png?ref=main'
+    );
+    expect(cardFixture.componentInstance.cardBannerUrl()).toBe(
+      'https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.jpg?ref=main'
+    );
   });
 });

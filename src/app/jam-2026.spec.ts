@@ -54,7 +54,11 @@ import {
   clearIsolateCachesForTests,
   scanGitRepoMetadataCached
 } from '../../functions/api/lib/upstream';
-import { toLegacyLuantiClientThumbnailUrl } from './core/config/git-providers.config';
+import {
+  toLegacyLuantiClientThumbnailUrl,
+  resolveJamBrewImageToDirectGitUrl,
+  toProxiedGitImageIfNeeded
+} from './core/config/git-providers.config';
 import {
   isJam2026PromoTag,
   buildJam2026ClientImageUrl,
@@ -147,9 +151,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       expect(normalized?.tags).toContain('jam_game_2026');
       expect(normalized?.tags).toContain('gamejam');
       expect(normalized?.thumbnail).toBe(
-        `/api/packages?proxy_image=${encodeURIComponent(
-          buildJam2026BrewImageUrl(item.url, 'abc1234')
-        )}`
+        resolveJamBrewImageToDirectGitUrl(buildJam2026BrewImageUrl(item.url, 'abc1234'))
       );
     }
   });
@@ -1886,9 +1888,8 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
     const strata = jamBody.brews.find((b: any) => b.id === 'zenonseth/strata');
     expect(strata).toBeDefined();
     expect(strata.jam_entry_id).toBe('https://github.com/zenonseth/strata');
-    const expectedStrataImg = `/api/packages?proxy_image=${encodeURIComponent(
-      'https://jam.greenxenith.com/api/brews/image?repository=https%3A%2F%2Fgithub.com%2Fzenonseth%2Fstrata&commit=fddfc86228fdcc6b6fc0a5010d35c5001ea1d028'
-    )}`;
+    const expectedStrataImg =
+      'https://raw.githubusercontent.com/zenonseth/strata/fddfc86228fdcc6b6fc0a5010d35c5001ea1d028/screenshot.png';
     expect(strata.thumbnail).toBe(expectedStrataImg);
     expect(strata.banner).toBe(expectedStrataImg);
     expect(strata.screenshots).toEqual([expectedStrataImg]);
@@ -1897,14 +1898,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
     const clientConverted = convertJam2026BrewToRawPackage(liveV2Brews[0] as any);
     expect(clientConverted).not.toBeNull();
     expect(clientConverted?.['id']).toBe('zenonseth/strata');
-    expect(clientConverted?.['thumbnail']).toBe(
-      `/api/packages?proxy_image=${encodeURIComponent(
-        buildJam2026ClientImageUrl(
-          liveV2Brews[0].repository,
-          liveV2Brews[0].commit
-        )
-      )}`
-    );
+    expect(clientConverted?.['thumbnail']).toBe(expectedStrataImg);
   });
 
   it('refreshes ext_jam2026_ D1 screenshot URLs when a newer commit supersedes a purged screenshot in jam.luanti.org', async () => {
@@ -1990,9 +1984,8 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
     const expectedCommit1Thumb = `/api/packages?proxy_image=${encodeURIComponent(
       buildJam2026BrewImageUrl('https://github.com/zenonseth/strata', commit1)
     )}&ngsw-bypass=true`;
-    const expectedCommit2Thumb = `/api/packages?proxy_image=${encodeURIComponent(
-      buildJam2026BrewImageUrl('https://github.com/zenonseth/strata', commit2)
-    )}`;
+    const expectedCommit2Thumb =
+      `https://raw.githubusercontent.com/zenonseth/strata/${commit2}/screenshot.png`;
     const packageUpsertBind = capturedBinds.find((args) => args[0] === 'zenonseth/strata' && args.length >= 20);
     expect(packageUpsertBind).toBeDefined();
     expect(packageUpsertBind?.[1]).toBeNull();
@@ -2021,7 +2014,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       repoTagMap2,
       Array.from(discoveredCommit2Map.values())
     );
-    expect(warmCatalogOverlay.packages[0].thumbnail).toBe(`${expectedCommit2Thumb}&ngsw-bypass=true`);
+    expect(warmCatalogOverlay.packages[0].thumbnail).toBe(expectedCommit2Thumb);
     expect(warmCatalogOverlay.packages[0].latest_commit_sha).toBe(commit2);
   });
 
@@ -2062,10 +2055,14 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
 
     const matchedBrew = await findJam2026BrewBySlug('zenonseth', 'strata');
     expect(matchedBrew?.repo_url).toBe('https://github.com/zenonseth/strata');
-    expect(toLegacyLuantiClientThumbnailUrl(matchedBrew?.thumbnail)).toBeUndefined();
-    expect(resolveJam2026ClientScreenshotUrl(matchedBrew?.thumbnail)).toBe(
+    expect(toLegacyLuantiClientThumbnailUrl(matchedBrew?.thumbnail)).toBe(
       `https://raw.githubusercontent.com/zenonseth/strata/${strataCommit}/screenshot.png`
     );
+    expect(
+      resolveJam2026ClientScreenshotUrl(
+        buildJam2026BrewImageUrl('https://github.com/zenonseth/strata', strataCommit)
+      )
+    ).toBe(`https://raw.githubusercontent.com/zenonseth/strata/${strataCommit}/screenshot.png`);
 
     const synth = await resolveJam2026SyntheticD1Detail('zenonseth', 'strata', null, []);
     expect(synth.d1Pkg?.id).toBe('zenonseth/strata');
@@ -3033,7 +3030,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       expect(buildJam2026CommitRawScreenshotUrl(tc.repo, sha)).toBe(tc.expected);
       const jamImgUrl = buildJam2026BrewImageUrl(tc.repo, sha);
       const proxied = `/api/packages?proxy_image=${encodeURIComponent(jamImgUrl)}&ngsw-bypass=true`;
-      expect(toLegacyLuantiClientThumbnailUrl(proxied)).toBeUndefined();
+      expect(toLegacyLuantiClientThumbnailUrl(proxied)).toBe(tc.expected);
       expect(resolveJam2026ClientScreenshotUrl(jamImgUrl)).toBe(tc.expected);
       expect(resolveJam2026ClientScreenshotUrl(proxied)).toBe(tc.expected);
     }
@@ -3192,9 +3189,7 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
     };
 
     const refreshed = await refreshJam2026D1PkgIfStale(staleRow, undefined, true);
-    const expectedNewJamUrl = `/api/packages?proxy_image=${encodeURIComponent(
-      buildJam2026BrewImageUrl('https://github.com/zenonseth/strata', commit2)
-    )}`;
+    const expectedNewJamUrl = `https://raw.githubusercontent.com/zenonseth/strata/${commit2}/screenshot.png`;
     expect(refreshed.latest_commit_sha).toBe(commit2);
     expect(refreshed.thumbnail_url).toBe(expectedNewJamUrl);
     expect(refreshed.banner_url).toBe(expectedNewJamUrl);
@@ -5333,6 +5328,196 @@ describe('Luanti Game Jam 2026 Standalone Integration (jam.luanti.org)', () => {
       expect(ssrfRes.status).toBe(404);
     } finally {
       globalThis.fetch = origFetch;
+      clearIsolateCachesForTests();
+      resetJam2026IsolateCacheForTests();
+    }
+  });
+
+  it('heals Melies and ALL THE TIME screenshots when jam.greenxenith.com returns 502, MeseHub blocks Worker IPs with 403, and detail scan cannot probe screenshot', async () => {
+    const origFetch = globalThis.fetch;
+    const origCaches = (globalThis as any).caches;
+    (globalThis as any).caches = undefined;
+    clearIsolateCachesForTests();
+    resetJam2026IsolateCacheForTests();
+
+    const meliesCommit = '88b7b0c69bb902fb431ec82382a46296f4a4c445';
+    const allTheTimeCommit = '6f4853973b000b033098cb706093baf801153839';
+    const expectedMeliesDirect = `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/raw/screenshot.png?ref=${meliesCommit}`;
+    const expectedAllTheTimeDirect = `https://git.minetest.land/api/v1/repos/anthony_blanthony/all_the_time/raw/screenshot.png?ref=${allTheTimeCommit}`;
+
+    try {
+      // 1. toProxiedGitImageIfNeeded upgrades stored jam.greenxenith.com proxy URLs and raw MeseHub URLs to direct Forgejo API URLs
+      const legacyMeliesProxy = `/api/packages?proxy_image=${encodeURIComponent(
+        buildJam2026BrewImageUrl('https://git.minetest.land/futuray-pgm/melies', meliesCommit)
+      )}&ngsw-bypass=true`;
+      const legacyAllTheTimeProxy = `/api/packages?proxy_image=${encodeURIComponent(
+        buildJam2026BrewImageUrl('https://git.minetest.land/anthony_blanthony/all_the_time', allTheTimeCommit)
+      )}&ngsw-bypass=true`;
+
+      expect(toProxiedGitImageIfNeeded(legacyMeliesProxy)).toBe(expectedMeliesDirect);
+      expect(toProxiedGitImageIfNeeded(legacyAllTheTimeProxy)).toBe(expectedAllTheTimeDirect);
+      expect(
+        toProxiedGitImageIfNeeded(
+          `https://git.minetest.land/futuray-pgm/melies/raw/commit/${meliesCommit}/screenshot.png`
+        )
+      ).toBe(expectedMeliesDirect);
+
+      // 2. GET /api/packages?proxy_image= recovers when jam.greenxenith.com returns 502:
+      //    - On MeseHub 403 Worker block -> returns safe 302 redirect to Forgejo API URL
+      //    - On GitHub 200 -> serves image/png directly from raw.githubusercontent.com
+      //    - On genuine 404 -> returns 404 (never 302)
+      const validPngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+      globalThis.fetch = vi.fn(async (input: any) => {
+        const urlStr = typeof input === 'string' ? input : String(input?.url || '');
+        if (urlStr.startsWith('https://jam.greenxenith.com/')) {
+          return new Response('', { status: 502 });
+        }
+        if (urlStr.startsWith('https://git.minetest.land/')) {
+          return new Response('Forbidden', { status: 403 });
+        }
+        if (urlStr === 'https://raw.githubusercontent.com/theidealist101/celestial_spire/f875495d411118995273232058d338deecae6927/screenshot.png') {
+          return new Response(validPngBytes, { status: 200, headers: { 'Content-Type': 'image/png' } });
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as any;
+
+      const meliesProxyRes = await getPackagesCatalog({
+        request: new Request(
+          `https://luantihub.org/api/packages?proxy_image=${encodeURIComponent(
+            buildJam2026BrewImageUrl('https://git.minetest.land/futuray-pgm/melies', meliesCommit)
+          )}`
+        ),
+        env: {}
+      } as any);
+      expect(meliesProxyRes.status).toBe(302);
+      expect(meliesProxyRes.headers.get('Location')).toBe(expectedMeliesDirect);
+      expect(meliesProxyRes.headers.get('X-Proxy-Fallback')).toBe('worker-blocked-redirect');
+
+      const githubJamProxyRes = await getPackagesCatalog({
+        request: new Request(
+          `https://luantihub.org/api/packages?proxy_image=${encodeURIComponent(
+            buildJam2026BrewImageUrl(
+              'https://github.com/theidealist101/celestial_spire',
+              'f875495d411118995273232058d338deecae6927'
+            )
+          )}`
+        ),
+        env: {}
+      } as any);
+      expect(githubJamProxyRes.status).toBe(200);
+      expect(githubJamProxyRes.headers.get('Content-Type')).toBe('image/png');
+
+      const missingGitProxyRes = await getPackagesCatalog({
+        request: new Request(
+          `https://luantihub.org/api/packages?proxy_image=${encodeURIComponent(
+            buildJam2026BrewImageUrl(
+              'https://github.com/nobody/missing_game',
+              '1111111222222233333334444444555555566666'
+            )
+          )}`
+        ),
+        env: {}
+      } as any);
+      expect(missingGitProxyRes.status).toBe(404);
+
+      // 3. GET /api/packages/futuray-pgm/melies detail endpoint never wipes stored D1 screenshots when fastGitScan verifies game.conf but screenshot probe fails
+      const d1Updates: Array<{ sql: string; args: any[] }> = [];
+      const meliesD1Row = {
+        id: 'futuray-pgm/melies',
+        author_id: null,
+        author_name: 'futuray-pgm',
+        name: 'melies',
+        title: 'Méliès',
+        type: 'game',
+        short_desc: 'A cinema story',
+        long_desc: 'A cinema story',
+        repo_url: 'https://git.minetest.land/futuray-pgm/melies',
+        provider: 'mesehub',
+        default_branch: 'master',
+        thumbnail_url: legacyMeliesProxy,
+        banner_url: legacyMeliesProxy,
+        screenshots: JSON.stringify([legacyMeliesProxy]),
+        license: 'MIT',
+        media_license: 'MIT',
+        min_minetest_version: '5.18.0',
+        latest_commit_sha: meliesCommit,
+        tags: JSON.stringify(['jam_game_2026', 'gamejam', 'git', 'mesehub', 'game']),
+        badge_tags: JSON.stringify(['jam_game_2026']),
+        downloads_count: 3,
+        contentdb_downloads: 0,
+        luantihub_downloads: 3,
+        score: 0,
+        status: 'active',
+        metadata_synced_at: '2026-11-29T19:37:21.496Z',
+        created_at: '2026-11-29T19:37:21.496Z',
+        updated_at: '2026-12-01T03:25:36Z'
+      };
+      const detailMockDb = {
+        prepare: vi.fn((sql: string) => ({
+          bind: vi.fn((...args: any[]) => ({
+            first: vi.fn(async () => {
+              if (sql.includes('FROM packages')) return { ...meliesD1Row };
+              if (sql.includes('package_daily_downloads')) return { total_lh: 3 };
+              if (sql.includes('user_favorites')) return { cnt: 0 };
+              return null;
+            }),
+            all: vi.fn(async () => {
+              if (sql.includes('FROM releases')) {
+                return {
+                  results: [
+                    {
+                      id: 2945,
+                      version: '88b7b0c',
+                      tag_name: '88b7b0c',
+                      commit_sha: meliesCommit,
+                      download_url: `https://git.minetest.land/api/v1/repos/futuray-pgm/melies/archive/${meliesCommit}.zip`,
+                      min_minetest_version: '5.18.0',
+                      released_at: '2026-12-01T03:25:36Z'
+                    }
+                  ]
+                };
+              }
+              return { results: [] };
+            }),
+            run: vi.fn(async () => {
+              d1Updates.push({ sql, args });
+              return { meta: { changes: 1 } };
+            })
+          }))
+        }))
+      };
+
+      globalThis.fetch = vi.fn(async (input: any) => {
+        const urlStr = typeof input === 'string' ? input : String(input?.url || '');
+        if (urlStr.startsWith('https://jam.greenxenith.com/')) {
+          return new Response('', { status: 502 });
+        }
+        if (urlStr.includes('/game.conf')) {
+          return new Response('title = Méliès\ndescription = A cinema story\nlicense = MIT\n', {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain' }
+          });
+        }
+        if (urlStr.includes('screenshot')) {
+          return new Response('Forbidden', { status: 403 });
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as any;
+
+      const meliesDetailRes = await getPackageDetail({
+        params: { author: 'futuray-pgm', name: 'melies' },
+        request: new Request('https://luantihub.org/api/packages/futuray-pgm/melies?nocache=1'),
+        env: { DB: detailMockDb }
+      } as any);
+      expect(meliesDetailRes.status).toBe(200);
+      const meliesDetail: any = await meliesDetailRes.json();
+      expect(meliesDetail.thumbnail).toBe(expectedMeliesDirect);
+      expect(meliesDetail.banner).toBe(expectedMeliesDirect);
+      expect(meliesDetail.screenshots).toEqual([expectedMeliesDirect]);
+      expect(d1Updates.some((u) => u.sql.includes('UPDATE packages'))).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as any).caches = origCaches;
       clearIsolateCachesForTests();
       resetJam2026IsolateCacheForTests();
     }

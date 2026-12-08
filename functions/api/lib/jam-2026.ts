@@ -32,7 +32,10 @@ import {
   isUntrustedTunnelOrPrivateHost,
   unwrapProxiedImageUrl,
   isMesehubArchiveHost,
-  buildForgejoApiArchiveUrl
+  buildForgejoApiArchiveUrl,
+  buildMesehubForgejoApiRawUrl,
+  resolveJamBrewImageToDirectGitUrl,
+  toProxiedGitImageIfNeeded
 } from '../../../src/app/core/config/git-providers.config';
 
 export const JAM_2026_API_ORIGIN = 'https://jam.greenxenith.com';
@@ -41,10 +44,10 @@ export const JAM_2026_PRIMARY_TAG = 'jam_game_2026';
 export const JAM_2026_SECONDARY_TAG = 'gamejam';
 export const JAM_2026_TAGS = [JAM_2026_PRIMARY_TAG, JAM_2026_SECONDARY_TAG] as const;
 
-const JAM_2026_EDGE_CACHE_KEY = '/__jam_2026_brews_v3';
-const JAM_2026_FALLBACK_CACHE_KEY = '/__jam_2026_brews_fallback_v2';
-const JAM_2026_D1_DIGEST_CACHE_KEY = '/__jam_2026_d1_digest_v6';
-const JAM_2026_STANDALONE_DELTA_CACHE_KEY = '/__jam_2026_standalone_delta_v3';
+const JAM_2026_EDGE_CACHE_KEY = '/__jam_2026_brews_v4';
+const JAM_2026_FALLBACK_CACHE_KEY = '/__jam_2026_brews_fallback_v3';
+const JAM_2026_D1_DIGEST_CACHE_KEY = '/__jam_2026_d1_digest_v7';
+const JAM_2026_STANDALONE_DELTA_CACHE_KEY = '/__jam_2026_standalone_delta_v4';
 const JAM_2026_BREWS_TTL_SECONDS = 300; // 5 minutes Edge + Isolate cache (aligned with jam.luanti.org shelfRefreshMs)
 
 const JAM_2026_ALLOWED_IMAGE_HOSTS = new Set<string>([
@@ -287,8 +290,11 @@ export function normalizeJam2026BrewEntry(raw: any): Jam2026NormalizedPackage | 
 
   const hasScreenshot = Boolean(raw.hasScreenshot);
   const rawJamImageUrl = buildJam2026BrewImageUrl(repository, commit);
-  const proxiedScreenshotUrl = hasScreenshot
-    ? `/api/packages?proxy_image=${encodeURIComponent(rawJamImageUrl)}`
+  const directGitScreenshotUrl = hasScreenshot
+    ? resolveJamBrewImageToDirectGitUrl(rawJamImageUrl)
+    : undefined;
+  const resolvedScreenshotUrl = hasScreenshot
+    ? (directGitScreenshotUrl || `/api/packages?proxy_image=${encodeURIComponent(rawJamImageUrl)}`)
     : null;
 
   const aliases: string[] = [];
@@ -322,9 +328,9 @@ export function normalizeJam2026BrewEntry(raw: any): Jam2026NormalizedPackage | 
     provider: repoInfo.provider,
     source: 'git',
     sources: ['git'],
-    thumbnail: proxiedScreenshotUrl,
-    banner: proxiedScreenshotUrl,
-    ...(proxiedScreenshotUrl ? { screenshots: [proxiedScreenshotUrl] } : {}),
+    thumbnail: resolvedScreenshotUrl,
+    banner: resolvedScreenshotUrl,
+    ...(resolvedScreenshotUrl ? { screenshots: [resolvedScreenshotUrl] } : {}),
     tags: [JAM_2026_PRIMARY_TAG, JAM_2026_SECONDARY_TAG, 'git', repoInfo.provider, 'game'],
     license: '',
     media_license: '',
@@ -712,17 +718,17 @@ export async function syncJam2026IntoPromoRowDelta(params: {
                     END,
                     min_minetest_version = COALESCE(NULLIF(excluded.min_minetest_version, ''), packages.min_minetest_version),
                     thumbnail_url = CASE
-                      WHEN packages.thumbnail_url LIKE '%jam.greenxenith.com%' OR packages.thumbnail_url LIKE '%/api/brews/%' THEN excluded.thumbnail_url
+                      WHEN packages.thumbnail_url LIKE '%jam.greenxenith.com%' OR packages.thumbnail_url LIKE '%/api/brews/%' OR (packages.thumbnail_url LIKE '%proxy_image=%' AND packages.thumbnail_url LIKE '%minetest.land%') THEN excluded.thumbnail_url
                       WHEN ${isUnclaimedJamRowSql} THEN COALESCE(excluded.thumbnail_url, NULLIF(NULLIF(packages.thumbnail_url, ''), 'logo.svg'))
                       ELSE COALESCE(NULLIF(NULLIF(packages.thumbnail_url, ''), 'logo.svg'), excluded.thumbnail_url)
                     END,
                     banner_url = CASE
-                      WHEN packages.banner_url LIKE '%jam.greenxenith.com%' OR packages.banner_url LIKE '%/api/brews/%' THEN excluded.banner_url
+                      WHEN packages.banner_url LIKE '%jam.greenxenith.com%' OR packages.banner_url LIKE '%/api/brews/%' OR (packages.banner_url LIKE '%proxy_image=%' AND packages.banner_url LIKE '%minetest.land%') THEN excluded.banner_url
                       WHEN ${isUnclaimedJamRowSql} THEN COALESCE(excluded.banner_url, NULLIF(NULLIF(packages.banner_url, ''), 'logo.svg'))
                       ELSE COALESCE(NULLIF(NULLIF(packages.banner_url, ''), 'logo.svg'), excluded.banner_url)
                     END,
                     screenshots = CASE
-                      WHEN packages.screenshots LIKE '%jam.greenxenith.com%' OR packages.screenshots LIKE '%/api/brews/%' THEN excluded.screenshots
+                      WHEN packages.screenshots LIKE '%jam.greenxenith.com%' OR packages.screenshots LIKE '%/api/brews/%' OR (packages.screenshots LIKE '%proxy_image=%' AND packages.screenshots LIKE '%minetest.land%') THEN excluded.screenshots
                       WHEN ${isUnclaimedJamRowSql} THEN COALESCE(excluded.screenshots, NULLIF(NULLIF(packages.screenshots, ''), '[]'))
                       ELSE COALESCE(NULLIF(NULLIF(packages.screenshots, ''), '[]'), excluded.screenshots)
                     END,
@@ -900,25 +906,29 @@ export async function syncJam2026IntoPromoRowDelta(params: {
             }
             if (row?.media_license) disc.media_license = String(row.media_license);
             if (row?.min_minetest_version) disc.min_minetest_version = String(row.min_minetest_version);
-            const rowThumb = typeof row?.thumbnail_url === 'string' && row.thumbnail_url.trim() && row.thumbnail_url.trim() !== 'logo.svg'
+            const rawRowThumb = typeof row?.thumbnail_url === 'string' && row.thumbnail_url.trim() && row.thumbnail_url.trim() !== 'logo.svg'
               ? row.thumbnail_url.trim()
               : undefined;
-            const rowBanner = typeof row?.banner_url === 'string' && row.banner_url.trim() && row.banner_url.trim() !== 'logo.svg'
+            const rawRowBanner = typeof row?.banner_url === 'string' && row.banner_url.trim() && row.banner_url.trim() !== 'logo.svg'
               ? row.banner_url.trim()
               : undefined;
-            if (!disc.thumbnail && (rowThumb || rowBanner)) {
+            const rowThumb = rawRowThumb ? (toProxiedGitImageIfNeeded(rawRowThumb) || rawRowThumb) : undefined;
+            const rowBanner = rawRowBanner ? (toProxiedGitImageIfNeeded(rawRowBanner) || rawRowBanner) : undefined;
+            if ((!disc.thumbnail || String(disc.thumbnail).includes('jam.greenxenith.com')) && (rowThumb || rowBanner)) {
               disc.thumbnail = rowThumb || rowBanner || null;
             }
-            if (!disc.banner && (rowBanner || rowThumb)) {
+            if ((!disc.banner || String(disc.banner).includes('jam.greenxenith.com')) && (rowBanner || rowThumb)) {
               disc.banner = rowBanner || rowThumb || null;
             }
             if ((!Array.isArray(disc.screenshots) || disc.screenshots.length === 0) && row?.screenshots) {
               try {
                 const parsedShots = JSON.parse(String(row.screenshots));
                 if (Array.isArray(parsedShots)) {
-                  const cleanShots = parsedShots.filter(
-                    (s: unknown): s is string => typeof s === 'string' && Boolean(s.trim()) && s.trim() !== 'logo.svg'
-                  );
+                  const cleanShots = parsedShots
+                    .filter(
+                      (s: unknown): s is string => typeof s === 'string' && Boolean(s.trim()) && s.trim() !== 'logo.svg'
+                    )
+                    .map((s) => toProxiedGitImageIfNeeded(s) || s);
                   if (cleanShots.length > 0) {
                     disc.screenshots = cleanShots;
                   }
@@ -1055,15 +1065,17 @@ export function applyJam2026RepoOverlayOnCatalog(
     const currentBannerStr = String(pkg.banner || '');
     const stripBypass = (u: string) => u.replace(/&ngsw-bypass=true\b/g, '');
     const hasJamHostedImage =
-      currentThumbStr.includes('jam.greenxenith.com') || currentBannerStr.includes('jam.greenxenith.com');
+      currentThumbStr.includes('jam.greenxenith.com') ||
+      currentBannerStr.includes('jam.greenxenith.com') ||
+      (currentThumbStr.includes('proxy_image=') && currentThumbStr.includes('minetest.land')) ||
+      (currentBannerStr.includes('proxy_image=') && currentBannerStr.includes('minetest.land'));
     const rawNextJamShot =
       matchedJamBrew && typeof matchedJamBrew.thumbnail === 'string' && matchedJamBrew.thumbnail
         ? matchedJamBrew.thumbnail
         : null;
-    const nextJamShot =
-      rawNextJamShot && rawNextJamShot.startsWith('/api/packages?proxy_image=') && !rawNextJamShot.includes('ngsw-bypass=true')
-        ? `${rawNextJamShot}&ngsw-bypass=true`
-        : rawNextJamShot;
+    const nextJamShot = rawNextJamShot
+      ? (toProxiedGitImageIfNeeded(rawNextJamShot) || rawNextJamShot)
+      : null;
     const needsJamScreenshotRefresh = Boolean(
       matchedJamBrew &&
         ((hasJamHostedImage && stripBypass(currentThumbStr) !== stripBypass(nextJamShot || '')) ||
@@ -1408,9 +1420,20 @@ export async function refreshJam2026D1PkgIfStale(
   const currentSha = String(d1Pkg.latest_commit_sha || '').trim().toLowerCase();
   const targetSha = String(brew?.latest_commit_sha || currentSha || '').trim();
   const shaChanged = Boolean(brew && currentSha && brew.latest_commit_sha.toLowerCase() !== currentSha);
-  const hasValidThumb = Boolean(d1Pkg.thumbnail_url && String(d1Pkg.thumbnail_url).trim() !== 'logo.svg');
-  const hasValidBanner = Boolean(d1Pkg.banner_url && String(d1Pkg.banner_url).trim() !== 'logo.svg');
-  const needsScreenshotFallback = Boolean(d1Pkg.repo_url) && (!hasValidThumb || !hasValidBanner);
+  const isEphemeralShot = (val?: string | null): boolean => {
+    const s = String(val || '').trim();
+    return Boolean(
+      s.includes('jam.greenxenith.com') ||
+        s.includes('/api/brews/') ||
+        (s.includes('proxy_image=') && s.includes('minetest.land'))
+    );
+  };
+  const isEphemeralThumb = isEphemeralShot(d1Pkg.thumbnail_url);
+  const isEphemeralBanner = isEphemeralShot(d1Pkg.banner_url);
+  const isEphemeralShotsList = isEphemeralShot(d1Pkg.screenshots);
+  const hasValidThumb = Boolean(d1Pkg.thumbnail_url && String(d1Pkg.thumbnail_url).trim() !== 'logo.svg' && !isEphemeralThumb);
+  const hasValidBanner = Boolean(d1Pkg.banner_url && String(d1Pkg.banner_url).trim() !== 'logo.svg' && !isEphemeralBanner);
+  const needsScreenshotFallback = Boolean(d1Pkg.repo_url) && (!hasValidThumb || !hasValidBanner || isEphemeralShotsList);
   const needsMetadataSync =
     Boolean(d1Pkg.repo_url) &&
     Number(d1Pkg.license_override || 0) !== 1 &&
@@ -1445,22 +1468,34 @@ export async function refreshJam2026D1PkgIfStale(
     ? scan.mediaLicense
     : d1Pkg.media_license;
   const nextMinVer = scan?.minVersion || d1Pkg.min_minetest_version;
-  const scannedShot = scan?.gitRepoStatus === 'verified' && scan.screenshotUrl ? scan.screenshotUrl : undefined;
+  const deterministicUpgradedThumb =
+    isEphemeralThumb
+      ? (resolveJamBrewImageToDirectGitUrl(d1Pkg.thumbnail_url) ||
+         buildMesehubForgejoApiRawUrl(d1Pkg.thumbnail_url) ||
+         (synced?.thumbnail && !isEphemeralShot(synced.thumbnail) ? String(synced.thumbnail) : undefined))
+      : undefined;
+  const deterministicUpgradedBanner =
+    isEphemeralBanner
+      ? (resolveJamBrewImageToDirectGitUrl(d1Pkg.banner_url) ||
+         buildMesehubForgejoApiRawUrl(d1Pkg.banner_url) ||
+         (synced?.banner && !isEphemeralShot(synced.banner) ? String(synced.banner) : undefined))
+      : undefined;
+  const scannedShot =
+    (scan?.gitRepoStatus === 'verified' && scan.screenshotUrl ? scan.screenshotUrl : undefined) ||
+    deterministicUpgradedThumb ||
+    deterministicUpgradedBanner;
   const scannedShots =
     scan?.gitRepoStatus === 'verified' && scan.screenshots && scan.screenshots.length > 0
       ? scan.screenshots
       : (scannedShot ? [scannedShot] : undefined);
   const nextFallbackThumb = !hasValidThumb && scannedShot ? scannedShot : null;
   const nextFallbackBanner = !hasValidBanner && scannedShot ? scannedShot : null;
-  const hasExistingShots = Boolean(d1Pkg.screenshots && String(d1Pkg.screenshots).trim() !== '[]');
+  const hasExistingShots = Boolean(d1Pkg.screenshots && String(d1Pkg.screenshots).trim() !== '[]' && !isEphemeralShotsList);
   const nextFallbackShotsJson = !hasExistingShots && scannedShots ? JSON.stringify(scannedShots) : null;
 
-  if (
-    db &&
-    d1Pkg.id &&
-    scan?.gitRepoStatus === 'verified' &&
-    (needsMetadataSync || Boolean(nextFallbackThumb || nextFallbackBanner || nextFallbackShotsJson))
-  ) {
+  const hasVerifiedMetaSync = Boolean(scan?.gitRepoStatus === 'verified' && needsMetadataSync);
+  const hasFallbackImageUpgrade = Boolean(nextFallbackThumb || nextFallbackBanner || nextFallbackShotsJson);
+  if (db && d1Pkg.id && (hasVerifiedMetaSync || hasFallbackImageUpgrade)) {
     await runWithD1ColumnFallback(db, () =>
       db
         .prepare(`
@@ -1469,27 +1504,28 @@ export async function refreshJam2026D1PkgIfStale(
               media_license = COALESCE(?, media_license),
               min_minetest_version = COALESCE(?, min_minetest_version),
               thumbnail_url = CASE
-                WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' THEN COALESCE(?, thumbnail_url)
+                WHEN COALESCE(thumbnail_url, '') = '' OR thumbnail_url = 'logo.svg' OR thumbnail_url LIKE '%jam.greenxenith.com%' OR thumbnail_url LIKE '%/api/brews/%' OR (thumbnail_url LIKE '%proxy_image=%' AND thumbnail_url LIKE '%minetest.land%') THEN COALESCE(?, thumbnail_url)
                 ELSE thumbnail_url
               END,
               banner_url = CASE
-                WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' THEN COALESCE(?, banner_url)
+                WHEN COALESCE(banner_url, '') = '' OR banner_url = 'logo.svg' OR banner_url LIKE '%jam.greenxenith.com%' OR banner_url LIKE '%/api/brews/%' OR (banner_url LIKE '%proxy_image=%' AND banner_url LIKE '%minetest.land%') THEN COALESCE(?, banner_url)
                 ELSE banner_url
               END,
               screenshots = CASE
-                WHEN COALESCE(screenshots, '') = '' OR screenshots = '[]' THEN COALESCE(?, screenshots)
+                WHEN COALESCE(screenshots, '') = '' OR screenshots = '[]' OR screenshots LIKE '%jam.greenxenith.com%' OR screenshots LIKE '%/api/brews/%' OR (screenshots LIKE '%proxy_image=%' AND screenshots LIKE '%minetest.land%') THEN COALESCE(?, screenshots)
                 ELSE screenshots
               END,
-              metadata_synced_at = CURRENT_TIMESTAMP
+              metadata_synced_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE metadata_synced_at END
           WHERE id = ?
         `)
         .bind(
-          nextLicense || null,
-          nextMediaLicense || null,
-          nextMinVer || null,
+          hasVerifiedMetaSync ? (nextLicense || null) : null,
+          hasVerifiedMetaSync ? (nextMediaLicense || null) : null,
+          hasVerifiedMetaSync ? (nextMinVer || null) : null,
           nextFallbackThumb,
           nextFallbackBanner,
           nextFallbackShotsJson,
+          hasVerifiedMetaSync ? 1 : 0,
           d1Pkg.id
         )
         .run()
@@ -1497,18 +1533,18 @@ export async function refreshJam2026D1PkgIfStale(
   }
 
   if (!shaChanged) {
-    if (scan?.gitRepoStatus !== 'verified') {
+    if (scan?.gitRepoStatus !== 'verified' && !hasFallbackImageUpgrade) {
       return d1Pkg;
     }
     return {
       ...d1Pkg,
-      ...(nextLicense ? { license: nextLicense } : {}),
-      ...(nextMediaLicense ? { media_license: nextMediaLicense } : {}),
-      ...(nextMinVer ? { min_minetest_version: nextMinVer } : {}),
+      ...(hasVerifiedMetaSync && nextLicense ? { license: nextLicense } : {}),
+      ...(hasVerifiedMetaSync && nextMediaLicense ? { media_license: nextMediaLicense } : {}),
+      ...(hasVerifiedMetaSync && nextMinVer ? { min_minetest_version: nextMinVer } : {}),
       ...(nextFallbackThumb ? { thumbnail_url: nextFallbackThumb } : {}),
       ...(nextFallbackBanner ? { banner_url: nextFallbackBanner } : {}),
       ...(nextFallbackShotsJson ? { screenshots: nextFallbackShotsJson } : {}),
-      metadata_synced_at: new Date().toISOString()
+      ...(hasVerifiedMetaSync ? { metadata_synced_at: new Date().toISOString() } : {})
     };
   }
 
