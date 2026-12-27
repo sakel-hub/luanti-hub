@@ -419,6 +419,20 @@ export interface ModerationReport {
   package_status?: 'active' | 'flagged' | 'delisted';
 }
 
+export interface RegisteredMemberSummary {
+  id: string;
+  username: string;
+  display_name?: string;
+  avatar_url?: string;
+  role: 'user' | 'moderator' | 'admin' | string;
+  created_at: string;
+  identities: Array<{
+    provider: string;
+    username: string;
+    verified: boolean;
+  }>;
+}
+
 export interface AnalyticsSummary {
   periodDownloads: number;
   prevPeriodDownloads: number;

@@ -357,19 +357,26 @@ export class AuthModalComponent implements OnDestroy {
   }
 
   readonly localError = signal<string | null>(null);
-  readonly isDirectSignInExpanded = signal<boolean>(
-    this.authService.authError() === 'oauth_not_configured' || this.authService.expandDirectSignInOnOpen()
-  );
+  readonly isDirectSignInExpanded = signal<boolean>(this.shouldAutoExpandDirectSignIn());
 
   constructor() {
     effect(() => {
-      if (this.authService.expandDirectSignInOnOpen() || this.authService.authError() === 'oauth_not_configured') {
+      if (this.shouldAutoExpandDirectSignIn()) {
         this.isDirectSignInExpanded.set(true);
         setTimeout(() => {
           this.handleInputEl()?.nativeElement?.focus({ preventScroll: true });
         }, 0);
       }
     });
+  }
+
+  private shouldAutoExpandDirectSignIn(): boolean {
+    const err = this.authService.authError() || '';
+    return (
+      err === 'oauth_not_configured' ||
+      err.includes('Direct Author / Community Sign-In') ||
+      this.authService.expandDirectSignInOnOpen()
+    );
   }
 
   ngOnDestroy(): void {

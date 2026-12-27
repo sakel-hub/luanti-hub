@@ -34,6 +34,9 @@ export async function onRequestGet(context: {
   if (!rawUsername) {
     return Response.json({ error: 'Username is required.' }, { status: 400 });
   }
+  if (/^(?:anon|ext)_/i.test(rawUsername)) {
+    return Response.json({ error: 'Author not found.' }, { status: 404 });
+  }
 
   const lowerUsername = rawUsername.toLowerCase();
   const cacheKey = buildAuthorProfileEdgeCacheKey(lowerUsername);
@@ -136,6 +139,8 @@ export async function onRequestGet(context: {
       SELECT id, username, display_name, avatar_url, bio, created_at
       FROM users
       WHERE LOWER(username) = LOWER(?)
+        AND id NOT LIKE 'anon_%'
+        AND id NOT LIKE 'ext_%'
       LIMIT 1
     `).bind(rawUsername).first();
 
@@ -145,6 +150,8 @@ export async function onRequestGet(context: {
         FROM user_identities ui
         JOIN users u ON u.id = ui.user_id
         WHERE LOWER(ui.provider_username) = LOWER(?)
+          AND u.id NOT LIKE 'anon_%'
+          AND u.id NOT LIKE 'ext_%'
         ORDER BY ui.verified DESC, u.created_at ASC
         LIMIT 1
       `).bind(rawUsername).first();
@@ -158,6 +165,8 @@ export async function onRequestGet(context: {
         SELECT id, username, display_name, avatar_url, bio, created_at
         FROM users
         WHERE LOWER(TRIM(display_name)) = LOWER(?)
+          AND id NOT LIKE 'anon_%'
+          AND id NOT LIKE 'ext_%'
         ORDER BY created_at ASC
         LIMIT 1
       `).bind(rawUsername).first();

@@ -18,6 +18,19 @@ export function resolveOAuthRedirectUri(
   const fallback = `${requestOrigin}/api/auth/${provider}/callback`;
   const cleaned = cleanEnvValue(envValue);
   if (!cleaned) return fallback;
+  try {
+    const reqUrl = new URL(requestOrigin);
+    const cfgUrl = new URL(cleaned);
+    if (
+      (reqUrl.hostname === 'localhost' || reqUrl.hostname === '127.0.0.1') &&
+      cfgUrl.hostname !== 'localhost' &&
+      cfgUrl.hostname !== '127.0.0.1'
+    ) {
+      return fallback;
+    }
+  } catch {
+    return fallback;
+  }
   if (
     cleaned.includes('luanti-hub.pages.dev') &&
     !requestOrigin.includes('luanti-hub.pages.dev') &&
@@ -600,7 +613,7 @@ export function sanitizeRelativeReturnPath(rawPath?: string | null): string | un
 export async function createOAuthStateToken(
   provider: string,
   secret?: string,
-  options?: { origin?: string; returnTo?: string }
+  options?: { origin?: string; returnTo?: string; pkce?: boolean }
 ): Promise<string> {
   const trustedOrigin =
     options?.origin && isTrustedLuantiHubOrigin(options.origin)
@@ -612,6 +625,7 @@ export async function createOAuthStateToken(
     n: crypto.randomUUID().slice(0, 8),
     ...(trustedOrigin ? { o: trustedOrigin } : {}),
     ...(safeReturnTo && safeReturnTo !== '/' ? { r: safeReturnTo } : {}),
+    ...(options?.pkce ? { k: 1 } : {}),
     exp: Date.now() + 15 * 60 * 1000 // 15 minutes
   });
   const enc = new TextEncoder();
@@ -622,11 +636,32 @@ export async function createOAuthStateToken(
   return `${b64Payload}.${b64Sig}`;
 }
 
+export async function deriveOAuthPkceVerifier(
+  stateToken: string,
+  secret?: string
+): Promise<string> {
+  const key = await getKey(secret);
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(`pkce:${stateToken}`)
+  );
+  return toBase64Url(String.fromCharCode(...new Uint8Array(sig)));
+}
+
+export async function computeOAuthPkceChallenge(codeVerifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(codeVerifier)
+  );
+  return toBase64Url(String.fromCharCode(...new Uint8Array(digest)));
+}
+
 export async function parseOAuthStateToken(
   token: string | undefined | null,
   expectedProvider: string,
   secret?: string
-): Promise<{ valid: boolean; origin?: string; returnTo?: string }> {
+): Promise<{ valid: boolean; origin?: string; returnTo?: string; pkce?: boolean }> {
   try {
     if (!token) return { valid: false };
     const [b64Payload, b64Sig] = token.split('.');
@@ -648,7 +683,8 @@ export async function parseOAuthStateToken(
     return {
       valid: true,
       origin: data.o && isTrustedLuantiHubOrigin(data.o) ? new URL(data.o).origin : undefined,
-      returnTo: typeof data.r === 'string' ? sanitizeRelativeReturnPath(data.r) : undefined
+      returnTo: typeof data.r === 'string' ? sanitizeRelativeReturnPath(data.r) : undefined,
+      pkce: data.k === 1
     };
   } catch {
     return { valid: false };
@@ -675,6 +711,37 @@ function extractTokenExp(token: string): number {
   }
 }
 
+function safeDecodeCookieValue(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function getCookieValues(request: Request, cookieName: string): string[] {
+  const cookieHeader = request.headers.get('Cookie') || '';
+  const values: string[] = [];
+  for (const cookie of cookieHeader.split(';')) {
+    const idx = cookie.indexOf('=');
+    if (idx > 0) {
+      const k = cookie.slice(0, idx).trim();
+      const v = cookie.slice(idx + 1).trim();
+      if (k === cookieName && v) {
+        values.push(safeDecodeCookieValue(v));
+      }
+    }
+  }
+  return values;
+}
+
+export function hasMatchingOAuthStateCookie(
+  request: Request,
+  expectedState: string | null | undefined
+): boolean {
+  return Boolean(expectedState && getCookieValues(request, 'lh_oauth_state').includes(expectedState));
+}
+
 export function parseCookies(request: Request): Record<string, string> {
   const cookieHeader = request.headers.get('Cookie') || '';
   const cookies: Record<string, string> = {};
@@ -684,7 +751,7 @@ export function parseCookies(request: Request): Record<string, string> {
       const k = cookie.slice(0, idx).trim();
       const v = cookie.slice(idx + 1).trim();
       if (k && v) {
-        const decoded = decodeURIComponent(v);
+        const decoded = safeDecodeCookieValue(v);
         if (k === 'lh_session' && cookies[k]) {
           // If both a legacy host-only and a shared .luantihub.org cookie exist, prefer the newest token
           if (extractTokenExp(decoded) >= extractTokenExp(cookies[k])) {
@@ -1263,7 +1330,7 @@ export function hasExcessiveTokenScopes(headers?: Headers | null, provider?: str
   const scopes = rawScopes
     .split(',')
     .map(s => s.trim().toLowerCase())
-    .filter(Boolean);
+    .filter(s => Boolean(s) && !/^(?:public-only|public_only|read-only|readonly)$/.test(s));
 
   for (const scope of scopes) {
     const isReadColonScope = /^read:[a-z0-9_-]+$/.test(scope);
@@ -1356,7 +1423,12 @@ export async function verifyProviderToken(
       if (res.redirected || (res.status >= 300 && res.status < 400)) {
         return { verified: false, failureReason: 'upstream_error' };
       }
-      if (!res.ok) return { verified: false, failureReason: 'invalid_token' };
+      if (!res.ok) {
+        return {
+          verified: false,
+          failureReason: res.status >= 500 || res.status === 429 ? 'upstream_error' : 'invalid_token'
+        };
+      }
       if (hasExcessiveTokenScopes(res.headers, 'github')) {
         return { verified: false, failureReason: 'excessive_scopes' };
       }
@@ -1382,7 +1454,12 @@ export async function verifyProviderToken(
       if (res.redirected || (res.status >= 300 && res.status < 400)) {
         return { verified: false, failureReason: 'upstream_error' };
       }
-      if (!res.ok) return { verified: false, failureReason: 'invalid_token' };
+      if (!res.ok) {
+        return {
+          verified: false,
+          failureReason: res.status >= 500 || res.status === 429 ? 'upstream_error' : 'invalid_token'
+        };
+      }
       if (hasExcessiveTokenScopes(res.headers, 'codeberg')) {
         return { verified: false, failureReason: 'excessive_scopes' };
       }
@@ -1413,7 +1490,12 @@ export async function verifyProviderToken(
       if (res.redirected || (res.status >= 300 && res.status < 400)) {
         return { verified: false, failureReason: 'upstream_error' };
       }
-      if (!res.ok) return { verified: false, failureReason: 'invalid_token' };
+      if (!res.ok) {
+        return {
+          verified: false,
+          failureReason: res.status >= 500 || res.status === 429 ? 'upstream_error' : 'invalid_token'
+        };
+      }
       if (hasExcessiveTokenScopes(res.headers, 'mesehub')) {
         return { verified: false, failureReason: 'excessive_scopes' };
       }
@@ -1440,7 +1522,12 @@ export async function verifyProviderToken(
       if (res.redirected || (res.status >= 300 && res.status < 400)) {
         return { verified: false, failureReason: 'upstream_error' };
       }
-      if (!res.ok) return { verified: false, failureReason: 'invalid_token' };
+      if (!res.ok) {
+        return {
+          verified: false,
+          failureReason: res.status >= 500 || res.status === 429 ? 'upstream_error' : 'invalid_token'
+        };
+      }
       if (hasExcessiveTokenScopes(res.headers, 'gitlab')) {
         return { verified: false, failureReason: 'excessive_scopes' };
       }
@@ -1469,7 +1556,12 @@ export async function verifyProviderToken(
       if (res.redirected || (res.status >= 300 && res.status < 400)) {
         return { verified: false, failureReason: 'upstream_error' };
       }
-      if (!res.ok) return { verified: false, failureReason: 'invalid_token' };
+      if (!res.ok) {
+        return {
+          verified: false,
+          failureReason: res.status >= 500 || res.status === 429 ? 'upstream_error' : 'invalid_token'
+        };
+      }
       const profile: any = await res.json();
       const login = typeof profile?.username === 'string' ? profile.username.trim() : '';
       if (!profile?.is_authenticated || !login) {

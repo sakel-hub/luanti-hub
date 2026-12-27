@@ -1,5 +1,7 @@
 import {
   createOAuthStateToken,
+  deriveOAuthPkceVerifier,
+  computeOAuthPkceChallenge,
   buildOAuthStateCookie,
   sanitizeRelativeReturnPath,
   cleanEnvValue,
@@ -27,6 +29,7 @@ export async function onRequestGet(context: { params: { provider: string }; requ
   const url = new URL(context.request.url);
   const loginHint = (url.searchParams.get('login') || '').trim();
   const returnTo = sanitizeRelativeReturnPath(url.searchParams.get('return_to'));
+  const useLegacyUnscopedForgejo = url.searchParams.get('legacy_scope') === '1';
   const defaultRedirectUri = `${url.origin}/api/auth/${provider}/callback`;
   const sessionSecret = cleanEnvValue(context.env.SESSION_SECRET);
   if (!sessionSecret) {
@@ -35,11 +38,21 @@ export async function onRequestGet(context: { params: { provider: string }; requ
       302
     );
   }
+  const usePkce =
+    provider === 'codeberg' ||
+    provider === 'mesehub' ||
+    provider === 'gitlab' ||
+    provider === 'github';
   const state = await createOAuthStateToken(
     provider,
     sessionSecret,
-    { origin: url.origin, returnTo }
+    { origin: url.origin, returnTo, pkce: usePkce }
   );
+  const pkceParams = usePkce
+    ? `&code_challenge=${encodeURIComponent(
+        await computeOAuthPkceChallenge(await deriveOAuthPkceVerifier(state, sessionSecret))
+      )}&code_challenge_method=S256`
+    : '';
 
   let authUrl = '';
   let clientId = '';
@@ -50,7 +63,7 @@ export async function onRequestGet(context: { params: { provider: string }; requ
       clientId = cleanEnvValue(context.env.CODEBERG_CLIENT_ID);
       redirectUri = resolveOAuthRedirectUri(context.env.CODEBERG_REDIRECT_URI, url.origin, provider);
       if (clientId) {
-        authUrl = `https://codeberg.org/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&prompt=select_account&state=${encodeURIComponent(state)}${loginHint ? `&login=${encodeURIComponent(loginHint)}` : ''}`;
+        authUrl = `https://codeberg.org/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code${useLegacyUnscopedForgejo ? '' : '&scope=read%3Auser'}&prompt=select_account&state=${encodeURIComponent(state)}${pkceParams}${loginHint ? `&login=${encodeURIComponent(loginHint)}` : ''}`;
       }
       break;
     }
@@ -58,7 +71,7 @@ export async function onRequestGet(context: { params: { provider: string }; requ
       clientId = cleanEnvValue(context.env.MESEHUB_CLIENT_ID);
       redirectUri = resolveOAuthRedirectUri(context.env.MESEHUB_REDIRECT_URI, url.origin, provider);
       if (clientId) {
-        authUrl = `https://git.minetest.land/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&prompt=select_account&state=${encodeURIComponent(state)}${loginHint ? `&login=${encodeURIComponent(loginHint)}` : ''}`;
+        authUrl = `https://git.minetest.land/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code${useLegacyUnscopedForgejo ? '' : '&scope=read%3Auser'}&prompt=select_account&state=${encodeURIComponent(state)}${pkceParams}${loginHint ? `&login=${encodeURIComponent(loginHint)}` : ''}`;
       }
       break;
     }
@@ -66,7 +79,7 @@ export async function onRequestGet(context: { params: { provider: string }; requ
       clientId = cleanEnvValue(context.env.GITLAB_CLIENT_ID);
       redirectUri = resolveOAuthRedirectUri(context.env.GITLAB_REDIRECT_URI, url.origin, provider);
       if (clientId) {
-        authUrl = `https://gitlab.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=read_user&prompt=select_account&state=${encodeURIComponent(state)}${loginHint ? `&login_hint=${encodeURIComponent(loginHint)}` : ''}`;
+        authUrl = `https://gitlab.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=read_user&prompt=select_account&state=${encodeURIComponent(state)}${pkceParams}${loginHint ? `&login_hint=${encodeURIComponent(loginHint)}` : ''}`;
       }
       break;
     }
@@ -75,7 +88,7 @@ export async function onRequestGet(context: { params: { provider: string }; requ
       redirectUri = resolveOAuthRedirectUri(context.env.GITHUB_REDIRECT_URI, url.origin, provider);
       if (clientId) {
         // GitHub honors `prompt=select_account` and `login` to always display the account chooser
-        authUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=read:user&prompt=select_account&state=${encodeURIComponent(state)}${loginHint ? `&login=${encodeURIComponent(loginHint)}` : ''}`;
+        authUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=read:user&prompt=select_account&state=${encodeURIComponent(state)}${pkceParams}${loginHint ? `&login=${encodeURIComponent(loginHint)}` : ''}`;
       }
       break;
     }

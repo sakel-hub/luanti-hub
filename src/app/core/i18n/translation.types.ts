@@ -531,6 +531,9 @@ export interface TranslationDictionary {
     syncGitSuccessToast: string;
     editTagsTooltip: string;
     delistPackageTooltip: string;
+    filterMembers: string;
+    registeredMembersTitle: string;
+    noMembers: string;
   };
   setup: {
     title: string;

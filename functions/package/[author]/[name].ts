@@ -609,11 +609,15 @@ export async function onRequestGet(context: {
       initialPkgScript
     });
 
+    const hasAuthQueryParam =
+      reqUrl.searchParams.has('auth_success') || reqUrl.searchParams.has('auth_error');
     return new Response(transformedHtml, {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+        'Cache-Control': hasAuthQueryParam
+          ? 'no-store, no-cache, must-revalidate'
+          : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
       }
     });
   } catch (err: any) {

@@ -85,6 +85,8 @@ function applyEdgeSecurityHeaders(res: Response, requestUrl?: URL): Response {
     }
     if (!isLocalHttpDev && !headers.has('Strict-Transport-Security')) {
       headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    } else if (isLocalHttpDev) {
+      headers.delete('Strict-Transport-Security');
     }
     if (!headers.has('Cross-Origin-Opener-Policy')) {
       headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
@@ -92,7 +94,8 @@ function applyEdgeSecurityHeaders(res: Response, requestUrl?: URL): Response {
     if (!headers.has('X-Permitted-Cross-Domain-Policies')) {
       headers.set('X-Permitted-Cross-Domain-Policies', 'none');
     }
-    if (!headers.has('Content-Security-Policy')) {
+    const existingCsp = headers.get('Content-Security-Policy');
+    if (!existingCsp || (isLocalHttpDev && existingCsp === ENFORCING_CSP_HEADER)) {
       const cspValue = isLocalHttpDev
         ? ENFORCING_CSP_HEADER
             .replace('; upgrade-insecure-requests', '')

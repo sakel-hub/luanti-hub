@@ -3,10 +3,13 @@ import {
   verifySessionToken,
   SessionTokenClaims,
   parseOAuthStateToken,
+  deriveOAuthPkceVerifier,
   sanitizeRelativeReturnPath,
   buildSessionCookie,
   buildClearOAuthStateCookies,
   parseCookies,
+  getCookieValues,
+  hasMatchingOAuthStateCookie,
   checkIsAdmin,
   resolveUniqueCandidateUsername,
   mergeSecondaryUserIntoPrimary,
@@ -340,20 +343,74 @@ export async function onRequestGet(context: {
   if (!code) {
     let cancelOrigin = returnOrigin;
     let cancelReturnTo = returnTo;
+    const upstreamError = (url.searchParams.get('error') || '').trim();
+    const upstreamErrorDesc = (url.searchParams.get('error_description') || '').trim();
     // ContentDB redirects to `/callback` with zero query params when the user cancels;
-    // recover `returnOrigin` and `returnTo` from the signed `lh_oauth_state` cookie if valid.
-    if (!stateMeta.valid && cookies['lh_oauth_state']) {
-      const cookieStateMeta = await parseOAuthStateToken(cookies['lh_oauth_state'], provider, sessionSecret);
-      if (cookieStateMeta.valid) {
-        cancelOrigin = cookieStateMeta.origin || cancelOrigin;
-        cancelReturnTo = cookieStateMeta.returnTo;
+    // recover `returnOrigin` and `returnTo` from any valid signed `lh_oauth_state` cookie.
+    if (!stateMeta.valid) {
+      for (const candidateState of getCookieValues(context.request, 'lh_oauth_state')) {
+        const cookieStateMeta = await parseOAuthStateToken(candidateState, provider, sessionSecret);
+        if (cookieStateMeta.valid) {
+          cancelOrigin = cookieStateMeta.origin || cancelOrigin;
+          cancelReturnTo = cookieStateMeta.returnTo;
+          break;
+        }
       }
     }
-    return buildErrorRedirectResponse(cancelOrigin, url, 'auth_cancelled', provider, cancelReturnTo);
+    const lowerErr = upstreamError.toLowerCase();
+    const lowerDesc = upstreamErrorDesc.toLowerCase();
+    if (
+      (provider === 'codeberg' || provider === 'mesehub') &&
+      lowerDesc.includes('grant exists with different scope')
+    ) {
+      const retryHeaders = new Headers();
+      retryHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      for (const clearCookie of buildClearOAuthStateCookies(url)) {
+        retryHeaders.append('Set-Cookie', clearCookie);
+      }
+      retryHeaders.set(
+        'Location',
+        `${cancelOrigin}/api/auth/${provider}/login?legacy_scope=1${
+          cancelReturnTo && cancelReturnTo !== '/'
+            ? `&return_to=${encodeURIComponent(cancelReturnTo)}`
+            : ''
+        }`
+      );
+      return new Response(null, { status: 302, headers: retryHeaders });
+    }
+    let errorCode = 'auth_cancelled';
+    if (
+      !upstreamError ||
+      lowerErr === 'access_denied' ||
+      lowerErr === 'user_cancelled_login' ||
+      lowerDesc.includes('cancel') ||
+      lowerDesc.includes('denied')
+    ) {
+      errorCode = 'auth_cancelled';
+    } else if (
+      lowerErr === 'temporarily_unavailable' ||
+      lowerDesc.includes('rate limit') ||
+      lowerDesc.includes('429') ||
+      lowerDesc.includes('503')
+    ) {
+      errorCode = 'provider_busy';
+      console.error('[OAuth Authorize Busy]', {
+        provider,
+        error: upstreamError,
+        errorDescription: upstreamErrorDesc.slice(0, 240)
+      });
+    } else {
+      errorCode = 'provider_unavailable';
+      console.error('[OAuth Authorize Error]', {
+        provider,
+        error: upstreamError,
+        errorDescription: upstreamErrorDesc.slice(0, 240)
+      });
+    }
+    return buildErrorRedirectResponse(cancelOrigin, url, errorCode, provider, cancelReturnTo);
   }
 
-  const expectedState = cookies['lh_oauth_state'];
-  const isCookieStateValid = Boolean(stateParam && expectedState && stateParam === expectedState);
+  const isCookieStateValid = hasMatchingOAuthStateCookie(context.request, stateParam);
   const isHmacStateValid = stateMeta.valid;
 
   if (!isHmacStateValid) {
@@ -363,7 +420,8 @@ export async function onRequestGet(context: {
   const existingSessionUserId = cookies['lh_session']
     ? await verifySessionToken(cookies['lh_session'], sessionSecret)
     : null;
-  const stateBinding = expectedState || stateParam || '';
+  const stateBinding =
+    isCookieStateValid && stateParam ? stateParam : cookies['lh_oauth_state'] || stateParam || '';
 
   // Fast-path: If this exact authorization code + state already completed moments ago (in-memory or Cloudflare Edge Cache).
   // When `lh_oauth_state` was already cleared by the initial callback response, only accept the replay if the browser
@@ -393,6 +451,11 @@ export async function onRequestGet(context: {
 
   const checkEdgeCacheBeforeRetry = () => readCompletedOAuthCodeFromEdgeCache(provider, code, stateBinding);
 
+  const pkceCodeVerifier =
+    stateMeta.pkce && stateParam && sessionSecret
+      ? await deriveOAuthPkceVerifier(stateParam, sessionSecret)
+      : undefined;
+
   const processOAuthCallback = async (): Promise<string> => {
     let providerUserId = '';
     let providerUsername = '';
@@ -409,7 +472,8 @@ export async function onRequestGet(context: {
           client_secret: cleanEnvValue(context.env.CODEBERG_CLIENT_SECRET),
           code,
           grant_type: 'authorization_code',
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceCodeVerifier ? { code_verifier: pkceCodeVerifier } : {})
         },
         'Codeberg',
         true,
@@ -442,7 +506,8 @@ export async function onRequestGet(context: {
           client_secret: cleanEnvValue(context.env.MESEHUB_CLIENT_SECRET),
           code,
           grant_type: 'authorization_code',
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceCodeVerifier ? { code_verifier: pkceCodeVerifier } : {})
         },
         'Mesehub',
         true,
@@ -475,7 +540,8 @@ export async function onRequestGet(context: {
           client_secret: cleanEnvValue(context.env.GITLAB_CLIENT_SECRET),
           code,
           grant_type: 'authorization_code',
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceCodeVerifier ? { code_verifier: pkceCodeVerifier } : {})
         },
         'GitLab',
         false,
@@ -507,7 +573,8 @@ export async function onRequestGet(context: {
           client_id: cleanEnvValue(context.env.GITHUB_CLIENT_ID),
           client_secret: cleanEnvValue(context.env.GITHUB_CLIENT_SECRET),
           code,
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceCodeVerifier ? { code_verifier: pkceCodeVerifier } : {})
         },
         'GitHub',
         true,

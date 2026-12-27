@@ -25,6 +25,7 @@ import {
   ensureModerationColumns,
   ensureExtendedPackageColumns,
   invalidateEdgeCacheKeys,
+  buildAuthorProfileEdgeCacheKey,
   sanitizePublicErrorMessage,
   parseBadgeTagsArray,
   isUntrustedTunnelOrPrivateHost
@@ -462,12 +463,20 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
     const allowedProviders = ['contentdb', 'codeberg', 'mesehub', 'gitlab', 'github'];
     const rawProvider = (body.provider || 'contentdb').toLowerCase();
     const provider = allowedProviders.includes(rawProvider) ? rawProvider : 'contentdb';
-    const rawUsername = (body.username || '').trim();
+    const rawUsername = (body.username || '')
+      .trim()
+      .replace(/^@+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     const rawToken = (body.token || '').trim();
 
-    if (!rawUsername || !/^[a-zA-Z0-9_.-]{2,39}$/.test(rawUsername)) {
+    const usernamePattern =
+      provider === 'contentdb'
+        ? /^[a-zA-Z0-9_.-](?:[a-zA-Z0-9_. -]{0,62}[a-zA-Z0-9_.-])?$/
+        : /^[a-zA-Z0-9_.-]{1,64}$/;
+    if (!rawUsername || !usernamePattern.test(rawUsername)) {
       return Response.json(
-        { error: 'Please enter a valid username (2–39 alphanumeric characters).' },
+        { error: 'Please enter a valid username for the selected platform.' },
         { status: 400, headers: NO_STORE_AUTH_HEADERS }
       );
     }
@@ -497,6 +506,15 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
               'Token verified a different account than the username entered. Please enter the matching username for this token.'
           },
           { status: 401, headers: NO_STORE_AUTH_HEADERS }
+        );
+      }
+      if (tokenCheck.failureReason === 'upstream_error') {
+        return Response.json(
+          {
+            error:
+              'The selected platform is temporarily unavailable while verifying your token. Please try again in a moment.'
+          },
+          { status: 503, headers: NO_STORE_AUTH_HEADERS }
         );
       }
       return Response.json(
@@ -538,6 +556,30 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
             } | null
           : null;
 
+        // Only link to activeSessionUser when adding a new forge or refreshing the same account.
+        // If activeSessionUser already owns a DIFFERENT identity on this same provider, switch accounts cleanly.
+        let shouldLinkToActiveSession = Boolean(activeSessionUser?.id);
+        if (activeSessionUser?.id) {
+          const existingSameProviderIdentity = await context.env.DB.prepare(`
+            SELECT provider_user_id, provider_username
+            FROM user_identities
+            WHERE user_id = ? AND provider = ?
+            LIMIT 1
+          `).bind(activeSessionUser.id, provider).first() as {
+            provider_user_id?: string;
+            provider_username?: string;
+          } | null;
+
+          if (
+            existingSameProviderIdentity &&
+            String(existingSameProviderIdentity.provider_user_id || '') !== providerUserId &&
+            String(existingSameProviderIdentity.provider_username || '').toLowerCase() !== verifiedUsername.toLowerCase()
+          ) {
+            shouldLinkToActiveSession = false;
+          }
+        }
+        const linkableSessionUser = shouldLinkToActiveSession ? activeSessionUser : null;
+
         // Check if this exact provider identity already exists (by provider_user_id or provider_username)
         const matchedIdentity = await context.env.DB.prepare(
           `SELECT id, user_id, verified, provider_user_id FROM user_identities
@@ -560,7 +602,7 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
 
         // Guard against legacy unverified identity claims attached to an already-verified user on another forge
         let trustedIdentityUser = rawIdentityUser;
-        if (!activeSessionUser && rawIdentityUser && matchedIdentity && Number(matchedIdentity.verified) !== 1) {
+        if (!linkableSessionUser && rawIdentityUser && matchedIdentity && Number(matchedIdentity.verified) !== 1) {
           const otherVerified = await context.env.DB.prepare(
             `SELECT id FROM user_identities WHERE user_id = ? AND verified = 1 LIMIT 1`
           ).bind(rawIdentityUser.id).first();
@@ -569,7 +611,7 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
           }
         }
 
-        const usernameCollisionUser = (!activeSessionUser && !trustedIdentityUser)
+        const usernameCollisionUser = (!linkableSessionUser && !trustedIdentityUser)
           ? await context.env.DB.prepare(
               `SELECT id, username, role FROM users WHERE LOWER(username) = LOWER(?)`
             ).bind(verifiedUsername).first() as { id: string; username?: string; role: string } | null
@@ -578,7 +620,7 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
         // Prevent cross-provider username collision account takeover:
         // Never attach an unauthenticated login on Provider B onto an existing user who owns a verified identity
         // on Provider A (or holds admin/moderator role). Only unverified `ext_*` stubs can be claimed directly.
-        let safeExistingUser = activeSessionUser || trustedIdentityUser || null;
+        let safeExistingUser = linkableSessionUser || trustedIdentityUser || null;
         let hasCrossProviderUsernameCollision = false;
 
         if (!safeExistingUser && usernameCollisionUser) {
@@ -672,6 +714,24 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
           ).run();
         }
 
+        if (avatarUrl) {
+          await context.env.DB.prepare(`
+            UPDATE users
+            SET avatar_url = ?
+            WHERE id = ? AND (avatar_url IS NULL OR TRIM(avatar_url) = '')
+          `).bind(avatarUrl, userId).run().catch(() => {});
+        }
+
+        if (provider !== 'contentdb' && isCryptographicallyVerified) {
+          await context.env.DB.prepare(`
+            UPDATE packages
+            SET author_id = ?
+            WHERE author_id IS NULL
+              AND (provider = ? OR (provider IS NULL AND source = 'git'))
+              AND LOWER(author_name) = LOWER(?)
+          `).bind(userId, provider, verifiedUsername).run().catch(() => {});
+        }
+
         const reconciledUser = await reconcileAndMergeUserAccount(context.env.DB, userId, true);
         if (reconciledUser?.id) {
           userId = String(reconciledUser.id);
@@ -692,6 +752,19 @@ export async function onRequestPost(context: { request: Request; env: Env; waitU
 
     deletedUserIdsInIsolate.delete(userId);
     invalidateCachedAuthMePayload(userId);
+    const authorCacheKeys = Array.from(
+      new Set([
+        buildAuthorProfileEdgeCacheKey(sessionUsername),
+        buildAuthorProfileEdgeCacheKey(verifiedUsername)
+      ])
+    );
+    if (context.waitUntil) {
+      context.waitUntil(
+        invalidateEdgeCacheKeys(authorCacheKeys, { includeGlobalCatalog: false }).catch(() => {})
+      );
+    } else {
+      await invalidateEdgeCacheKeys(authorCacheKeys, { includeGlobalCatalog: false }).catch(() => {});
+    }
     if (isCryptographicallyVerified) {
       context.waitUntil?.(
         syncVerifiedAuthorGitPackages(context.env, {

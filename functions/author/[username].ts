@@ -234,7 +234,7 @@ export async function onRequestGet(context: {
       if (context.env?.DB && typeof context.env.DB.prepare === 'function') {
         try {
           const userStmt = context.env.DB.prepare(
-            `SELECT id, username, display_name, avatar_url, bio FROM users WHERE LOWER(username) IN (?, ?, ?) OR LOWER(TRIM(display_name)) = ? LIMIT 1`
+            `SELECT id, username, display_name, avatar_url, bio FROM users WHERE (LOWER(username) IN (?, ?, ?) OR LOWER(TRIM(display_name)) = ?) AND id NOT LIKE 'anon_%' AND id NOT LIKE 'ext_%' LIMIT 1`
           ).bind(
             handleCandidates[0] || '',
             handleCandidates[1] || handleCandidates[0] || '',
@@ -509,11 +509,15 @@ export async function onRequestGet(context: {
       jsonLd
     });
 
+    const hasAuthQueryParam =
+      reqUrl.searchParams.has('auth_success') || reqUrl.searchParams.has('auth_error');
     return new Response(transformedHtml, {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+        'Cache-Control': hasAuthQueryParam
+          ? 'no-store, no-cache, must-revalidate'
+          : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
       }
     });
   } catch (err: any) {

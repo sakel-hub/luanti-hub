@@ -4,7 +4,7 @@ import {
   inject,
   signal,
   computed,
-  OnInit,
+  linkedSignal,
   effect,
   ElementRef,
   viewChild
@@ -15,6 +15,7 @@ import { PackageService } from '../../core/services/package.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { PwaService } from '../../core/services/pwa.service';
 import {
+  AuthUser,
   GitProvider,
   LuantiPackage,
   ModerationReport,
@@ -99,7 +100,7 @@ import {
   ],
   templateUrl: './profile-drawer.component.html'
 })
-export class ProfileDrawerComponent implements OnInit {
+export class ProfileDrawerComponent {
   readonly authService = inject(AuthService);
   readonly packageService = inject(PackageService);
   readonly settingsService = inject(SettingsService);
@@ -120,8 +121,22 @@ export class ProfileDrawerComponent implements OnInit {
   readonly promoStartsAtLocalSignal = signal(formatLocalDatetimeInput(new Date()));
   readonly promoExpiresAtLocalSignal = signal(formatLocalDatetimeInput(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)));
 
-  private readonly _editDisplayName = signal('');
-  private readonly _editBio = signal('');
+  private readonly _editDisplayName = linkedSignal<AuthUser | null, string>({
+    source: () => this.authService.currentUser(),
+    computation: (user, previous) => {
+      if (!user) return '';
+      if (previous?.source?.id === user.id) return previous.value;
+      return user.display_name || user.username;
+    }
+  });
+  private readonly _editBio = linkedSignal<AuthUser | null, string>({
+    source: () => this.authService.currentUser(),
+    computation: (user, previous) => {
+      if (!user) return '';
+      if (previous?.source?.id === user.id) return previous.value;
+      return user.bio || '';
+    }
+  });
   get editDisplayName(): string { return this._editDisplayName(); }
   set editDisplayName(v: string) { this._editDisplayName.set(v); }
   get editBio(): string { return this._editBio(); }
@@ -425,14 +440,6 @@ export class ProfileDrawerComponent implements OnInit {
     this.favoritesCurrentPage.set(clamped);
   }
 
-  ngOnInit(): void {
-    const user = this.authService.currentUser();
-    if (user) {
-      this.editDisplayName = user.display_name || user.username;
-      this.editBio = user.bio || '';
-    }
-  }
-
   hasProvider(provider: GitProvider): boolean {
     return this.authService.linkedIdentities().some(id => id.provider === provider);
   }
@@ -666,6 +673,13 @@ export class ProfileDrawerComponent implements OnInit {
   openPackage(pkg: LuantiPackage): void {
     this.authService.closeProfileDrawer(false);
     this.packageService.openPackageModal(pkg);
+  }
+
+  openAuthor(username: string): void {
+    const clean = (username || '').trim();
+    if (!clean) return;
+    this.authService.closeProfileDrawer(false);
+    this.packageService.openAuthorDrawer(clean, true, null);
   }
 
   openPackageById(packageId: string): void {

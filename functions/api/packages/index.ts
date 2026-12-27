@@ -2483,14 +2483,14 @@ export async function onRequestGet(context: {
         SELECT u.id AS user_id, u.username, u.display_name, ui.provider_username, ui.verified
         FROM users u
         LEFT JOIN user_identities ui ON ui.user_id = u.id
-        WHERE u.id NOT LIKE 'ext_%'
+        WHERE u.id NOT LIKE 'ext_%' AND u.id NOT LIKE 'anon_%'
       `).all()
         .then((res: any) => {
           const byUserId = new Map<string, string>();
           const byHandle = new Map<string, { userId?: string; displayName: string }>();
           for (const row of (res.results || [])) {
             const userId = String(row?.user_id || '').trim();
-            if (!userId || userId.startsWith('ext_')) continue;
+            if (!userId || userId.startsWith('ext_') || userId.startsWith('anon_')) continue;
             const displayName = String(row?.display_name || '').trim();
             if (displayName) {
               byUserId.set(userId, displayName);

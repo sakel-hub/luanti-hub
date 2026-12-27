@@ -159,6 +159,8 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
       reports: [],
       moderatedPackages: [],
       delistedPackages: [],
+      registeredMembers: [],
+      registeredMembersCount: 0,
       openCount: 0,
       closedCount: 0,
       total: 0,
@@ -344,10 +346,78 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
       ORDER BY updated_at DESC
     `).all();
 
+    let registeredMembers: Array<{
+      id: string;
+      username: string;
+      display_name?: string;
+      avatar_url?: string;
+      role: string;
+      created_at: string;
+      identities: Array<{ provider: string; username: string; verified: boolean }>;
+    }> = [];
+    let registeredMembersCount = 0;
+
+    try {
+      const membersCountRow = await env.DB.prepare(`
+        SELECT COUNT(*) AS cnt
+        FROM users u
+        WHERE u.id NOT LIKE 'anon_%' AND u.id NOT LIKE 'ext_%'
+      `).first();
+      registeredMembersCount = Number(membersCountRow?.cnt || 0);
+
+      const membersRes = await env.DB.prepare(`
+        SELECT
+          u.id,
+          u.username,
+          u.display_name,
+          u.avatar_url,
+          u.role,
+          u.created_at,
+          GROUP_CONCAT(ui.provider || ':' || ui.provider_username || ':' || COALESCE(ui.verified, 0), '|') AS raw_identities
+        FROM users u
+        LEFT JOIN user_identities ui ON ui.user_id = u.id
+        WHERE u.id NOT LIKE 'anon_%' AND u.id NOT LIKE 'ext_%'
+        GROUP BY u.id
+        ORDER BY u.created_at DESC
+        LIMIT 50
+      `).all();
+
+      registeredMembers = (membersRes?.results || []).map((row: any) => {
+        const rawIdentities = String(row?.raw_identities || '').trim();
+        const identities = rawIdentities
+          ? rawIdentities
+              .split('|')
+              .map(entry => {
+                const parts = entry.split(':');
+                const provider = (parts[0] || '').trim();
+                const verified = parts[parts.length - 1] === '1';
+                const username = parts.slice(1, -1).join(':').trim();
+                return provider && username ? { provider, username, verified } : null;
+              })
+              .filter(
+                (item): item is { provider: string; username: string; verified: boolean } => Boolean(item)
+              )
+          : [];
+        return {
+          id: String(row?.id || ''),
+          username: String(row?.username || ''),
+          display_name: row?.display_name ? String(row.display_name) : undefined,
+          avatar_url: row?.avatar_url ? String(row.avatar_url) : undefined,
+          role: String(row?.role || 'user'),
+          created_at: String(row?.created_at || ''),
+          identities
+        };
+      });
+    } catch {
+      // Non-fatal if user_identities table is unavailable in minimal test databases
+    }
+
     return Response.json({
       reports: reportsRes.results || [],
       moderatedPackages: moderatedRes.results || [],
       delistedPackages: moderatedRes.results || [],
+      registeredMembers,
+      registeredMembersCount,
       openCount,
       closedCount,
       total,
@@ -362,6 +432,8 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
       reports: [],
       moderatedPackages: [],
       delistedPackages: [],
+      registeredMembers: [],
+      registeredMembersCount: 0,
       openCount: 0,
       closedCount: 0,
       total: 0,

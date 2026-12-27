@@ -21585,3 +21585,678 @@ core.register_node(modname .. ":panel", {
     modalFixture.destroy();
   });
 });
+
+describe('Authentication, Account Creation & Session Regression Suite', () => {
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [App],
+      providers: [provideRouter([])]
+    }).compileComponents();
+  });
+
+  it('requests read:user scope and S256 PKCE on Forgejo/Git OAuth login and supports legacy_scope + localhost fallback', async () => {
+    const { onRequestGet: loginGet } = await import('../../functions/api/auth/[provider]/login');
+    const {
+      parseOAuthStateToken,
+      deriveOAuthPkceVerifier,
+      computeOAuthPkceChallenge,
+      resolveOAuthRedirectUri
+    } = await import('../../functions/api/auth/lib/session');
+
+    const secret = 'test-oauth-pkce-secret-1234567890';
+    const env = {
+      SESSION_SECRET: secret,
+      CODEBERG_CLIENT_ID: 'cb-client',
+      CODEBERG_REDIRECT_URI: 'https://luantihub.org/api/auth/codeberg/callback',
+      MESEHUB_CLIENT_ID: 'mh-client',
+      MESEHUB_REDIRECT_URI: 'https://luantihub.org/api/auth/mesehub/callback',
+      GITLAB_CLIENT_ID: 'gl-client',
+      GITLAB_REDIRECT_URI: 'https://luantihub.org/api/auth/gitlab/callback',
+      GITHUB_CLIENT_ID: 'gh-client',
+      GITHUB_REDIRECT_URI: 'https://luantihub.org/api/auth/github/callback',
+      CONTENTDB_CLIENT_ID: 'cdb-client',
+      CONTENTDB_CLIENT_SECRET: 'cdb-secret',
+      CONTENTDB_REDIRECT_URI: 'http://localhost:8788/api/auth/contentdb/callback'
+    };
+
+    expect(
+      resolveOAuthRedirectUri('https://luantihub.org/api/auth/github/callback', 'http://localhost:8788', 'github')
+    ).toBe('http://localhost:8788/api/auth/github/callback');
+    expect(
+      resolveOAuthRedirectUri('https://luantihub.org/api/auth/github/callback', 'http://127.0.0.1:8788', 'github')
+    ).toBe('http://127.0.0.1:8788/api/auth/github/callback');
+    expect(
+      resolveOAuthRedirectUri('https://luantihub.org/api/auth/github/callback', 'https://luantihub.org', 'github')
+    ).toBe('https://luantihub.org/api/auth/github/callback');
+
+    for (const provider of ['codeberg', 'mesehub', 'gitlab', 'github'] as const) {
+      const res = await loginGet({
+        params: { provider },
+        request: new Request(`http://localhost:8788/api/auth/${provider}/login?return_to=/mods`),
+        env
+      });
+      expect(res.status).toBe(302);
+      const location = new URL(res.headers.get('Location') || '');
+      expect(location.searchParams.get('redirect_uri')).toBe(
+        `http://localhost:8788/api/auth/${provider}/callback`
+      );
+      expect(location.searchParams.get('scope')).toBe(provider === 'gitlab' ? 'read_user' : 'read:user');
+      expect(location.searchParams.get('code_challenge_method')).toBe('S256');
+      const state = location.searchParams.get('state') || '';
+      const parsedState = await parseOAuthStateToken(state, provider, secret);
+      expect(parsedState.valid).toBe(true);
+      expect(parsedState.pkce).toBe(true);
+      const expectedChallenge = await computeOAuthPkceChallenge(
+        await deriveOAuthPkceVerifier(state, secret)
+      );
+      expect(location.searchParams.get('code_challenge')).toBe(expectedChallenge);
+    }
+
+    const legacyRes = await loginGet({
+      params: { provider: 'codeberg' },
+      request: new Request('https://luantihub.org/api/auth/codeberg/login?legacy_scope=1'),
+      env
+    });
+    const legacyLocation = new URL(legacyRes.headers.get('Location') || '');
+    expect(legacyLocation.searchParams.get('scope')).toBeNull();
+    expect(legacyLocation.searchParams.get('code_challenge_method')).toBe('S256');
+
+    const cdbRes = await loginGet({
+      params: { provider: 'contentdb' },
+      request: new Request('http://localhost:8788/api/auth/contentdb/login'),
+      env
+    });
+    expect(cdbRes.status).toBe(302);
+    const cdbLocation = new URL(cdbRes.headers.get('Location') || '');
+    expect(cdbLocation.origin).toBe('https://content.luanti.org');
+    expect(cdbLocation.searchParams.get('code_challenge')).toBeNull();
+  });
+
+  it('forwards PKCE verifier, self-heals Forgejo scope conflicts, classifies authorize errors, and handles malformed/duplicate cookies', async () => {
+    const { onRequestGet: callbackGet } = await import('../../functions/api/auth/[provider]/callback');
+    const {
+      createOAuthStateToken,
+      deriveOAuthPkceVerifier,
+      parseCookies,
+      getCookieValues,
+      hasMatchingOAuthStateCookie
+    } = await import('../../functions/api/auth/lib/session');
+
+    const malformedReq = new Request('https://luantihub.org/api/auth/me', {
+      headers: { Cookie: 'bad=%E0%A4%A; lh_oauth_state=stale_state; lh_oauth_state=valid_state' }
+    });
+    expect(() => parseCookies(malformedReq)).not.toThrow();
+    expect(parseCookies(malformedReq)['bad']).toBe('%E0%A4%A');
+    expect(getCookieValues(malformedReq, 'lh_oauth_state')).toEqual(['stale_state', 'valid_state']);
+    expect(hasMatchingOAuthStateCookie(malformedReq, 'valid_state')).toBe(true);
+    expect(hasMatchingOAuthStateCookie(malformedReq, 'other_state')).toBe(false);
+
+    const secret = 'test-callback-regression-secret-1234';
+    const validState = await createOAuthStateToken('codeberg', secret, {
+      origin: 'https://luantihub.org',
+      returnTo: '/mods',
+      pkce: true
+    });
+    const staleState = await createOAuthStateToken('codeberg', secret, {
+      origin: 'https://luantihub.org'
+    });
+
+    const env = {
+      SESSION_SECRET: secret,
+      CODEBERG_CLIENT_ID: 'cb-client',
+      CODEBERG_CLIENT_SECRET: 'cb-secret',
+      CODEBERG_REDIRECT_URI: 'https://luantihub.org/api/auth/codeberg/callback'
+    };
+
+    // Forgejo scope conflict self-heals to ?legacy_scope=1
+    const conflictRes = await callbackGet({
+      params: { provider: 'codeberg' },
+      request: new Request(
+        `https://luantihub.org/api/auth/codeberg/callback?error=invalid_scope&error_description=${encodeURIComponent(
+          'a grant exists with different scope'
+        )}&state=${encodeURIComponent(validState)}`,
+        { headers: { Cookie: `lh_oauth_state=${encodeURIComponent(validState)}` } }
+      ),
+      env
+    });
+    expect(conflictRes.status).toBe(302);
+    expect(conflictRes.headers.get('Location')).toBe(
+      'https://luantihub.org/api/auth/codeberg/login?legacy_scope=1&return_to=%2Fmods'
+    );
+
+    // Upstream invalid_scope maps to provider_unavailable (not auth_cancelled)
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const invalidScopeRes = await callbackGet({
+      params: { provider: 'codeberg' },
+      request: new Request(
+        `https://luantihub.org/api/auth/codeberg/callback?error=invalid_scope&error_description=unsupported&state=${encodeURIComponent(
+          validState
+        )}`,
+        { headers: { Cookie: `lh_oauth_state=${encodeURIComponent(validState)}` } }
+      ),
+      env
+    });
+    expect(invalidScopeRes.headers.get('Location')).toContain('auth_error=provider_unavailable');
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
+
+    // User cancellation maps to auth_cancelled
+    const cancelRes = await callbackGet({
+      params: { provider: 'codeberg' },
+      request: new Request(
+        `https://luantihub.org/api/auth/codeberg/callback?error=access_denied&state=${encodeURIComponent(
+          validState
+        )}`,
+        { headers: { Cookie: `lh_oauth_state=${encodeURIComponent(validState)}` } }
+      ),
+      env
+    });
+    expect(cancelRes.headers.get('Location')).toContain('auth_error=auth_cancelled');
+
+    // Duplicate lh_oauth_state cookies match valid state and forward matching PKCE code_verifier
+    let capturedTokenBody = '';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === 'https://codeberg.org/login/oauth/access_token') {
+        capturedTokenBody = String(init?.body || '');
+        return new Response(JSON.stringify({ access_token: 'cb_tok_123' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (url === 'https://codeberg.org/api/v1/user') {
+        return new Response(
+          JSON.stringify({ id: 77, username: 'cb_tester', full_name: 'CB Tester', avatar_url: '' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const cbRes = await callbackGet({
+        params: { provider: 'codeberg' },
+        request: new Request(
+          `https://luantihub.org/api/auth/codeberg/callback?code=cb_code_pkce&state=${encodeURIComponent(
+            validState
+          )}`,
+          {
+            headers: {
+              Cookie: `lh_oauth_state=${encodeURIComponent(validState)}; lh_oauth_state=${encodeURIComponent(
+                staleState
+              )}`
+            }
+          }
+        ),
+        env
+      });
+      expect(cbRes.status).toBe(302);
+      expect(cbRes.headers.get('Location')).toContain('auth_success=1');
+      const expectedVerifier = await deriveOAuthPkceVerifier(validState, secret);
+      expect(capturedTokenBody).toContain(`code_verifier=${encodeURIComponent(expectedVerifier)}`);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('strips HSTS and upgrade-insecure-requests on local HTTP dev (even when inherited) and marks auth SSR returns no-store', async () => {
+    const { onRequest: middlewareOnRequest, ENFORCING_CSP_HEADER } = await import('../../functions/_middleware');
+    const { onRequestGet: pkgSsrGet } = await import('../../functions/package/[author]/[name]');
+    const { onRequestGet: authorSsrGet } = await import('../../functions/author/[username]');
+
+    const localRes = await middlewareOnRequest({
+      request: new Request('http://localhost:8788/'),
+      env: {},
+      next: async () =>
+        new Response('<html><body>ok</body></html>', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html',
+            'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+            'Content-Security-Policy': ENFORCING_CSP_HEADER
+          }
+        })
+    });
+    expect(localRes.headers.get('Strict-Transport-Security')).toBeNull();
+    const localCsp = localRes.headers.get('Content-Security-Policy') || '';
+    expect(localCsp).not.toContain('upgrade-insecure-requests');
+    expect(localCsp).toContain('http://localhost:*');
+
+    const prodRes = await middlewareOnRequest({
+      request: new Request('https://luantihub.org/'),
+      env: {},
+      next: async () =>
+        new Response('<html><body>ok</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' }
+        })
+    });
+    expect(prodRes.headers.get('Strict-Transport-Security')).toBe(
+      'max-age=31536000; includeSubDomains'
+    );
+    expect(prodRes.headers.get('Content-Security-Policy')).toBe(ENFORCING_CSP_HEADER);
+
+    const mockAssets = {
+      fetch: async () =>
+        new Response('<!doctype html><html><head><title>Luanti Hub</title></head><body><app-root></app-root></body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' }
+        })
+    };
+    const pkgAuthRes = await pkgSsrGet({
+      request: new Request('https://luantihub.org/package/SaKeL/everness?auth_success=1'),
+      params: { author: 'SaKeL', name: 'everness' },
+      env: { ASSETS: mockAssets }
+    });
+    expect(pkgAuthRes.headers.get('Cache-Control')).toBe('no-store, no-cache, must-revalidate');
+
+    const authorAuthRes = await authorSsrGet({
+      request: new Request('https://luantihub.org/author/SaKeL?auth_error=auth_cancelled'),
+      params: { username: 'SaKeL' },
+      env: { ASSETS: mockAssets }
+    });
+    expect(authorAuthRes.headers.get('Cache-Control')).toBe('no-store, no-cache, must-revalidate');
+  });
+
+  it('supports ContentDB handles with spaces, Forgejo public-only PAT scopes, 503 upstream errors, and same-provider PAT account switching', async () => {
+    const { onRequestPost: authMePost } = await import('../../functions/api/auth/me');
+    const { onRequestPost: favoritesPost } = await import('../../functions/api/auth/favorites');
+    const {
+      hasExcessiveTokenScopes,
+      createSessionToken,
+      verifySessionToken,
+      parseCookies
+    } = await import('../../functions/api/auth/lib/session');
+
+    expect(
+      hasExcessiveTokenScopes(new Headers({ 'X-Gitea-Scopes': 'public-only, read:user' }), 'codeberg')
+    ).toBe(false);
+    expect(
+      hasExcessiveTokenScopes(new Headers({ 'X-Gitea-Scopes': 'public-only, write:repository' }), 'codeberg')
+    ).toBe(true);
+
+    const secret = 'test-me-regression-secret-123456';
+    const originalFetch = globalThis.fetch;
+
+    // 1. Space-containing ContentDB handle (`@Mr. Rar`) + favorite package ID
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('content.luanti.org/api/whoami/')) {
+        return new Response(
+          JSON.stringify({ is_authenticated: true, username: 'Mr. Rar', display_name: 'Mr. Rar' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('content.luanti.org/api/users/')) {
+        return new Response(JSON.stringify({ username: 'Mr. Rar', display_name: 'Mr. Rar' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const spaceRes = await authMePost({
+        request: new Request('https://luantihub.org/api/auth/me', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://luantihub.org'
+          },
+          body: JSON.stringify({
+            provider: 'contentdb',
+            username: '@Mr.  Rar',
+            token: 'cdb_test_pat_12345'
+          })
+        }),
+        env: { SESSION_SECRET: secret }
+      });
+      expect(spaceRes.status).toBe(200);
+      const spaceJson = await spaceRes.json();
+      expect(spaceJson.verified).toBe(true);
+
+      const favRes = await favoritesPost({
+        request: new Request('https://luantihub.org/api/auth/favorites', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://luantihub.org'
+          },
+          body: JSON.stringify({
+            action: 'add',
+            packageId: 'Mr. Rar/cool_mod',
+            clientId: 'anon_space_tester'
+          })
+        }),
+        env: { SESSION_SECRET: secret }
+      });
+      expect(favRes.status).toBe(200);
+
+      // 2. Upstream 502 returns HTTP 503 instead of 401
+      globalThis.fetch = (async () =>
+        new Response('Bad Gateway', { status: 502 })) as typeof fetch;
+
+      const outageRes = await authMePost({
+        request: new Request('https://luantihub.org/api/auth/me', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://luantihub.org'
+          },
+          body: JSON.stringify({
+            provider: 'github',
+            username: 'a',
+            token: 'ghp_test_token_123456'
+          })
+        }),
+        env: { SESSION_SECRET: secret }
+      });
+      expect(outageRes.status).toBe(503);
+
+      // 3. Signing in via PAT with a second GitHub account switches sessions instead of merging
+      const users = new Map<string, any>([
+        ['usr_a', { id: 'usr_a', username: 'alice_gh', display_name: 'Alice', avatar_url: '', role: 'user' }]
+      ]);
+      const identities: any[] = [
+        {
+          id: 1,
+          user_id: 'usr_a',
+          provider: 'github',
+          provider_user_id: '101',
+          provider_username: 'alice_gh',
+          verified: 1
+        }
+      ];
+      const mockDb = {
+        prepare(sql: string) {
+          return {
+            bind(...params: any[]) {
+              return {
+                async first() {
+                  if (sql.includes('FROM users WHERE id = ?')) {
+                    return users.get(String(params[0])) || null;
+                  }
+                  if (sql.includes('FROM user_identities') && sql.includes('WHERE user_id = ? AND provider = ?')) {
+                    return (
+                      identities.find(i => i.user_id === params[0] && i.provider === params[1]) || null
+                    );
+                  }
+                  if (sql.includes('FROM user_identities') && sql.includes('WHERE provider = ? AND (provider_user_id = ?')) {
+                    return (
+                      identities.find(
+                        i =>
+                          i.provider === params[0] &&
+                          (i.provider_user_id === String(params[1]) ||
+                            i.provider_username.toLowerCase() === String(params[2]).toLowerCase())
+                      ) || null
+                    );
+                  }
+                  if (sql.includes('FROM users WHERE LOWER(username) = LOWER(?)')) {
+                    return (
+                      Array.from(users.values()).find(
+                        u => u.username.toLowerCase() === String(params[0]).toLowerCase()
+                      ) || null
+                    );
+                  }
+                  return null;
+                },
+                async all() {
+                  if (sql.includes('FROM user_identities WHERE user_id = ?')) {
+                    return { results: identities.filter(i => i.user_id === params[0]) };
+                  }
+                  return { results: [] };
+                },
+                async run() {
+                  if (sql.includes('INSERT INTO users')) {
+                    users.set(String(params[0]), {
+                      id: String(params[0]),
+                      username: String(params[1]),
+                      display_name: String(params[2]),
+                      avatar_url: String(params[3]),
+                      role: String(params[4])
+                    });
+                  }
+                  if (sql.includes('INSERT INTO user_identities')) {
+                    identities.push({
+                      id: identities.length + 1,
+                      user_id: String(params[0]),
+                      provider: String(params[1]),
+                      provider_user_id: String(params[2]),
+                      provider_username: String(params[3]),
+                      verified: Number(params[6])
+                    });
+                  }
+                  return { success: true };
+                }
+              };
+            }
+          };
+        }
+      };
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === 'https://api.github.com/user') {
+          return new Response(
+            JSON.stringify({ id: 202, login: 'bob_gh', name: 'Bob', avatar_url: 'https://github.com/bob_gh.png' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }) as typeof fetch;
+
+      const aliceToken = await createSessionToken('usr_a', secret);
+      const switchRes = await authMePost({
+        request: new Request('https://luantihub.org/api/auth/me', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://luantihub.org',
+            Cookie: `lh_session=${encodeURIComponent(aliceToken)}`
+          },
+          body: JSON.stringify({
+            provider: 'github',
+            username: 'bob_gh',
+            token: 'ghp_bob_token_123456'
+          })
+        }),
+        env: { DB: mockDb, SESSION_SECRET: secret }
+      });
+      expect(switchRes.status).toBe(200);
+      const switchJson = await switchRes.json();
+      expect(switchJson.userId).not.toBe('usr_a');
+      const setCookie = switchRes.headers.get('Set-Cookie') || '';
+      const newSessionToken = parseCookies(
+        new Request('https://luantihub.org/', { headers: { Cookie: setCookie } })
+      )['lh_session'];
+      expect(await verifySessionToken(newSessionToken, secret)).toBe(switchJson.userId);
+      expect(identities.find(i => i.provider_username === 'bob_gh')?.user_id).toBe(switchJson.userId);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('excludes synthetic anon_* and ext_* rows from author APIs, sitemap.xml, and exposes real members in admin moderation', async () => {
+    const { onRequestGet: authorApiGet } = await import('../../functions/api/authors/[username]');
+    const { onRequestGet: sitemapGet } = await import('../../functions/sitemap.xml');
+    const { onRequestGet: moderationGet } = await import('../../functions/api/admin/moderation');
+    const { createSessionToken } = await import('../../functions/api/auth/lib/session');
+
+    const secret = 'test-admin-members-secret-123456';
+    const anonRes = await authorApiGet({
+      request: new Request('https://luantihub.org/api/authors/anon_d900e00f85904aee91051279cfc35a3d'),
+      params: { username: 'anon_d900e00f85904aee91051279cfc35a3d' },
+      env: {}
+    });
+    expect(anonRes.status).toBe(404);
+
+    const extRes = await authorApiGet({
+      request: new Request('https://luantihub.org/api/authors/ext_12345'),
+      params: { username: 'ext_12345' },
+      env: {}
+    });
+    expect(extRes.status).toBe(404);
+
+    const dbUsers = [
+      {
+        id: 'usr_admin',
+        username: 'SaKeL',
+        display_name: 'SaKeL',
+        avatar_url: '',
+        role: 'admin',
+        created_at: '2026-01-01T00:00:00Z',
+        raw_identities: 'github:sakel-hub:1'
+      },
+      {
+        id: 'usr_alice',
+        username: 'alice_gh',
+        display_name: 'Alice',
+        avatar_url: 'https://github.com/alice_gh.png',
+        role: 'user',
+        created_at: '2026-12-01T00:00:00Z',
+        raw_identities: 'github:alice_gh:1'
+      },
+      {
+        id: 'anon_guest123456',
+        username: 'anon_guest123456',
+        display_name: 'Guest Explorer',
+        avatar_url: '',
+        role: 'user',
+        created_at: '2026-12-02T00:00:00Z',
+        raw_identities: ''
+      },
+      {
+        id: 'ext_stub_1',
+        username: 'ext_stub_1',
+        display_name: 'External Stub',
+        avatar_url: '',
+        role: 'user',
+        created_at: '2026-12-02T00:00:00Z',
+        raw_identities: ''
+      }
+    ];
+    const realUsers = dbUsers.filter(u => !u.id.startsWith('anon_') && !u.id.startsWith('ext_'));
+    const mockDb = {
+      prepare(sql: string) {
+        const makeExec = (...params: any[]) => ({
+          async first() {
+            if (sql.includes('FROM users WHERE id = ?')) {
+              return dbUsers.find(u => u.id === params[0]) || null;
+            }
+            if (sql.includes('COUNT(*) AS cnt') && sql.includes('FROM users')) {
+              return { cnt: sql.includes('anon_%') ? realUsers.length : dbUsers.length };
+            }
+            if (sql.includes('open_cnt')) {
+              return { open_cnt: 0, closed_cnt: 0 };
+            }
+            if (sql.includes('COUNT(*) AS total')) {
+              return { total: 0 };
+            }
+            return null;
+          },
+          async all() {
+            if (sql.includes('FROM user_identities WHERE user_id = ?')) {
+              return {
+                results:
+                  params[0] === 'usr_admin'
+                    ? [{ provider: 'github', provider_username: 'sakel-hub', verified: 1 }]
+                    : []
+              };
+            }
+            if (sql.includes('SELECT username, display_name FROM users')) {
+              return { results: sql.includes('anon_%') ? realUsers : dbUsers };
+            }
+            if (sql.includes('GROUP_CONCAT(ui.provider')) {
+              return { results: sql.includes('anon_%') ? realUsers : dbUsers };
+            }
+            return { results: [] };
+          },
+          async run() {
+            return { success: true };
+          }
+        });
+        return {
+          ...makeExec(),
+          bind: (...params: any[]) => makeExec(...params)
+        };
+      }
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('[]', { status: 200 })) as typeof fetch;
+    try {
+      const sitemapRes = await sitemapGet({
+        request: new Request('https://luantihub.org/sitemap.xml'),
+        env: { DB: mockDb }
+      });
+      const sitemapXml = await sitemapRes.text();
+      expect(sitemapXml).toContain('/author/Alice');
+      expect(sitemapXml).not.toContain('anon_guest123456');
+      expect(sitemapXml).not.toContain('ext_stub_1');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const adminToken = await createSessionToken('usr_admin', secret);
+    const modRes = await moderationGet({
+      request: new Request('https://luantihub.org/api/admin/moderation?status=open&page=1&limit=10', {
+        headers: { Cookie: `lh_session=${encodeURIComponent(adminToken)}` }
+      }),
+      env: { DB: mockDb, SESSION_SECRET: secret, ADMIN_USERS: 'sakel-hub' }
+    });
+    expect(modRes.status).toBe(200);
+    const modJson = await modRes.json();
+    expect(modJson.registeredMembersCount).toBe(2);
+    expect(modJson.registeredMembers.map((m: any) => m.username)).toEqual(['SaKeL', 'alice_gh']);
+    expect(modJson.registeredMembers[1].identities).toEqual([
+      { provider: 'github', username: 'alice_gh', verified: true }
+    ]);
+  });
+
+  it('isolates favorites across account switches, hydrates ProfileDrawer fields reactively, and expands Direct Sign-In on provider_unavailable', async () => {
+    const settingsService = TestBed.inject(SettingsService);
+    const authService = TestBed.inject(AuthService);
+
+    settingsService.edgeApiAvailable.set(false);
+    settingsService.favorites.set(['alice/mod_one']);
+    settingsService.favoritesOwnerUserId.set('usr_a');
+
+    await settingsService.mergeServerFavorites(['bob/mod_two'], 'usr_b');
+    expect(settingsService.favorites()).toEqual(['bob/mod_two']);
+    expect(settingsService.favoritesOwnerUserId()).toBe('usr_b');
+
+    settingsService.clearAccountFavoritesOnLogout();
+    expect(settingsService.favorites()).toEqual([]);
+    expect(settingsService.favoritesOwnerUserId()).toBe('');
+
+    const drawerFixture = TestBed.createComponent(ProfileDrawerComponent);
+    drawerFixture.detectChanges();
+    expect(drawerFixture.componentInstance.editDisplayName).toBe('');
+
+    (authService as any)._currentUser.set({
+      id: 'usr_hydrated',
+      username: 'new_member',
+      display_name: 'New Member',
+      bio: 'Hello Luanti',
+      role: 'user',
+      is_admin: false,
+      identities: [],
+      packages: []
+    });
+    drawerFixture.detectChanges();
+    expect(drawerFixture.componentInstance.editDisplayName).toBe('New Member');
+    expect(drawerFixture.componentInstance.editBio).toBe('Hello Luanti');
+    drawerFixture.destroy();
+
+    (authService as any)._oauthProviders.set({ contentdb: true, github: true });
+    (authService as any)._authError.set(
+      "We couldn't complete sign-in with ContentDB right now. Please try again in a moment, or use Direct Author / Community Sign-In below."
+    );
+    const authModalFixture = TestBed.createComponent(AuthModalComponent);
+    authModalFixture.detectChanges();
+    expect(authModalFixture.componentInstance.isDirectSignInExpanded()).toBe(true);
+    authModalFixture.destroy();
+  });
+});
