@@ -132,19 +132,28 @@ export async function onRequestGet(context: {
   }
 
   try {
-    let userRow = await context.env.DB.prepare(`
-      SELECT id, username, display_name, avatar_url, bio, created_at
-      FROM users
-      WHERE LOWER(username) = LOWER(?)
-      LIMIT 1
-    `).bind(rawUsername).first();
+    const isSyntheticHandle = lowerUsername.startsWith('anon_') || lowerUsername.startsWith('ext_');
+    let userRow = isSyntheticHandle
+      ? null
+      : await context.env.DB.prepare(`
+          SELECT id, username, display_name, avatar_url, bio, created_at
+          FROM users
+          WHERE LOWER(username) = LOWER(?)
+            AND id NOT LIKE 'anon_%'
+            AND id NOT LIKE 'ext_%'
+            AND LOWER(username) NOT LIKE 'anon_%'
+          LIMIT 1
+        `).bind(rawUsername).first();
 
-    if (!userRow) {
+    if (!userRow && !isSyntheticHandle) {
       const identityMatch = await context.env.DB.prepare(`
         SELECT u.id, u.username, u.display_name, u.avatar_url, u.bio, u.created_at
         FROM user_identities ui
         JOIN users u ON u.id = ui.user_id
         WHERE LOWER(ui.provider_username) = LOWER(?)
+          AND u.id NOT LIKE 'anon_%'
+          AND u.id NOT LIKE 'ext_%'
+          AND LOWER(u.username) NOT LIKE 'anon_%'
         ORDER BY ui.verified DESC, u.created_at ASC
         LIMIT 1
       `).bind(rawUsername).first();
@@ -153,11 +162,14 @@ export async function onRequestGet(context: {
       }
     }
 
-    if (!userRow) {
+    if (!userRow && !isSyntheticHandle) {
       const displayMatch = await context.env.DB.prepare(`
         SELECT id, username, display_name, avatar_url, bio, created_at
         FROM users
         WHERE LOWER(TRIM(display_name)) = LOWER(?)
+          AND id NOT LIKE 'anon_%'
+          AND id NOT LIKE 'ext_%'
+          AND LOWER(username) NOT LIKE 'anon_%'
         ORDER BY created_at ASC
         LIMIT 1
       `).bind(rawUsername).first();

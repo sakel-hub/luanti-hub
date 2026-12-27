@@ -18,6 +18,14 @@ export function resolveOAuthRedirectUri(
   const fallback = `${requestOrigin}/api/auth/${provider}/callback`;
   const cleaned = cleanEnvValue(envValue);
   if (!cleaned) return fallback;
+  const isLocalDevOrigin = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(requestOrigin);
+  if (
+    isLocalDevOrigin &&
+    !cleaned.includes('localhost') &&
+    !cleaned.includes('127.0.0.1')
+  ) {
+    return fallback;
+  }
   if (
     cleaned.includes('luanti-hub.pages.dev') &&
     !requestOrigin.includes('luanti-hub.pages.dev') &&
@@ -600,7 +608,7 @@ export function sanitizeRelativeReturnPath(rawPath?: string | null): string | un
 export async function createOAuthStateToken(
   provider: string,
   secret?: string,
-  options?: { origin?: string; returnTo?: string }
+  options?: { origin?: string; returnTo?: string; pkce?: boolean }
 ): Promise<string> {
   const trustedOrigin =
     options?.origin && isTrustedLuantiHubOrigin(options.origin)
@@ -612,6 +620,7 @@ export async function createOAuthStateToken(
     n: crypto.randomUUID().slice(0, 8),
     ...(trustedOrigin ? { o: trustedOrigin } : {}),
     ...(safeReturnTo && safeReturnTo !== '/' ? { r: safeReturnTo } : {}),
+    ...(options?.pkce ? { k: 1 } : {}),
     exp: Date.now() + 15 * 60 * 1000 // 15 minutes
   });
   const enc = new TextEncoder();
@@ -622,11 +631,27 @@ export async function createOAuthStateToken(
   return `${b64Payload}.${b64Sig}`;
 }
 
+export async function deriveOAuthPkceVerifier(
+  stateToken: string,
+  secret?: string
+): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await getKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`pkce:${stateToken}`));
+  return toBase64Url(String.fromCharCode(...new Uint8Array(sig)));
+}
+
+export async function computeOAuthPkceChallenge(codeVerifier: string): Promise<string> {
+  const enc = new TextEncoder();
+  const hash = await crypto.subtle.digest('SHA-256', enc.encode(codeVerifier));
+  return toBase64Url(String.fromCharCode(...new Uint8Array(hash)));
+}
+
 export async function parseOAuthStateToken(
   token: string | undefined | null,
   expectedProvider: string,
   secret?: string
-): Promise<{ valid: boolean; origin?: string; returnTo?: string }> {
+): Promise<{ valid: boolean; origin?: string; returnTo?: string; pkce?: boolean }> {
   try {
     if (!token) return { valid: false };
     const [b64Payload, b64Sig] = token.split('.');
@@ -648,7 +673,8 @@ export async function parseOAuthStateToken(
     return {
       valid: true,
       origin: data.o && isTrustedLuantiHubOrigin(data.o) ? new URL(data.o).origin : undefined,
-      returnTo: typeof data.r === 'string' ? sanitizeRelativeReturnPath(data.r) : undefined
+      returnTo: typeof data.r === 'string' ? sanitizeRelativeReturnPath(data.r) : undefined,
+      pkce: data.k === 1
     };
   } catch {
     return { valid: false };
@@ -675,6 +701,34 @@ function extractTokenExp(token: string): number {
   }
 }
 
+function safeDecodeCookieValue(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function getCookieValues(request: Request, name: string): string[] {
+  const cookieHeader = request.headers.get('Cookie') || '';
+  const values: string[] = [];
+  for (const cookie of cookieHeader.split(';')) {
+    const idx = cookie.indexOf('=');
+    if (idx > 0) {
+      const k = cookie.slice(0, idx).trim();
+      const v = cookie.slice(idx + 1).trim();
+      if (k === name && v) {
+        values.push(safeDecodeCookieValue(v));
+      }
+    }
+  }
+  return values;
+}
+
+export function hasMatchingOAuthStateCookie(request: Request, expectedState: string): boolean {
+  return Boolean(expectedState) && getCookieValues(request, 'lh_oauth_state').includes(expectedState);
+}
+
 export function parseCookies(request: Request): Record<string, string> {
   const cookieHeader = request.headers.get('Cookie') || '';
   const cookies: Record<string, string> = {};
@@ -684,7 +738,7 @@ export function parseCookies(request: Request): Record<string, string> {
       const k = cookie.slice(0, idx).trim();
       const v = cookie.slice(idx + 1).trim();
       if (k && v) {
-        const decoded = decodeURIComponent(v);
+        const decoded = safeDecodeCookieValue(v);
         if (k === 'lh_session' && cookies[k]) {
           // If both a legacy host-only and a shared .luantihub.org cookie exist, prefer the newest token
           if (extractTokenExp(decoded) >= extractTokenExp(cookies[k])) {
@@ -1268,11 +1322,13 @@ export function hasExcessiveTokenScopes(headers?: Headers | null, provider?: str
   for (const scope of scopes) {
     const isReadColonScope = /^read:[a-z0-9_-]+$/.test(scope);
     const isGitHubEmailRead = p === 'github' && scope === 'user:email';
+    const isForgejoPublicOnly =
+      (p === 'codeberg' || p === 'mesehub') && scope === 'public-only';
     const isGitLabSafeRead =
       p === 'gitlab' &&
       (scope === 'read_user' || scope === 'read_repository' || scope === 'read_registry');
 
-    if (!isReadColonScope && !isGitHubEmailRead && !isGitLabSafeRead) {
+    if (!isReadColonScope && !isGitHubEmailRead && !isForgejoPublicOnly && !isGitLabSafeRead) {
       return true;
     }
   }

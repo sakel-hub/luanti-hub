@@ -3,10 +3,13 @@ import {
   verifySessionToken,
   SessionTokenClaims,
   parseOAuthStateToken,
+  deriveOAuthPkceVerifier,
   sanitizeRelativeReturnPath,
   buildSessionCookie,
   buildClearOAuthStateCookies,
   parseCookies,
+  getCookieValues,
+  hasMatchingOAuthStateCookie,
   checkIsAdmin,
   resolveUniqueCandidateUsername,
   mergeSecondaryUserIntoPrimary,
@@ -341,19 +344,40 @@ export async function onRequestGet(context: {
     let cancelOrigin = returnOrigin;
     let cancelReturnTo = returnTo;
     // ContentDB redirects to `/callback` with zero query params when the user cancels;
-    // recover `returnOrigin` and `returnTo` from the signed `lh_oauth_state` cookie if valid.
-    if (!stateMeta.valid && cookies['lh_oauth_state']) {
-      const cookieStateMeta = await parseOAuthStateToken(cookies['lh_oauth_state'], provider, sessionSecret);
-      if (cookieStateMeta.valid) {
-        cancelOrigin = cookieStateMeta.origin || cancelOrigin;
-        cancelReturnTo = cookieStateMeta.returnTo;
+    // recover `returnOrigin` and `returnTo` from any valid signed `lh_oauth_state` cookie.
+    if (!stateMeta.valid) {
+      for (const cookieState of getCookieValues(context.request, 'lh_oauth_state')) {
+        const cookieStateMeta = await parseOAuthStateToken(cookieState, provider, sessionSecret);
+        if (cookieStateMeta.valid) {
+          cancelOrigin = cookieStateMeta.origin || cancelOrigin;
+          cancelReturnTo = cookieStateMeta.returnTo;
+          break;
+        }
       }
     }
-    return buildErrorRedirectResponse(cancelOrigin, url, 'auth_cancelled', provider, cancelReturnTo);
+    const oauthError = (url.searchParams.get('error') || '').trim();
+    const oauthErrorDesc = (url.searchParams.get('error_description') || '').trim();
+    if (
+      (provider === 'codeberg' || provider === 'mesehub') &&
+      /grant exists with different scope/i.test(oauthErrorDesc) &&
+      url.searchParams.get('legacy_scope') !== '1'
+    ) {
+      const legacyRetryUrl = `${url.origin}/api/auth/${encodeURIComponent(provider)}/login?legacy_scope=1${
+        cancelReturnTo ? `&return_to=${encodeURIComponent(cancelReturnTo)}` : ''
+      }`;
+      return Response.redirect(legacyRetryUrl, 302);
+    }
+    if (!oauthError || /^(access_denied|user_cancelled_authorize|consent_required)$/i.test(oauthError)) {
+      return buildErrorRedirectResponse(cancelOrigin, url, 'auth_cancelled', provider, cancelReturnTo);
+    }
+    console.error('[OAuth Authorize Error]:', provider, oauthError, oauthErrorDesc);
+    const authorizeErrorCode = /^temporarily_unavailable$/i.test(oauthError)
+      ? 'provider_busy'
+      : 'provider_unavailable';
+    return buildErrorRedirectResponse(cancelOrigin, url, authorizeErrorCode, provider, cancelReturnTo);
   }
 
-  const expectedState = cookies['lh_oauth_state'];
-  const isCookieStateValid = Boolean(stateParam && expectedState && stateParam === expectedState);
+  const isCookieStateValid = Boolean(stateParam && hasMatchingOAuthStateCookie(context.request, stateParam));
   const isHmacStateValid = stateMeta.valid;
 
   if (!isHmacStateValid) {
@@ -363,7 +387,11 @@ export async function onRequestGet(context: {
   const existingSessionUserId = cookies['lh_session']
     ? await verifySessionToken(cookies['lh_session'], sessionSecret)
     : null;
-  const stateBinding = expectedState || stateParam || '';
+  const stateBinding = stateParam || cookies['lh_oauth_state'] || '';
+  const pkceVerifier =
+    stateMeta.pkce && sessionSecret && stateParam
+      ? await deriveOAuthPkceVerifier(stateParam, sessionSecret)
+      : '';
 
   // Fast-path: If this exact authorization code + state already completed moments ago (in-memory or Cloudflare Edge Cache).
   // When `lh_oauth_state` was already cleared by the initial callback response, only accept the replay if the browser
@@ -409,7 +437,8 @@ export async function onRequestGet(context: {
           client_secret: cleanEnvValue(context.env.CODEBERG_CLIENT_SECRET),
           code,
           grant_type: 'authorization_code',
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceVerifier ? { code_verifier: pkceVerifier } : {})
         },
         'Codeberg',
         true,
@@ -442,7 +471,8 @@ export async function onRequestGet(context: {
           client_secret: cleanEnvValue(context.env.MESEHUB_CLIENT_SECRET),
           code,
           grant_type: 'authorization_code',
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceVerifier ? { code_verifier: pkceVerifier } : {})
         },
         'Mesehub',
         true,
@@ -475,7 +505,8 @@ export async function onRequestGet(context: {
           client_secret: cleanEnvValue(context.env.GITLAB_CLIENT_SECRET),
           code,
           grant_type: 'authorization_code',
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceVerifier ? { code_verifier: pkceVerifier } : {})
         },
         'GitLab',
         false,
@@ -507,7 +538,8 @@ export async function onRequestGet(context: {
           client_id: cleanEnvValue(context.env.GITHUB_CLIENT_ID),
           client_secret: cleanEnvValue(context.env.GITHUB_CLIENT_SECRET),
           code,
-          redirect_uri: redirectUri
+          redirect_uri: redirectUri,
+          ...(pkceVerifier ? { code_verifier: pkceVerifier } : {})
         },
         'GitHub',
         true,

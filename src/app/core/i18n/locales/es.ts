@@ -518,7 +518,10 @@ export const es: TranslationDictionary = {
     pkgSyncFailedBadge: 'Repositorio Git inaccesible (404) — ver Mis Reportes',
     syncGitSuccessToast: '¡Tus repositorios Git han sido verificados y vinculados!',
     editTagsTooltip: 'Editar etiquetas',
-    delistPackageTooltip: 'Retirar o eliminar paquete'
+    delistPackageTooltip: 'Retirar o eliminar paquete',
+    filterMembers: 'Miembros',
+    registeredMembersTitle: 'Miembros registrados de la comunidad',
+    noMembers: 'Aún no se encontraron miembros registrados.'
   },
   setup: {
     title: 'Usa LuantiHub Dentro del Juego',

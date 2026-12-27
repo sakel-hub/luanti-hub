@@ -17,6 +17,7 @@ export class SettingsService {
   readonly hideWipDeprecated = signal<boolean>(false);
   readonly hideContentWarnings = signal<boolean>(false);
   readonly favorites = signal<string[]>([]);
+  readonly favoritesOwnerUserId = signal<string | null>(null);
   readonly favoriteSet = computed<Set<string>>(
     () => new Set(this.favorites().map(id => id.toLowerCase()))
   );
@@ -49,6 +50,7 @@ export class SettingsService {
     this.persistKeyEffect('lh_hide_wip_deprecated', () => String(this.hideWipDeprecated()));
     this.persistKeyEffect('lh_hide_content_warnings', () => String(this.hideContentWarnings()));
     this.persistKeyEffect('lh_favorites', () => JSON.stringify(this.favorites()));
+    this.persistKeyEffect('lh_favorites_owner_uid', () => this.favoritesOwnerUserId() || '');
     this.persistKeyEffect('lh_downloaded_packages', () => JSON.stringify(this.downloadedPackages()));
     this.persistKeyEffect('lh_recently_viewed_v1', () => JSON.stringify(this.recentlyViewedPackages()));
     this.persistKeyEffect('lh_notification_prefs', () =>
@@ -107,6 +109,11 @@ export class SettingsService {
       const savedHideWarnings = localStorage.getItem('lh_hide_content_warnings');
       if (savedHideWarnings === 'true' || savedHideWarnings === 'false') {
         this.hideContentWarnings.set(savedHideWarnings === 'true');
+      }
+
+      const savedOwnerUid = localStorage.getItem('lh_favorites_owner_uid');
+      if (savedOwnerUid) {
+        this.favoritesOwnerUserId.set(savedOwnerUid);
       }
 
       const savedFavs = localStorage.getItem('lh_favorites');
@@ -286,14 +293,19 @@ export class SettingsService {
     return out;
   }
 
-  async mergeServerFavorites(serverFavs?: string[]): Promise<void> {
-    const localFavs = this.favorites();
+  async mergeServerFavorites(serverFavs?: string[], userId?: string): Promise<void> {
+    const prevOwner = this.favoritesOwnerUserId();
+    const switchedAuthenticatedUser = Boolean(userId && prevOwner && prevOwner !== userId);
+    const localFavs = switchedAuthenticatedUser ? [] : this.favorites();
     const validServerFavs = (serverFavs || []).filter(id => typeof id === 'string' && id.includes('/'));
     const serverLowerSet = new Set(validServerFavs.map(id => id.toLowerCase()));
     const hasUnsyncedLocal = localFavs.some(id => !serverLowerSet.has(id.toLowerCase()));
 
     const combined = this.reconcileWithPendingLocalFavoriteOps([...localFavs, ...validServerFavs]);
     this.favorites.set(combined);
+    if (userId) {
+      this.favoritesOwnerUserId.set(userId);
+    }
 
     // Only call POST /api/auth/favorites when the browser actually has unsynced local favorites not yet on the server
     if (hasUnsyncedLocal && combined.length > 0 && this.edgeApiAvailable()) {

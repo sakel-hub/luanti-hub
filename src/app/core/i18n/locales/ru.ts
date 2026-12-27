@@ -518,7 +518,10 @@ export const ru: TranslationDictionary = {
     pkgSyncFailedBadge: 'Git-репозиторий недоступен (404) — см. Мои жалобы',
     syncGitSuccessToast: 'Ваши Git-репозитории проверены и привязаны!',
     editTagsTooltip: 'Редактировать теги',
-    delistPackageTooltip: 'Снять с публикации или удалить пакет'
+    delistPackageTooltip: 'Снять с публикации или удалить пакет',
+    filterMembers: 'Участники',
+    registeredMembersTitle: 'Зарегистрированные участники сообщества',
+    noMembers: 'Зарегистрированные участники пока не найдены.'
   },
   setup: {
     title: 'Использование LuantiHub в Игре',

@@ -90,7 +90,7 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
       });
     }
 
-    const VALID_PKG_ID_RE = /^[a-zA-Z0-9_.-]{1,64}\/[a-zA-Z0-9_.-]{1,100}$/;
+    const VALID_PKG_ID_RE = /^[a-zA-Z0-9_.-](?:[a-zA-Z0-9_. -]{0,62}[a-zA-Z0-9_.-])?\/[a-zA-Z0-9_.-]{1,100}$/;
     const ensureGuestParentRow = async () => {
       if (identity.isGuest) {
         await context.env.DB.prepare(

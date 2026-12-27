@@ -4,7 +4,8 @@ import {
   parseCookies,
   checkIsAdmin,
   verifyStrictPackageAuthorOwnership,
-  verifySameOriginMutation
+  verifySameOriginMutation,
+  sanitizeStoredAvatarUrl
 } from '../auth/lib/session';
 import {
   ensureModerationColumns,
@@ -344,10 +345,76 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
       ORDER BY updated_at DESC
     `).all();
 
+    let registeredMembersCount = 0;
+    let registeredMembers: Array<{
+      id: string;
+      username: string;
+      display_name: string;
+      avatar_url: string;
+      role: string;
+      created_at?: string;
+      providers: string[];
+    }> = [];
+    try {
+      const membersCountRow = await env.DB.prepare(`
+        SELECT COUNT(*) AS cnt
+        FROM users u
+        WHERE u.id NOT LIKE 'ext_%'
+          AND u.id NOT LIKE 'anon_%'
+          AND LOWER(u.username) NOT LIKE 'anon_%'
+      `).first();
+      registeredMembersCount = Number(membersCountRow?.cnt || 0);
+
+      const membersRes = await env.DB.prepare(`
+        SELECT
+          u.id,
+          u.username,
+          u.display_name,
+          u.avatar_url,
+          u.role,
+          u.created_at,
+          GROUP_CONCAT(CASE WHEN ui.verified = 1 THEN LOWER(ui.provider) END) AS verified_providers
+        FROM users u
+        LEFT JOIN user_identities ui ON ui.user_id = u.id
+        WHERE u.id NOT LIKE 'ext_%'
+          AND u.id NOT LIKE 'anon_%'
+          AND LOWER(u.username) NOT LIKE 'anon_%'
+        GROUP BY u.id
+        ORDER BY u.created_at DESC
+        LIMIT 50
+      `).all();
+      registeredMembers = (membersRes?.results || []).map((row: any) => {
+        const providers = Array.from(
+          new Set<string>(
+            String(row?.verified_providers || '')
+              .split(',')
+              .map(p => p.trim().toLowerCase())
+              .filter(Boolean)
+          )
+        );
+        const username = String(row?.username || '').trim();
+        return {
+          id: String(row?.id || ''),
+          username,
+          display_name: String(row?.display_name || username).trim() || username,
+          avatar_url:
+            sanitizeStoredAvatarUrl(row?.avatar_url) ||
+            (providers.includes('github') && username ? `https://github.com/${username}.png` : ''),
+          role: String(row?.role || 'user'),
+          created_at: row?.created_at || undefined,
+          providers
+        };
+      });
+    } catch {
+      // Optional member directory query; keep moderation queue working if minimal test DB stubs omit columns
+    }
+
     return Response.json({
       reports: reportsRes.results || [],
       moderatedPackages: moderatedRes.results || [],
       delistedPackages: moderatedRes.results || [],
+      registeredMembers,
+      registeredMembersCount,
       openCount,
       closedCount,
       total,

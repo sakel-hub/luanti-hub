@@ -138,6 +138,7 @@ export class ProfileDrawerComponent implements OnInit {
   readonly myReportsManualOpen = signal<boolean | null>(null);
   readonly confirmingPackageId = signal<string | null>(null);
   readonly managingPackageId = signal<string | null>(null);
+  private hydratedProfileUserId: string | null = null;
   private readonly autoSyncedUserKeysInSession = new Set<string>();
 
   readonly myReportsCount = computed<number>(() => {
@@ -173,6 +174,15 @@ export class ProfileDrawerComponent implements OnInit {
 
   constructor() {
     effect(() => {
+      const current = this.authService.currentUser();
+      if (current && current.id !== this.hydratedProfileUserId) {
+        this.hydratedProfileUserId = current.id;
+        this.editDisplayName = current.display_name || current.username;
+        this.editBio = current.bio || '';
+      } else if (!current) {
+        this.hydratedProfileUserId = null;
+      }
+
       const requestedTab = this.authService.requestedDrawerTab();
       if (requestedTab) {
         this.authService.consumeRequestedDrawerTab();
@@ -748,6 +758,12 @@ export class ProfileDrawerComponent implements OnInit {
     if (!user) return;
     this.authService.closeProfileDrawer(false);
     this.packageService.openAuthorDrawer(user.username, true, null);
+  }
+
+  onOpenMemberProfile(username: string): void {
+    if (!username) return;
+    this.authService.closeProfileDrawer(false);
+    this.packageService.openAuthorDrawer(username, true, null);
   }
 
   canOpenAnalyticsDashboard(): boolean {

@@ -358,18 +358,22 @@ export class AuthModalComponent implements OnDestroy {
 
   readonly localError = signal<string | null>(null);
   readonly isDirectSignInExpanded = signal<boolean>(
-    this.authService.authError() === 'oauth_not_configured' || this.authService.expandDirectSignInOnOpen()
+    this.shouldAutoExpandForAuthError(this.authService.authError()) || this.authService.expandDirectSignInOnOpen()
   );
 
   constructor() {
     effect(() => {
-      if (this.authService.expandDirectSignInOnOpen() || this.authService.authError() === 'oauth_not_configured') {
+      if (this.authService.expandDirectSignInOnOpen() || this.shouldAutoExpandForAuthError(this.authService.authError())) {
         this.isDirectSignInExpanded.set(true);
         setTimeout(() => {
           this.handleInputEl()?.nativeElement?.focus({ preventScroll: true });
         }, 0);
       }
     });
+  }
+
+  private shouldAutoExpandForAuthError(err: string | null): boolean {
+    return Boolean(err && (err === 'oauth_not_configured' || err.includes('Direct Author / Community Sign-In')));
   }
 
   ngOnDestroy(): void {

@@ -234,7 +234,7 @@ export async function onRequestGet(context: {
       if (context.env?.DB && typeof context.env.DB.prepare === 'function') {
         try {
           const userStmt = context.env.DB.prepare(
-            `SELECT id, username, display_name, avatar_url, bio FROM users WHERE LOWER(username) IN (?, ?, ?) OR LOWER(TRIM(display_name)) = ? LIMIT 1`
+            `SELECT id, username, display_name, avatar_url, bio FROM users WHERE (LOWER(username) IN (?, ?, ?) OR LOWER(TRIM(display_name)) = ?) AND id NOT LIKE 'anon_%' AND id NOT LIKE 'ext_%' AND LOWER(username) NOT LIKE 'anon_%' LIMIT 1`
           ).bind(
             handleCandidates[0] || '',
             handleCandidates[1] || handleCandidates[0] || '',

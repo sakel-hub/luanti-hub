@@ -136,14 +136,13 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
 
     try {
       const userRows = await context.env.DB.prepare(
-        `SELECT username, display_name FROM users LIMIT 100`
+        `SELECT username, display_name FROM users WHERE id NOT LIKE 'anon_%' AND id NOT LIKE 'ext_%' AND LOWER(username) NOT LIKE 'anon_%' LIMIT 100`
       ).all();
       for (const u of userRows.results || []) {
-        if (u.username) {
-          const resolved = resolveCanonicalAuthorDisplay(u.username, u.display_name);
-          if (resolved.canonicalSlug && resolved.canonicalSlug.toLowerCase() !== 'sakel') {
-            authorUrls.add(`${origin}/author/${encodeURIComponent(resolved.canonicalSlug)}`);
-          }
+        if (!u.username || String(u.username).toLowerCase().startsWith('anon_')) continue;
+        const resolved = resolveCanonicalAuthorDisplay(u.username, u.display_name);
+        if (resolved.canonicalSlug && resolved.canonicalSlug.toLowerCase() !== 'sakel') {
+          authorUrls.add(`${origin}/author/${encodeURIComponent(resolved.canonicalSlug)}`);
         }
       }
     } catch {

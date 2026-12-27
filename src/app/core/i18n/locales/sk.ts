@@ -518,7 +518,10 @@ export const sk: TranslationDictionary = {
     pkgSyncFailedBadge: 'Git repozitár nedostupný (404) — pozri Moje hlásenia',
     syncGitSuccessToast: 'Vaše Git repozitáre boli overené a prepojené!',
     editTagsTooltip: 'Upraviť značky',
-    delistPackageTooltip: 'Vyradenie alebo odstránenie balíčka'
+    delistPackageTooltip: 'Vyradenie alebo odstránenie balíčka',
+    filterMembers: 'Členovia',
+    registeredMembersTitle: 'Registrovaní členovia komunity',
+    noMembers: 'Zatiaľ neboli nájdení žiadni registrovaní členovia.'
   },
   setup: {
     title: 'Používajte LuantiHub Priamo v Hre',

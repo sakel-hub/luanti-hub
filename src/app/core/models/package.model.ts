@@ -294,6 +294,16 @@ export interface UserIdentity {
   verified?: boolean;
 }
 
+export interface RegisteredMemberSummary {
+  id: string;
+  username: string;
+  display_name?: string;
+  avatar_url?: string;
+  role?: string;
+  created_at?: string;
+  providers: string[];
+}
+
 export interface AuthorGitSyncSummary {
   totalContentDbPackages: number;
   alreadySyncedCount: number;

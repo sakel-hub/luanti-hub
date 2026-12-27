@@ -7,11 +7,12 @@ import {
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { LucideRefreshCw, LucideShieldAlert } from '@lucide/angular';
+import { LucideRefreshCw, LucideShieldAlert, LucideUser } from '@lucide/angular';
 import { AuthService } from '../../../core/services/auth.service';
 import { PackageService } from '../../../core/services/package.service';
 import { LuantiPackage, ModerationReport } from '../../../core/models/package.model';
 import { TranslatePipe } from '../../../core/i18n/translate.pipe';
+import { ImgFallbackDirective } from '../../../shared/directives/img-fallback.directive';
 import { DrawerPaginationComponent } from '../../../shared/components/drawer-pagination.component';
 
 @Component({
@@ -21,9 +22,11 @@ import { DrawerPaginationComponent } from '../../../shared/components/drawer-pag
     DatePipe,
     FormsModule,
     TranslatePipe,
+    ImgFallbackDirective,
     DrawerPaginationComponent,
     LucideShieldAlert,
-    LucideRefreshCw
+    LucideRefreshCw,
+    LucideUser
   ],
   template: `
     <div class="space-y-4 flex-1 text-xs luanti-tab-enter">
@@ -57,9 +60,19 @@ import { DrawerPaginationComponent } from '../../../shared/components/drawer-pag
               <span>{{ 'profile.filterDelisted' | translate }}</span>
               <span class="glass-badge glass-badge-amber font-mono px-1.5 py-0">{{ authService.delistedPackages().length }}</span>
             </button>
+
+            <button
+              type="button"
+              data-testid="moderation-filter-members"
+              (click)="onFilterModerationStatus('members')"
+              [class]="authService.moderationStatusFilter() === 'members' ? 'glass-btn-sky font-black' : 'glass-btn text-slate-300'"
+              class="px-3 py-1.5 rounded-xl text-[11px] flex items-center gap-1.5 transition cursor-pointer">
+              <span>{{ 'profile.filterMembers' | translate }}</span>
+              <span class="glass-badge glass-badge-sky font-mono px-1.5 py-0">{{ authService.registeredMembersCount() }}</span>
+            </button>
           </div>
 
-          @if (authService.moderationStatusFilter() !== 'delisted') {
+          @if (authService.moderationStatusFilter() !== 'delisted' && authService.moderationStatusFilter() !== 'members') {
             <div class="flex items-center gap-2">
               <select
                 [ngModel]="authService.moderationReasonFilter()"
@@ -124,6 +137,58 @@ import { DrawerPaginationComponent } from '../../../shared/components/drawer-pag
                 </button>
               </div>
             }
+          }
+        </div>
+      } @else if (authService.moderationStatusFilter() === 'members') {
+        <!-- View C: Registered Community Members Directory -->
+        <div class="space-y-2.5" data-testid="moderation-members-view">
+          <h4 class="text-[11px] font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+            <svg lucideUser class="w-4 h-4 text-sky-400"></svg>
+            <span>{{ 'profile.registeredMembersTitle' | translate }} ({{ authService.registeredMembersCount() }})</span>
+          </h4>
+          @if (authService.registeredMembers().length === 0) {
+            <div class="p-6 rounded-2xl glass-panel text-center text-slate-400">
+              {{ 'profile.noMembers' | translate }}
+            </div>
+          } @else {
+            <div class="space-y-2">
+              @for (member of authService.registeredMembers(); track member.id) {
+                <button
+                  type="button"
+                  (click)="openAuthor.emit(member.username)"
+                  class="w-full p-3 rounded-2xl glass-panel hover:border-sky-400/40 flex items-center justify-between gap-3 text-left transition cursor-pointer">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <img
+                      [src]="member.avatar_url || 'logo.svg'"
+                      appImgFallback
+                      [alt]="member.username"
+                      loading="lazy"
+                      decoding="async"
+                      class="w-9 h-9 rounded-xl object-cover bg-slate-900 border border-white/10 flex-shrink-0"
+                    />
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="font-bold text-white truncate">{{ member.display_name || member.username }}</span>
+                        @if (member.role === 'admin') {
+                          <span class="glass-badge glass-badge-rose font-black uppercase text-[9px] px-1.5 py-0">Admin</span>
+                        }
+                      </div>
+                      <span class="text-[10px] text-sky-400 font-mono block truncate">&#64;{{ member.username }}</span>
+                      <div class="flex items-center gap-1 mt-1 flex-wrap">
+                        @for (prov of member.providers; track prov) {
+                          <span class="glass-badge glass-badge-emerald font-semibold capitalize text-[9px] px-1.5 py-0">{{ prov }}</span>
+                        }
+                      </div>
+                    </div>
+                  </div>
+                  @if (member.created_at) {
+                    <span class="text-[10px] text-slate-400 font-mono flex-shrink-0">
+                      {{ member.created_at | date:'short' }}
+                    </span>
+                  }
+                </button>
+              }
+            </div>
           }
         </div>
       } @else {
@@ -274,11 +339,12 @@ export class ProfileModerationTabComponent {
   readonly openPackage = output<LuantiPackage>();
   readonly openPackageById = output<string>();
   readonly restorePackage = output<LuantiPackage>();
+  readonly openAuthor = output<string>();
 
   private readonly noteInputs = signal<Record<string, string>>({});
   private readonly actingReportIds = signal<Record<string, boolean>>({});
 
-  protected onFilterModerationStatus(status: 'open' | 'closed' | 'delisted'): void {
+  protected onFilterModerationStatus(status: 'open' | 'closed' | 'delisted' | 'members'): void {
     if (!this.authService.isAdmin()) return;
     this.authService.fetchModerationQueue(true, 1, status, this.authService.moderationReasonFilter());
   }

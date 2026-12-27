@@ -2484,6 +2484,8 @@ export async function onRequestGet(context: {
         FROM users u
         LEFT JOIN user_identities ui ON ui.user_id = u.id
         WHERE u.id NOT LIKE 'ext_%'
+          AND u.id NOT LIKE 'anon_%'
+          AND LOWER(u.username) NOT LIKE 'anon_%'
       `).all()
         .then((res: any) => {
           const byUserId = new Map<string, string>();

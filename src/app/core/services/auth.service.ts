@@ -1,6 +1,6 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { AuthUser, GitProvider, ModerationReport, LuantiPackage } from '../models/package.model';
+import { AuthUser, GitProvider, ModerationReport, LuantiPackage, RegisteredMemberSummary } from '../models/package.model';
 import { SettingsService } from './settings.service';
 import { PwaService } from './pwa.service';
 
@@ -163,9 +163,11 @@ export class AuthService {
   private readonly _moderationPageSize = signal<number>(10);
   private readonly _moderationTotal = signal<number>(0);
   private readonly _moderationTotalPages = signal<number>(1);
-  private readonly _moderationStatusFilter = signal<'open' | 'closed' | 'delisted'>('open');
+  private readonly _moderationStatusFilter = signal<'open' | 'closed' | 'delisted' | 'members'>('open');
   private readonly _moderationReasonFilter = signal<string>('all');
   private readonly _closedReportsCount = signal<number>(0);
+  private readonly _registeredMembers = signal<RegisteredMemberSummary[]>([]);
+  private readonly _registeredMembersCount = signal<number>(0);
   private readonly _requestedDrawerTab = signal<ProfileDrawerTab | null>(null);
   private readonly _activeProfileTab = signal<ProfileDrawerTab>('packages');
   private readonly _expandDirectSignInOnOpen = signal<boolean>(false);
@@ -209,6 +211,8 @@ export class AuthService {
   readonly moderationStatusFilter = this._moderationStatusFilter.asReadonly();
   readonly moderationReasonFilter = this._moderationReasonFilter.asReadonly();
   readonly closedReportsCount = this._closedReportsCount.asReadonly();
+  readonly registeredMembers = this._registeredMembers.asReadonly();
+  readonly registeredMembersCount = this._registeredMembersCount.asReadonly();
   readonly requestedDrawerTab = this._requestedDrawerTab.asReadonly();
   readonly activeProfileTab = this._activeProfileTab.asReadonly();
 
@@ -675,7 +679,7 @@ export class AuthService {
             this._currentUser.set(data.user);
             this.settingsService.isAuthenticatedSession.set(true);
             this.settingsService.mergeServerDownloads(data.user.downloads);
-            await this.settingsService.mergeServerFavorites(data.user.favorites);
+            await this.settingsService.mergeServerFavorites(data.user.favorites, data.user.id);
             this.processNotificationDigest(data.user);
             if (this.isAdmin() && !data.transientDbFallback) {
               this.fetchModerationQueue();
@@ -1086,6 +1090,8 @@ export class AuthService {
     try {
       const res = await fetch('/api/auth/me', {
         method: 'PUT',
+        cache: 'no-store',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
@@ -1134,7 +1140,9 @@ export class AuthService {
       const cleanUsername = (username || '').trim();
       const query = `provider=${encodeURIComponent(provider)}${cleanUsername ? `&username=${encodeURIComponent(cleanUsername)}` : ''}`;
       const res = await fetch(`/api/auth/me?${query}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        cache: 'no-store',
+        credentials: 'same-origin'
       });
       if (res.ok) {
         this.clearAuthCache();
@@ -1210,7 +1218,11 @@ export class AuthService {
 
   async logout(): Promise<void> {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
     } catch {
       // Ignore network error on logout
     } finally {
@@ -1220,6 +1232,14 @@ export class AuthService {
       }
       this.settingsService.clearPendingFavoriteOps();
       this.settingsService.isAuthenticatedSession.set(false);
+      this._myReports.set([]);
+      this._myReportsTotal.set(0);
+      this._moderationReports.set([]);
+      this._moderationTotal.set(0);
+      this._delistedPackages.set([]);
+      this._registeredMembers.set([]);
+      this._registeredMembersCount.set(0);
+      this.clearPackageSyncStatuses();
       this._currentUser.set(null);
       this.closeProfileDrawer();
     }
@@ -1228,7 +1248,7 @@ export class AuthService {
   async fetchModerationQueue(
     force = false,
     page?: number,
-    status?: 'open' | 'closed' | 'delisted',
+    status?: 'open' | 'closed' | 'delisted' | 'members',
     reason?: string
   ): Promise<void> {
     if (!this.isAdmin()) return;
@@ -1247,7 +1267,7 @@ export class AuthService {
       return;
     }
     try {
-      const apiStatus = targetStatus === 'delisted' ? 'open' : targetStatus;
+      const apiStatus = targetStatus === 'delisted' || targetStatus === 'members' ? 'open' : targetStatus;
       const params = new URLSearchParams({
         status: apiStatus,
         reason: targetReason,
@@ -1264,6 +1284,14 @@ export class AuthService {
         }
         if (Array.isArray(data.delistedPackages)) {
           this._delistedPackages.set(data.delistedPackages);
+        }
+        if (Array.isArray(data.registeredMembers)) {
+          this._registeredMembers.set(data.registeredMembers);
+        }
+        if (typeof data.registeredMembersCount === 'number') {
+          this._registeredMembersCount.set(data.registeredMembersCount);
+        } else if (Array.isArray(data.registeredMembers)) {
+          this._registeredMembersCount.set(data.registeredMembers.length);
         }
         const openCnt = typeof data.openCount === 'number'
           ? data.openCount
