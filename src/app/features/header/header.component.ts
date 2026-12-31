@@ -6,6 +6,7 @@ import {
   computed,
   ElementRef
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
 import { PackageService } from '../../core/services/package.service';
 import { ServerListService } from '../../core/services/server-list.service';
@@ -58,6 +59,7 @@ import {
     '(document:keydown.escape)': 'onEscapeKey()'
   },
   imports: [
+    NgTemplateOutlet,
     TooltipDirective,
     ImgFallbackDirective,
     FrostedPreloaderComponent,
@@ -143,90 +145,7 @@ import {
           <nav
             [class]="pwaService.isWcoActive() ? 'hidden' : 'hidden 2xl:flex items-center gap-1.5 text-xs font-semibold flex-shrink-0'"
             aria-label="Category navigation">
-            <a
-              href="/"
-              (click)="selectNavTab('all', $event)"
-              [appTooltip]="'header.filterAll' | translate"
-              [class]="!packageService.hasActiveFilters() && !packageService.isServersRoute() ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
-              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
-              <svg lucideHouse class="w-3.5 h-3.5 text-sky-400"></svg>
-              <span>{{ 'header.filterAll' | translate }}</span>
-            </a>
-
-            <a
-              href="/games"
-              (click)="selectNavTab('game', $event)"
-              [appTooltip]="'header.filterGames' | translate"
-              [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
-              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
-              <svg lucideGamepad2 class="w-3.5 h-3.5 text-emerald-400"></svg>
-              <span>{{ 'header.filterGames' | translate }}</span>
-            </a>
-
-            <a
-              href="/mods"
-              (click)="selectNavTab('mod', $event)"
-              [appTooltip]="'header.filterMods' | translate"
-              [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
-              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
-              <svg lucideCpu class="w-3.5 h-3.5 text-sky-400"></svg>
-              <span>{{ 'header.filterMods' | translate }}</span>
-            </a>
-
-            <a
-              href="/texture-packs"
-              (click)="selectNavTab('txp', $event)"
-              [appTooltip]="'header.filterTxp' | translate"
-              [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
-              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
-              <svg lucidePalette class="w-3.5 h-3.5 text-purple-400"></svg>
-              <span>{{ 'header.filterTxp' | translate }}</span>
-            </a>
-
-            <a
-              href="/git"
-              (click)="selectNavTab('git', $event)"
-              [appTooltip]="'header.filterGit' | translate"
-              [class]="!packageService.isServersRoute() && selectedSource() === 'git' ? 'glass-btn-amber text-amber-200' : 'glass-btn text-slate-300 hover:text-white'"
-              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
-              <svg lucideGitBranch class="w-3.5 h-3.5 text-amber-400"></svg>
-              <span>{{ 'header.filterGit' | translate }}</span>
-            </a>
-
-            <a
-              href="/servers"
-              (click)="onServersNavClick($event)"
-              [appTooltip]="'header.filterServers' | translate"
-              [class]="packageService.isServersRoute() ? 'glass-btn-cyan text-cyan-200' : 'glass-btn text-slate-300 hover:text-white'"
-              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
-              <svg lucideServer class="w-3.5 h-3.5 text-cyan-400"></svg>
-              <span>{{ 'header.filterServers' | translate }}</span>
-              @if (serverListService.total().servers > 0) {
-                <span class="px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-200 text-[10px] font-bold font-mono">
-                  {{ serverListService.total().clients }}
-                </span>
-              }
-            </a>
-
-            <button
-              type="button"
-              (click)="selectNavTab('favorites')"
-              [appTooltip]="'header.favoritesFilter' | translate"
-              [class]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? 'glass-btn-rose text-rose-200' : 'glass-btn text-slate-300 hover:text-white'"
-              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
-              <svg
-                lucideHeart
-                class="w-3.5 h-3.5 text-rose-400"
-                [style.fill]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? '#f43f5e' : 'none'"
-                [color]="'#fb7185'">
-              </svg>
-              <span>{{ 'header.favoritesFilter' | translate }}</span>
-              @if (settingsService.favorites().length > 0) {
-                <span class="px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-bold">
-                  {{ settingsService.favorites().length }}
-                </span>
-              }
-            </button>
+            <ng-container *ngTemplateOutlet="categoryNavItems" />
           </nav>
         </div>
 
@@ -691,74 +610,10 @@ import {
 
       <!-- Translucent Frosted-Glass Category Navigation Strip (< 2xl or whenever WCO titlebar overlay is active) -->
       <div
-        [class]="pwaService.isWcoActive() ? 'relative z-10 luanti-wco-no-drag border-t border-white/10 bg-white/[0.02] px-3 sm:px-6 lg:px-8 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full' : 'relative z-10 luanti-wco-no-drag 2xl:hidden border-t border-white/10 bg-white/[0.02] px-3 sm:px-6 lg:px-8 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full'">
-        <a
-          href="/"
-          (click)="selectNavTab('all', $event)"
-          [class]="!packageService.hasActiveFilters() && !packageService.isServersRoute() ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
-          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
-          <svg lucideHouse class="w-3.5 h-3.5 text-sky-400"></svg>
-          <span>{{ 'header.filterAll' | translate }}</span>
-        </a>
-
-        <a
-          href="/games"
-          (click)="selectNavTab('game', $event)"
-          [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
-          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
-          <svg lucideGamepad2 class="w-3.5 h-3.5 text-emerald-400"></svg>
-          <span>{{ 'header.filterGames' | translate }}</span>
-        </a>
-
-        <a
-          href="/mods"
-          (click)="selectNavTab('mod', $event)"
-          [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
-          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
-          <svg lucideCpu class="w-3.5 h-3.5 text-sky-400"></svg>
-          <span>{{ 'header.filterMods' | translate }}</span>
-        </a>
-
-        <a
-          href="/texture-packs"
-          (click)="selectNavTab('txp', $event)"
-          [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
-          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
-          <svg lucidePalette class="w-3.5 h-3.5 text-purple-400"></svg>
-          <span>{{ 'header.filterTxp' | translate }}</span>
-        </a>
-
-        <a
-          href="/git"
-          (click)="selectNavTab('git', $event)"
-          [class]="!packageService.isServersRoute() && selectedSource() === 'git' ? 'glass-btn-amber text-amber-200' : 'glass-btn text-slate-300 hover:text-white'"
-          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
-          <svg lucideGitBranch class="w-3.5 h-3.5 text-amber-400"></svg>
-          <span>{{ 'header.filterGit' | translate }}</span>
-        </a>
-
-        <a
-          href="/servers"
-          (click)="onServersNavClick($event)"
-          [class]="packageService.isServersRoute() ? 'glass-btn-cyan text-cyan-200' : 'glass-btn text-slate-300 hover:text-white'"
-          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
-          <svg lucideServer class="w-3.5 h-3.5 text-cyan-400"></svg>
-          <span>{{ 'header.filterServers' | translate }}</span>
-        </a>
-
-        <button
-          type="button"
-          (click)="selectNavTab('favorites')"
-          [class]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? 'glass-btn-rose text-rose-200' : 'glass-btn text-slate-300 hover:text-white'"
-          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer">
-          <svg
-            lucideHeart
-            class="w-3.5 h-3.5 text-rose-400"
-            [style.fill]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? '#f43f5e' : 'none'"
-            [color]="'#fb7185'">
-          </svg>
-          <span>{{ 'header.favoritesFilter' | translate }} ({{ settingsService.favorites().length }})</span>
-        </button>
+        role="navigation"
+        aria-label="Category navigation"
+        [class]="pwaService.isWcoActive() ? 'relative z-10 luanti-wco-no-drag border-t border-white/10 bg-white/[0.02] px-3 sm:px-6 lg:px-8 py-2 flex items-center gap-1.5 text-xs font-semibold overflow-x-auto no-scrollbar max-w-full' : 'relative z-10 luanti-wco-no-drag 2xl:hidden border-t border-white/10 bg-white/[0.02] px-3 sm:px-6 lg:px-8 py-2 flex items-center gap-1.5 text-xs font-semibold overflow-x-auto no-scrollbar max-w-full'">
+        <ng-container *ngTemplateOutlet="categoryNavItems" />
       </div>
 
       <!-- Mobile / Tablet Hamburger Drawer Menu (< lg or compact WCO titlebar) -->
@@ -889,6 +744,93 @@ import {
         </div>
       }
     </header>
+
+    <ng-template #categoryNavItems>
+      <a
+        href="/"
+        (click)="selectNavTab('all', $event)"
+        [appTooltip]="'header.filterAll' | translate"
+        [class]="!packageService.hasActiveFilters() && !packageService.isServersRoute() ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+        class="px-2.5 py-1.5 rounded-lg transition text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
+        <svg lucideHouse class="w-3.5 h-3.5 text-sky-400"></svg>
+        <span>{{ 'header.filterAll' | translate }}</span>
+      </a>
+
+      <a
+        href="/games"
+        (click)="selectNavTab('game', $event)"
+        [appTooltip]="'header.filterGames' | translate"
+        [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
+        class="px-2.5 py-1.5 rounded-lg transition text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
+        <svg lucideGamepad2 class="w-3.5 h-3.5 text-emerald-400"></svg>
+        <span>{{ 'header.filterGames' | translate }}</span>
+      </a>
+
+      <a
+        href="/mods"
+        (click)="selectNavTab('mod', $event)"
+        [appTooltip]="'header.filterMods' | translate"
+        [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+        class="px-2.5 py-1.5 rounded-lg transition text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
+        <svg lucideCpu class="w-3.5 h-3.5 text-sky-400"></svg>
+        <span>{{ 'header.filterMods' | translate }}</span>
+      </a>
+
+      <a
+        href="/texture-packs"
+        (click)="selectNavTab('txp', $event)"
+        [appTooltip]="'header.filterTxp' | translate"
+        [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
+        class="px-2.5 py-1.5 rounded-lg transition text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
+        <svg lucidePalette class="w-3.5 h-3.5 text-purple-400"></svg>
+        <span>{{ 'header.filterTxp' | translate }}</span>
+      </a>
+
+      <a
+        href="/git"
+        (click)="selectNavTab('git', $event)"
+        [appTooltip]="'header.filterGit' | translate"
+        [class]="!packageService.isServersRoute() && selectedSource() === 'git' ? 'glass-btn-amber text-amber-200' : 'glass-btn text-slate-300 hover:text-white'"
+        class="px-2.5 py-1.5 rounded-lg transition text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
+        <svg lucideGitBranch class="w-3.5 h-3.5 text-amber-400"></svg>
+        <span>{{ 'header.filterGit' | translate }}</span>
+      </a>
+
+      <a
+        href="/servers"
+        (click)="onServersNavClick($event)"
+        [appTooltip]="'header.filterServers' | translate"
+        [class]="packageService.isServersRoute() ? 'glass-btn-cyan text-cyan-200' : 'glass-btn text-slate-300 hover:text-white'"
+        class="px-2.5 py-1.5 rounded-lg transition text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
+        <svg lucideServer class="w-3.5 h-3.5 text-cyan-400"></svg>
+        <span>{{ 'header.filterServers' | translate }}</span>
+        @if (serverListService.total().servers > 0) {
+          <span class="px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-200 text-[10px] font-bold font-mono">
+            {{ serverListService.total().clients }}
+          </span>
+        }
+      </a>
+
+      <button
+        type="button"
+        (click)="selectNavTab('favorites')"
+        [appTooltip]="'header.favoritesFilter' | translate"
+        [class]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? 'glass-btn-rose text-rose-200' : 'glass-btn text-slate-300 hover:text-white'"
+        class="px-2.5 py-1.5 rounded-lg transition text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer">
+        <svg
+          lucideHeart
+          class="w-3.5 h-3.5 text-rose-400"
+          [style.fill]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? '#f43f5e' : 'none'"
+          [color]="'#fb7185'">
+        </svg>
+        <span>{{ 'header.favoritesFilter' | translate }}</span>
+        @if (settingsService.favorites().length > 0) {
+          <span class="px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-bold">
+            {{ settingsService.favorites().length }}
+          </span>
+        }
+      </button>
+    </ng-template>
   `
 })
 export class HeaderComponent {

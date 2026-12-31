@@ -30,7 +30,10 @@ import { preloadAllTranslationLocales } from './core/i18n/translation.service';
 import { LuantiPackage } from './core/models/package.model';
 import { PublicServerEntry, ServerListSnapshot } from './core/models/server.model';
 import { PackageService } from './core/services/package.service';
+import { PwaService } from './core/services/pwa.service';
 import { ServerListService } from './core/services/server-list.service';
+import { SettingsService } from './core/services/settings.service';
+import { HeaderComponent } from './features/header/header.component';
 import { PackageServersSectionComponent } from './features/modal/sections/package-servers-section.component';
 import { ServerCardRowComponent } from './features/servers/server-card-row.component';
 import { ServersPageComponent } from './features/servers/servers-page.component';
@@ -567,5 +570,87 @@ describe('ServerListService & UI Integration', () => {
     pkgSecFixture.detectChanges();
 
     expect(pkgSecFixture.nativeElement.textContent).toContain('Your Land');
+  });
+});
+
+describe('Header WCO & Inline Category Nav Parity', () => {
+  beforeEach(async () => {
+    await preloadAllTranslationLocales();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+  });
+
+  it('renders identical nav item styling, tooltips, and count pill badges in WCO titlebar Row 2 and inline desktop nav', async () => {
+    const snap = normalizeRawServerListSnapshot(
+      RAW_SERVERLIST_FIXTURE,
+      new Date().toISOString(),
+      'edge-cache',
+      false
+    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/servers')) {
+        return new Response(JSON.stringify(snap), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('[]', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    });
+
+    const pwaService = TestBed.inject(PwaService);
+    const settingsService = TestBed.inject(SettingsService);
+    const serverListService = TestBed.inject(ServerListService);
+
+    settingsService.toggleFavorite('SaKeL/everness');
+    settingsService.toggleFavorite('Wuzzy/mineclonia');
+    await serverListService.ensureLoaded();
+
+    pwaService.isWcoActive.set(true);
+    try {
+      const fixture = TestBed.createComponent(HeaderComponent);
+      fixture.detectChanges();
+      const rootEl = fixture.nativeElement as HTMLElement;
+
+      const inlineNav = rootEl.querySelector('nav[aria-label="Category navigation"]') as HTMLElement;
+      const row2Nav = rootEl.querySelector('div.border-t.overflow-x-auto') as HTMLElement;
+      expect(inlineNav).toBeTruthy();
+      expect(row2Nav).toBeTruthy();
+      expect(row2Nav.getAttribute('role')).toBe('navigation');
+      expect(row2Nav.getAttribute('aria-label')).toBe('Category navigation');
+
+      const inlineItems = Array.from(inlineNav.querySelectorAll('a, button'));
+      const row2Items = Array.from(row2Nav.querySelectorAll('a, button'));
+      expect(row2Items.length).toBe(7);
+      expect(inlineItems.length).toBe(7);
+
+      // Identical item classes & count pill badges between inline desktop nav and WCO Row 2
+      row2Items.forEach((el, idx) => {
+        expect(el.className).toBe(inlineItems[idx].className);
+        expect(el.className).toContain('py-1.5');
+      });
+
+      const serversLink = row2Items[5] as HTMLAnchorElement;
+      const serversBadge = serversLink.querySelector('span.bg-cyan-500\\/20');
+      expect(serversBadge).toBeTruthy();
+      expect(serversBadge?.textContent?.trim()).toBe('22');
+
+      const favoritesBtn = row2Items[6] as HTMLButtonElement;
+      const favoritesBadge = favoritesBtn.querySelector('span.bg-rose-500\\/20');
+      expect(favoritesBadge).toBeTruthy();
+      expect(favoritesBadge?.textContent?.trim()).toBe('2');
+      expect(favoritesBtn.textContent).not.toContain('(2)');
+
+      fixture.destroy();
+    } finally {
+      pwaService.isWcoActive.set(false);
+    }
   });
 });
