@@ -193,7 +193,7 @@ import { ServerTableComponent } from './server-table.component';
         <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
           <!-- Fuzzy Search Input -->
           <div class="md:col-span-5 relative">
-            <svg lucideSearch class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true"></svg>
+            <svg lucideSearch class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" aria-hidden="true"></svg>
             <input
               type="search"
               [value]="serverListService.searchQuery()"
@@ -207,7 +207,7 @@ import { ServerTableComponent } from './server-table.component';
                 type="button"
                 (click)="serverListService.setSearchQuery('')"
                 [attr.aria-label]="'header.clearSearch' | translate"
-                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer">
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 text-slate-400 hover:text-white cursor-pointer">
                 <svg lucideX class="w-3.5 h-3.5" aria-hidden="true"></svg>
               </button>
             }

@@ -253,14 +253,23 @@ import { ServerRegionBadgeComponent } from './server-region-badge.component';
 
                 @if (srv.clients_list && srv.clients_list.length > 0) {
                   <div class="relative max-w-sm">
-                    <svg lucideSearch class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true"></svg>
+                    <svg lucideSearch class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" aria-hidden="true"></svg>
                     <input
                       type="search"
                       [value]="playerFilter()"
                       (input)="playerFilter.set($any($event.target).value)"
                       [placeholder]="'servers.filterPlayersPlaceholder' | translate"
-                      class="w-full glass-input rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none"
+                      class="w-full glass-input rounded-xl pl-8 pr-8 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none"
                     />
+                    @if (playerFilter()) {
+                      <button
+                        type="button"
+                        (click)="playerFilter.set('')"
+                        [attr.aria-label]="'header.clearSearch' | translate"
+                        class="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 text-slate-400 hover:text-white cursor-pointer">
+                        <svg lucideX class="w-3.5 h-3.5" aria-hidden="true"></svg>
+                      </button>
+                    }
                   </div>
                   <div class="flex flex-wrap gap-1.5">
                     @for (player of filteredPlayers(); track player) {
@@ -309,14 +318,23 @@ import { ServerRegionBadgeComponent } from './server-region-badge.component';
                 @if (srv.mods && srv.mods.length > 0) {
                   <div class="flex items-center justify-between gap-2 flex-wrap">
                     <div class="relative flex-1 min-w-[180px] max-w-sm">
-                      <svg lucideSearch class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true"></svg>
+                      <svg lucideSearch class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" aria-hidden="true"></svg>
                       <input
                         type="search"
                         [value]="modFilter()"
                         (input)="onModFilterInput($any($event.target).value)"
                         [placeholder]="'servers.filterModsPlaceholder' | translate"
-                        class="w-full glass-input rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none"
+                        class="w-full glass-input rounded-xl pl-8 pr-8 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none"
                       />
+                      @if (modFilter()) {
+                        <button
+                          type="button"
+                          (click)="onModFilterInput('')"
+                          [attr.aria-label]="'header.clearSearch' | translate"
+                          class="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 text-slate-400 hover:text-white cursor-pointer">
+                          <svg lucideX class="w-3.5 h-3.5" aria-hidden="true"></svg>
+                        </button>
+                      }
                     </div>
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <button
