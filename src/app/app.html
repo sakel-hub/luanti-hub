@@ -46,6 +46,15 @@
   </app-back-to-top>
 
   <!-- Modals & Drawers (Angular v22 animate.leave Exit Motion + Code-Split Lazy Chunks via @defer) -->
+  @defer (when serverListService.activeServer() !== null; prefetch on idle) {
+    @if (serverListService.activeServer(); as srv) {
+      <app-server-detail-modal
+        [server]="srv"
+        animate.leave="is-closing">
+      </app-server-detail-modal>
+    }
+  }
+
   @defer (when packageService.activePackage() !== null; prefetch on idle) {
     @if (packageService.activePackage(); as pkg) {
       <app-package-detail-modal
@@ -142,6 +151,9 @@
         </a>
         <a href="/git" (click)="onFooterNavClick($event, 'git')" class="hover:text-sky-400 transition cursor-pointer no-underline">
           {{ 'header.filterGit' | translate }}
+        </a>
+        <a href="/servers" (click)="onFooterServersClick($event)" class="hover:text-cyan-300 transition cursor-pointer no-underline">
+          {{ 'footer.servers' | translate }}
         </a>
         <a href="/setup" (click)="onFooterNavClick($event, 'setup')" class="hover:text-sky-400 transition cursor-pointer no-underline">
           {{ 'footer.inGameSetup' | translate }}

@@ -899,6 +899,12 @@
               (openRelatedPackage)="packageService.openPackageModal($event, true)"
             />
 
+            <app-package-servers-section
+              [pkg]="package"
+              (openServer)="onOpenLiveServerFromPackage($event)"
+              (exploreAllServers)="onExploreAllServersForPackage()"
+            />
+
             <!-- Collapsible Repository README.md Markdown Section (Collapsed by Default, Fetched on Demand) -->
             @if (hasValidGitRepo || renderedReadme() || isHydratingDetails()) {
               <div class="p-4 sm:p-5 rounded-2xl glass-panel space-y-3">

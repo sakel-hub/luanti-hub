@@ -225,6 +225,12 @@ const SECTION_HUB_SEO_MAP: Record<
     description:
       'Direct Git repository releases from Codeberg, Mesehub, GitLab, and GitHub packaged automatically for the Luanti engine.'
   },
+  '/servers': {
+    title: 'Public Luanti Servers — Live Multiplayer Server List | Luanti Hub',
+    breadcrumbName: 'Servers',
+    description:
+      'Browse the live public Luanti server list with fuzzy search, sortable stats, online players, mods, version compatibility, GeoIP regions, and 1-click IP:port copy.'
+  },
   '/setup': {
     title: 'In-Game Repository Setup — Connect Luanti to LuantiHub | Luanti Hub',
     breadcrumbName: 'In-Game Setup',

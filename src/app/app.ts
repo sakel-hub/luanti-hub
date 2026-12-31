@@ -1,8 +1,9 @@
 import { Component, ChangeDetectionStrategy, inject, effect, signal, computed } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { Router, RouterOutlet } from '@angular/router';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { HeaderComponent } from './features/header/header.component';
 import { PackageDetailModalComponent } from './features/modal/package-detail-modal.component';
+import { ServerDetailModalComponent } from './features/servers/server-detail-modal.component';
 import { SubmitModalComponent } from './features/submit/submit-modal.component';
 import { SetupGuideModalComponent } from './features/setup-guide/setup-guide-modal.component';
 import { AuthModalComponent } from './features/auth/auth-modal.component';
@@ -14,6 +15,7 @@ import { LegalModalComponent } from './features/overlays/legal-modal.component';
 import { FrostedPreloaderComponent } from './shared/components/frosted-preloader.component';
 import { BackToTopComponent } from './shared/components/back-to-top.component';
 import { PackageService } from './core/services/package.service';
+import { ServerListService } from './core/services/server-list.service';
 import { PwaService } from './core/services/pwa.service';
 import { AuthService } from './core/services/auth.service';
 import { TranslatePipe } from './core/i18n/translate.pipe';
@@ -32,6 +34,7 @@ import { LucideCheck } from '@lucide/angular';
     TranslatePipe,
     HeaderComponent,
     PackageDetailModalComponent,
+    ServerDetailModalComponent,
     SubmitModalComponent,
     SetupGuideModalComponent,
     AuthModalComponent,
@@ -49,8 +52,10 @@ import { LucideCheck } from '@lucide/angular';
 })
 export class App {
   readonly packageService = inject(PackageService);
+  readonly serverListService = inject(ServerListService);
   readonly pwaService = inject(PwaService);
   readonly authService = inject(AuthService);
+  private readonly router = inject(Router, { optional: true });
   private readonly sanitizer = inject(DomSanitizer);
   readonly currentYear = new Date().getFullYear();
 
@@ -75,6 +80,7 @@ export class App {
   readonly anyOverlayOpen = computed(() =>
     Boolean(
       this.packageService.activePackage() ||
+      this.serverListService.activeServer() ||
       this.packageService.activeVideoTheater() ||
       this.packageService.activeBlogArticle() ||
       this.packageService.activeAuthorUsername() ||
@@ -144,6 +150,17 @@ export class App {
     this.authService.openAccountDeletionFlow();
   }
 
+  onFooterServersClick(event: MouseEvent): void {
+    if (event && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+    }
+    this.packageService.closeAllModals(false);
+    this.serverListService.closeServerDetail(false);
+    if (this.router) {
+      void this.router.navigate(['/servers']).catch(() => {});
+    }
+  }
+
   onFooterNavClick(
     event: MouseEvent,
     target: 'game' | 'mod' | 'txp' | 'git' | 'setup' | 'submit' | 'legal'
@@ -184,6 +201,8 @@ export class App {
           return;
         }
         this.packageService.closePackageModal();
+      } else if (this.serverListService.activeServer()) {
+        this.serverListService.closeServerDetail();
       } else if (this.packageService.isSubmitModalOpen()) {
         this.packageService.closeSubmitModal();
       } else if (this.packageService.isSetupModalOpen()) {

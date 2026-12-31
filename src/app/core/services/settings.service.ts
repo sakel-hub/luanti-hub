@@ -1,4 +1,5 @@
 import { Injectable, computed, effect, signal } from '@angular/core';
+import { ServerViewMode } from '../models/server.model';
 import { enqueueBackgroundSyncMutation } from '../utils/background-sync-outbox';
 
 @Injectable({
@@ -23,6 +24,12 @@ export class SettingsService {
   );
   readonly downloadedPackages = signal<Record<string, number>>({});
   readonly recentlyViewedPackages = signal<string[]>([]);
+  readonly serverViewMode = signal<ServerViewMode>('cards');
+  readonly serverAutoRefresh = signal<boolean>(true);
+  readonly favoriteServers = signal<string[]>([]);
+  readonly favoriteServerSet = computed<Set<string>>(
+    () => new Set(this.favoriteServers().map(id => id.toLowerCase()))
+  );
   readonly notificationsEnabled = signal<boolean>(false);
   readonly notifyModeration = signal<boolean>(true);
   readonly notifyAdminQueue = signal<boolean>(true);
@@ -53,6 +60,9 @@ export class SettingsService {
     this.persistKeyEffect('lh_favorites_owner_uid', () => this.favoritesOwnerUserId());
     this.persistKeyEffect('lh_downloaded_packages', () => JSON.stringify(this.downloadedPackages()));
     this.persistKeyEffect('lh_recently_viewed_v1', () => JSON.stringify(this.recentlyViewedPackages()));
+    this.persistKeyEffect('lh_server_view_mode', () => this.serverViewMode());
+    this.persistKeyEffect('lh_server_auto_refresh', () => String(this.serverAutoRefresh()));
+    this.persistKeyEffect('lh_favorite_servers', () => JSON.stringify(this.favoriteServers()));
     this.persistKeyEffect('lh_notification_prefs', () =>
       JSON.stringify({
         enabled: this.notificationsEnabled(),
@@ -188,6 +198,31 @@ export class SettingsService {
             )
           ).slice(0, 30);
           this.recentlyViewedPackages.set(validViews);
+        }
+      }
+
+      const savedServerView = localStorage.getItem('lh_server_view_mode');
+      if (savedServerView === 'cards' || savedServerView === 'table') {
+        this.serverViewMode.set(savedServerView);
+      }
+
+      const savedServerAutoRefresh = localStorage.getItem('lh_server_auto_refresh');
+      if (savedServerAutoRefresh === 'true' || savedServerAutoRefresh === 'false') {
+        this.serverAutoRefresh.set(savedServerAutoRefresh === 'true');
+      }
+
+      const savedFavServers = localStorage.getItem('lh_favorite_servers');
+      if (savedFavServers) {
+        const parsedFavServers = JSON.parse(savedFavServers);
+        if (Array.isArray(parsedFavServers)) {
+          const validServers = Array.from(
+            new Set(
+              parsedFavServers
+                .filter((id: unknown): id is string => typeof id === 'string' && id.includes(':') && id.trim().length > 2)
+                .map(id => id.trim().toLowerCase())
+            )
+          );
+          this.favoriteServers.set(validServers);
         }
       }
     } catch {
@@ -412,5 +447,32 @@ export class SettingsService {
         // Queue for W3C Background Sync / online replay
         queueFavoriteMutation();
       });
+  }
+
+  setServerViewMode(mode: ServerViewMode): void {
+    this.serverViewMode.set(mode === 'table' ? 'table' : 'cards');
+  }
+
+  setServerAutoRefresh(enabled: boolean): void {
+    this.serverAutoRefresh.set(Boolean(enabled));
+  }
+
+  isFavoriteServer(serverId: string): boolean {
+    if (!serverId) return false;
+    return this.favoriteServerSet().has(serverId.trim().toLowerCase());
+  }
+
+  toggleFavoriteServer(serverId: string): boolean {
+    const key = String(serverId || '').trim().toLowerCase();
+    if (!key) return false;
+    let added = false;
+    this.favoriteServers.update(curr => {
+      if (curr.some(id => id.toLowerCase() === key)) {
+        return curr.filter(id => id.toLowerCase() !== key);
+      }
+      added = true;
+      return [...curr, key];
+    });
+    return added;
   }
 }

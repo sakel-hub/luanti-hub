@@ -198,3 +198,13 @@ WHERE provider = 'contentdb'
   AND LOWER(id) NOT IN (SELECT DISTINCT LOWER(package_id) FROM user_favorites)
   AND LOWER(id) NOT IN (SELECT DISTINCT LOWER(package_id) FROM package_daily_downloads);
 
+-- 13. Public Server List Snapshot Table (Idempotent)
+CREATE TABLE IF NOT EXISTS server_list_snapshots (
+    id TEXT PRIMARY KEY,
+    fetched_at DATETIME NOT NULL,
+    total_servers INTEGER NOT NULL DEFAULT 0,
+    total_clients INTEGER NOT NULL DEFAULT 0,
+    snapshot_json TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+

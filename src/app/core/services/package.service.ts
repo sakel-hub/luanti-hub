@@ -198,6 +198,8 @@ export class PackageService {
   private readonly _latestBlogPost = this.swimlanesStore._latestBlogPost;
   private readonly _activeBlogArticle = this.overlayNav._activeBlogArticle;
   private readonly _promoClockTick = this.swimlanesStore._promoClockTick;
+  private readonly _isServersRoute = signal<boolean>(false);
+  private openedPackageOverExternalRoute = false;
 
   private searchDebounceTimer: any = null;
   private bootCacheSyncTimer: any = null;
@@ -301,6 +303,7 @@ export class PackageService {
   readonly adminPromotions = this.swimlanesStore.adminPromotions;
   readonly latestBlogPost = this.swimlanesStore.latestBlogPost;
   readonly activeBlogArticle = this.overlayNav.activeBlogArticle;
+  readonly isServersRoute = this._isServersRoute.asReadonly();
   readonly activePromotions = this.swimlanesStore.activePromotions;
   readonly activeHeroPromotions = this.swimlanesStore.activeHeroPromotions;
   readonly activePromotionalRows = this.swimlanesStore.activePromotionalRows;
@@ -2478,9 +2481,32 @@ export class PackageService {
   private syncStateFromUrl(rawUrl: string): void {
     const [pathPart, queryPart] = rawUrl.split('?');
     const path = pathPart || '/';
+    const isServersRoute = path === '/servers' || path.startsWith('/servers/');
+    this._isServersRoute.set(isServersRoute);
     const isAnalyticsRoute = path.startsWith('/analytics');
     const wasAnalytics = this.wasOnAnalyticsRoute;
     this.wasOnAnalyticsRoute = isAnalyticsRoute;
+
+    if (isServersRoute) {
+      this.initialUrlSynced = true;
+      this.pendingRoutePackage = null;
+      this.pendingRouteBlogModal = false;
+      this._activeAuthorUsername.set(null);
+      this._activeBlogArticle.set(null);
+      this._isSubmitModalOpen.set(false);
+      this._isSetupModalOpen.set(false);
+      this._isLegalModalOpen.set(false);
+      this.authService.closeProfileDrawer(false);
+      if (!this.openedPackageOverExternalRoute) {
+        this._activePackage.set(null);
+      }
+      this.seoService?.updateStaticRoute(
+        'Public Luanti Servers — Live Multiplayer Server List',
+        'Browse the live public Luanti server list with fuzzy search, sortable stats, online players, mods, version compatibility, GeoIP regions, and 1-click IP:port copy.',
+        '/servers'
+      );
+      return;
+    }
 
     const isCategoryRoute =
       path === '/games' ||
@@ -5437,6 +5463,7 @@ export class PackageService {
    * cleanly deselects the previous primary tab.
    */
   selectPrimaryNavTab(tab: 'all' | 'game' | 'mod' | 'txp' | 'git' | 'favorites'): void {
+    this.openedPackageOverExternalRoute = false;
     this.saveCurrentCatalogScrollPosition();
     this.closeAllModals(false);
     this._selectedSwimlane.set(null);
@@ -5820,6 +5847,7 @@ export class PackageService {
     this._visibleCount.set(PAGE_SIZE);
 
     if (navigateToRoot) {
+      this.openedPackageOverExternalRoute = false;
       this.modalOpenRequestSeq++;
       this.inAppModalHistoryDepth = 0;
       this.pendingRoutePackage = null;
@@ -10019,6 +10047,11 @@ export class PackageService {
     }
   }
 
+  openPackageModalOverCurrentRoute(pkg: LuantiPackage): void {
+    this.openedPackageOverExternalRoute = true;
+    this.openPackageModal(pkg, false);
+  }
+
   closePackageModal(updateUrl = true, restorePrevious = true): void {
     this.modalOpenRequestSeq++;
     this.pendingRoutePackage = null;
@@ -10027,6 +10060,17 @@ export class PackageService {
       delete (window as any).__LUANTI_INITIAL_PACKAGE__;
     }
     this._activePackage.set(null);
+    if (this.openedPackageOverExternalRoute) {
+      this.openedPackageOverExternalRoute = false;
+      if (this._isServersRoute()) {
+        this.seoService?.updateStaticRoute(
+          'Public Luanti Servers — Live Multiplayer Server List',
+          'Browse the live public Luanti server list with fuzzy search, sortable stats, online players, mods, version compatibility, GeoIP regions, and 1-click IP:port copy.',
+          '/servers'
+        );
+      }
+      return;
+    }
     const prevAuthor = this.returnToAuthorAfterPackageModal;
     this.returnToAuthorAfterPackageModal = null;
     if (restorePrevious && prevAuthor) {

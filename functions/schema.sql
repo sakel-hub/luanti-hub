@@ -288,3 +288,13 @@ CREATE INDEX IF NOT EXISTS idx_reports_pkg ON moderation_reports(package_id);
 CREATE INDEX IF NOT EXISTS idx_reports_lower_pkg_status ON moderation_reports(LOWER(package_id), status);
 CREATE INDEX IF NOT EXISTS idx_users_lower_trim_display ON users(LOWER(TRIM(display_name)));
 CREATE INDEX IF NOT EXISTS idx_reviews_lower_pkg_rating ON reviews(LOWER(package_id), rating);
+
+-- 14. Public Server List Snapshot Fallback & Cold-Start Persistence
+CREATE TABLE IF NOT EXISTS server_list_snapshots (
+    id TEXT PRIMARY KEY,
+    fetched_at DATETIME NOT NULL,
+    total_servers INTEGER NOT NULL DEFAULT 0,
+    total_clients INTEGER NOT NULL DEFAULT 0,
+    snapshot_json TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);

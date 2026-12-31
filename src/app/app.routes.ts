@@ -4,6 +4,9 @@ import { CatalogComponent } from './features/catalog/catalog.component';
 const loadAnalyticsPage = () =>
   import('./features/analytics/analytics-page.component').then(m => m.AnalyticsPageComponent);
 
+const loadServersPage = () =>
+  import('./features/servers/servers-page.component').then(m => m.ServersPageComponent);
+
 export const routes: Routes = [
   {
     path: '',
@@ -24,6 +27,10 @@ export const routes: Routes = [
   {
     path: 'git',
     component: CatalogComponent
+  },
+  {
+    path: 'servers',
+    loadComponent: loadServersPage
   },
   {
     path: 'analytics',

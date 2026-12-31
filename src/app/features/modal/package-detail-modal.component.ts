@@ -55,8 +55,12 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { TranslationService } from '../../core/i18n/translation.service';
 import { ThemeIconComponent } from '../../shared/components/theme-icon.component';
 import { PackageDependenciesSectionComponent } from './sections/package-dependencies-section.component';
+import { PackageServersSectionComponent } from './sections/package-servers-section.component';
 import { PackageReviewsSectionComponent } from './sections/package-reviews-section.component';
 import { PackageReleasesSectionComponent } from './sections/package-releases-section.component';
+import { ServerListService } from '../../core/services/server-list.service';
+import { Router } from '@angular/router';
+import { PublicServerEntry } from '../../core/models/server.model';
 import {
   getExternalHostLabel as resolveExternalHostLabel,
   getSafeExternalHref as resolveSafeExternalHref,
@@ -117,6 +121,7 @@ import {
     TranslatePipe,
     ThemeIconComponent,
     PackageDependenciesSectionComponent,
+    PackageServersSectionComponent,
     PackageReviewsSectionComponent,
     PackageReleasesSectionComponent,
     LucideX,
@@ -160,6 +165,8 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
   readonly settingsService = inject(SettingsService);
   readonly pwaService = inject(PwaService);
   readonly authService = inject(AuthService);
+  private readonly serverListService = inject(ServerListService);
+  private readonly router = inject(Router, { optional: true });
   private readonly i18n = inject(TranslationService);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly ngZone = inject(NgZone);
@@ -215,6 +222,30 @@ export class PackageDetailModalComponent implements OnInit, OnChanges, AfterView
 
   toggleReverseDependencies(): void {
     this.reverseDepsManualOverride.set(!this.isReverseDepsExpanded());
+  }
+
+  onOpenLiveServerFromPackage(srv: PublicServerEntry): void {
+    this.packageService.closePackageModal(false, false);
+    this.serverListService.openServerDetail(srv, false);
+    if (this.router && !this.packageService.isServersRoute()) {
+      void this.router.navigate(['/servers'], { queryParams: { server: srv.id } }).catch(() => {});
+    }
+  }
+
+  onExploreAllServersForPackage(): void {
+    const pkg = this.packageService.activePackage() || this.package;
+    this.packageService.closePackageModal(false, false);
+    if (pkg.type === 'game') {
+      this.serverListService.setGameFilter(pkg.name, false);
+      this.serverListService.setModFilter('', false);
+    } else {
+      this.serverListService.setGameFilter('all', false);
+      this.serverListService.setModFilter(pkg.name, false);
+    }
+    if (this.router) {
+      const qp = pkg.type === 'game' ? { game: pkg.name } : { mod: pkg.name };
+      void this.router.navigate(['/servers'], { queryParams: qp }).catch(() => {});
+    }
   }
 
   readonly compatibleGames = computed(() => {

@@ -53,6 +53,7 @@ export async function onRequestGet(context: { request: Request; env: Env }) {
     { loc: `${origin}/mods`, priority: '0.9', changefreq: 'daily' },
     { loc: `${origin}/texture-packs`, priority: '0.9', changefreq: 'daily' },
     { loc: `${origin}/git`, priority: '0.9', changefreq: 'daily' },
+    { loc: `${origin}/servers`, priority: '0.9', changefreq: 'hourly' },
     { loc: `${origin}/author/SaKeL`, priority: '0.9', changefreq: 'daily' },
     { loc: `${origin}/blog`, priority: '0.8', changefreq: 'daily' },
     { loc: `${origin}/setup`, priority: '0.9', changefreq: 'monthly' },

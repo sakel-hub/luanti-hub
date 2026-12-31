@@ -42,6 +42,18 @@
       }
     },
     {
+      "name": "public-servers-api",
+      "urls": [
+        "/api/servers"
+      ],
+      "cacheConfig": {
+        "maxSize": 5,
+        "maxAge": "10m",
+        "strategy": "freshness",
+        "timeout": "3s"
+      }
+    },
+    {
       "name": "packages-api",
       "urls": [
         "https://content.luanti.org/api/packages/**",

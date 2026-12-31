@@ -26,6 +26,7 @@ export class SeoService {
     '/mods',
     '/texture-packs',
     '/git',
+    '/servers',
     '/blog',
     '/setup',
     '/submit',

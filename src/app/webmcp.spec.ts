@@ -8,6 +8,8 @@ import {
   GlobalErrorHandler
 } from './core/services/global-error-handler.service';
 import { PackageService } from './core/services/package.service';
+import { ServerListService } from './core/services/server-list.service';
+import { PublicServerEntry } from './core/models/server.model';
 import { provideLuantiWebMcpTools } from './core/services/webmcp.tools';
 
 interface RegisteredToolRecord {
@@ -240,9 +242,94 @@ describe('provideLuantiWebMcpTools', () => {
       resetFilters: resetFiltersSpy
     };
 
+    const serverFixtures: PublicServerEntry[] = [
+      {
+        id: 'your-land.de:30000',
+        rank: 1,
+        address: 'your-land.de',
+        port: 30000,
+        display_address: 'your-land.de:30000',
+        name: 'Your Land',
+        description: 'Survival adventure server',
+        url: 'https://your-land.de',
+        clients: 18,
+        clients_max: 50,
+        clients_top: 40,
+        pop_v: 15,
+        clients_list: ['Alice'],
+        version: '5.18.1',
+        proto_min: 37,
+        proto_max: 52,
+        gameid: 'minetest',
+        mapgen: 'valleys',
+        privs: 'interact,shout',
+        privs_list: ['interact', 'shout'],
+        mods: ['everness'],
+        creative: false,
+        damage: true,
+        pvp: true,
+        password: false,
+        dedicated: true,
+        rollback: true,
+        can_see_far_names: false,
+        uptime: 86400,
+        game_time: 864000,
+        ping: 0.042,
+        lag: 0.1,
+        geo_continent: 'EU'
+      },
+      {
+        id: 'na.example.org:30000',
+        rank: 2,
+        address: 'na.example.org',
+        port: 30000,
+        display_address: 'na.example.org:30000',
+        name: 'NA Empty Test',
+        description: 'Empty sandbox',
+        url: null,
+        clients: 0,
+        clients_max: 20,
+        clients_top: 2,
+        pop_v: 0,
+        clients_list: [],
+        version: '5.17.0',
+        proto_min: 37,
+        proto_max: 52,
+        gameid: 'mineclonia',
+        mapgen: 'v7',
+        privs: null,
+        privs_list: [],
+        mods: null,
+        creative: true,
+        damage: false,
+        pvp: false,
+        password: false,
+        dedicated: null,
+        rollback: null,
+        can_see_far_names: null,
+        uptime: null,
+        game_time: null,
+        ping: 0.12,
+        lag: null,
+        geo_continent: 'NA'
+      }
+    ];
+
+    const serverListServiceStub = {
+      servers: signal(serverFixtures).asReadonly(),
+      total: signal({ servers: 2, clients: 18 }).asReadonly(),
+      ensureLoaded: vi.fn(async () => {}),
+      searchServersQuick: vi.fn((q: string, limit = 10) =>
+        serverFixtures
+          .filter(s => s.name.toLowerCase().includes(q.toLowerCase()))
+          .slice(0, limit)
+      )
+    };
+
     TestBed.configureTestingModule({
       providers: [
         { provide: PackageService, useValue: packageServiceStub },
+        { provide: ServerListService, useValue: serverListServiceStub },
         provideLuantiWebMcpTools()
       ]
     });
@@ -290,7 +377,8 @@ describe('provideLuantiWebMcpTools', () => {
     expect(Array.from(registered.keys())).toEqual([
       'search_luanti_packages',
       'get_luanti_package_details',
-      'navigate_luanti_catalog'
+      'navigate_luanti_catalog',
+      'search_luanti_servers'
     ]);
 
     expect(registered.get('search_luanti_packages')?.tool.annotations).toEqual({
@@ -304,6 +392,10 @@ describe('provideLuantiWebMcpTools', () => {
     expect(registered.get('navigate_luanti_catalog')?.tool.annotations).toEqual({
       readOnlyHint: false,
       consequentialHint: false
+    });
+    expect(registered.get('search_luanti_servers')?.tool.annotations).toEqual({
+      readOnlyHint: true,
+      untrustedContentHint: true
     });
 
     const signals = Array.from(registered.values()).map((entry) => entry.signal);
@@ -454,5 +546,45 @@ describe('provideLuantiWebMcpTools', () => {
     );
     expect(resetRes).toEqual({ ok: true, action: 'reset_filters' });
     expect(resetFiltersSpy).toHaveBeenCalledWith(true, true);
+  });
+
+  it('filters live servers in search_luanti_servers and respects AbortSignal', async () => {
+    Object.defineProperty(navigator, 'modelContext', {
+      configurable: true,
+      value: {
+        registerTool: (tool: RegisteredToolRecord['tool'], options?: { signal?: AbortSignal }) => {
+          registered.set(tool.name, { tool, signal: options?.signal });
+          return Promise.resolve();
+        }
+      }
+    });
+
+    setupTestBedWithPackageStub();
+    const serversTool = registered.get('search_luanti_servers')!.tool;
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const abortedRes = JSON.parse(
+      String(await serversTool.execute({ query: 'Your' }, { signal: aborted.signal }))
+    );
+    expect(abortedRes).toMatchObject({ ok: false, aborted: true, servers: [] });
+
+    const okController = new AbortController();
+    const res = JSON.parse(
+      String(
+        await serversTool.execute(
+          { region: 'EU', hasPlayers: true, limit: 5 },
+          { signal: okController.signal }
+        )
+      )
+    );
+    expect(res.ok).toBe(true);
+    expect(res.count).toBe(1);
+    expect(res.servers[0]).toMatchObject({
+      name: 'Your Land',
+      address: 'your-land.de:30000',
+      region: 'EU',
+      ping_ms: 42
+    });
   });
 });

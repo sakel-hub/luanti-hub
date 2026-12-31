@@ -6,6 +6,7 @@ import {
 } from '@angular/core';
 import { LuantiPackage, isRegisteredGitCommunityPackage } from '../models/package.model';
 import { PackageService } from './package.service';
+import { ServerListService } from './server-list.service';
 
 const MIN_SEARCH_LIMIT = 1;
 const DEFAULT_SEARCH_LIMIT = 10;
@@ -106,6 +107,34 @@ const navigateLuantiCatalogSchema = {
     }
   },
   required: ['action'],
+  additionalProperties: false
+} as const;
+
+const searchLuantiServersSchema = {
+  type: 'object',
+  properties: {
+    query: {
+      type: 'string',
+      description: 'Fuzzy search query matched against server name, address, game, version, mods, online players, and description.'
+    },
+    game: {
+      type: 'string',
+      description: 'Optional game ID filter (for example "mineclonia", "minetest", or "voxelibre").'
+    },
+    region: {
+      type: 'string',
+      enum: ['all', 'EU', 'NA', 'AS', 'SA', 'OC', 'AF'],
+      description: 'Optional GeoIP continent filter.'
+    },
+    hasPlayers: {
+      type: 'boolean',
+      description: 'When true, return only servers with at least 1 online player.'
+    },
+    limit: {
+      type: 'integer',
+      description: 'Maximum number of servers to return (1 to 25, defaults to 10).'
+    }
+  },
   additionalProperties: false
 } as const;
 
@@ -338,6 +367,69 @@ export function provideLuantiWebMcpTools(): EnvironmentProviders {
             selectedSource: packageService.selectedSource(),
             selectedTag: packageService.selectedTag(),
             searchInput: packageService.searchInput()
+          });
+        }
+      }
+    ]),
+    provideExperimentalWebMcpTools([
+      {
+        name: 'search_luanti_servers',
+        description:
+          'Search live public Luanti multiplayer servers by fuzzy query, game ID, GeoIP continent region, or active players.',
+        inputSchema: searchLuantiServersSchema,
+        annotations: {
+          readOnlyHint: true,
+          untrustedContentHint: true
+        },
+        execute: async (args, client) => {
+          if (client.signal.aborted) {
+            return JSON.stringify({ ok: false, aborted: true, servers: [] });
+          }
+          const serverListService = inject(ServerListService);
+          await serverListService.ensureLoaded(client.signal);
+          if (client.signal.aborted) {
+            return JSON.stringify({ ok: false, aborted: true, servers: [] });
+          }
+
+          const limit = clampLimit(args.limit);
+          const query = String(args.query || '').trim();
+          const gameFilter = String(args.game || '').trim().toLowerCase();
+          const regionFilter = args.region && args.region !== 'all' ? args.region : null;
+          const hasPlayers = Boolean(args.hasPlayers);
+
+          const pool = query
+            ? serverListService.searchServersQuick(query, 100)
+            : serverListService.servers();
+
+          const matched = pool
+            .filter(srv => {
+              if (gameFilter && srv.gameid.toLowerCase() !== gameFilter) return false;
+              if (regionFilter && srv.geo_continent !== regionFilter) return false;
+              if (hasPlayers && srv.clients <= 0) return false;
+              return true;
+            })
+            .slice(0, limit)
+            .map(srv => ({
+              id: srv.id,
+              name: srv.name,
+              address: srv.display_address,
+              clients: srv.clients,
+              clients_max: srv.clients_max,
+              version: srv.version,
+              gameid: srv.gameid,
+              region: srv.geo_continent,
+              ping_ms: srv.ping !== null ? Math.round(srv.ping * 1000) : null,
+              mods_count: srv.mods ? srv.mods.length : null,
+              password: srv.password,
+              url: srv.url
+            }));
+
+          return JSON.stringify({
+            ok: true,
+            totalOnlinePlayers: serverListService.total().clients,
+            totalServers: serverListService.total().servers,
+            count: matched.length,
+            servers: matched
           });
         }
       }

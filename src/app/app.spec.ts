@@ -3431,7 +3431,7 @@ supported_games = minetest_game, voxelibre
     expect(secondNavRow.className).not.toContain('bg-slate-950/80');
 
     const navButtons = Array.from(secondNavRow.querySelectorAll('a, button'));
-    expect(navButtons.length).toBe(6);
+    expect(navButtons.length).toBe(7); // All, Games, Mods, Texture Packs, Git, Servers, Favorites
     expect(navButtons[0].className).toContain('glass-btn-sky');
     expect(navButtons[1].className).toContain('glass-btn');
 

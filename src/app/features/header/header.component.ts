@@ -3,12 +3,17 @@ import {
   ChangeDetectionStrategy,
   inject,
   signal,
+  computed,
   ElementRef
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { PackageService } from '../../core/services/package.service';
+import { ServerListService } from '../../core/services/server-list.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { PwaService } from '../../core/services/pwa.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LuantiPackage } from '../../core/models/package.model';
+import { PublicServerEntry } from '../../core/models/server.model';
 import { TranslationService } from '../../core/i18n/translation.service';
 import { LocaleId } from '../../core/i18n/translation.types';
 import { TooltipDirective } from '../../shared/directives/tooltip.directive';
@@ -40,7 +45,8 @@ import {
   LucideMenu,
   LucideShare2,
   LucideCopy,
-  LucideExternalLink
+  LucideExternalLink,
+  LucideServer
 } from '@lucide/angular';
 
 @Component({
@@ -80,7 +86,8 @@ import {
     LucideMenu,
     LucideShare2,
     LucideCopy,
-    LucideExternalLink
+    LucideExternalLink,
+    LucideServer
   ],
   template: `
     <!-- Reusable Standard Modal/Sidebar Backdrop Blur for Mobile Hamburger Menu -->
@@ -140,7 +147,7 @@ import {
               href="/"
               (click)="selectNavTab('all', $event)"
               [appTooltip]="'header.filterAll' | translate"
-              [class]="!packageService.hasActiveFilters() ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="!packageService.hasActiveFilters() && !packageService.isServersRoute() ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucideHouse class="w-3.5 h-3.5 text-sky-400"></svg>
               <span>{{ 'header.filterAll' | translate }}</span>
@@ -150,7 +157,7 @@ import {
               href="/games"
               (click)="selectNavTab('game', $event)"
               [appTooltip]="'header.filterGames' | translate"
-              [class]="selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucideGamepad2 class="w-3.5 h-3.5 text-emerald-400"></svg>
               <span>{{ 'header.filterGames' | translate }}</span>
@@ -160,7 +167,7 @@ import {
               href="/mods"
               (click)="selectNavTab('mod', $event)"
               [appTooltip]="'header.filterMods' | translate"
-              [class]="selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucideCpu class="w-3.5 h-3.5 text-sky-400"></svg>
               <span>{{ 'header.filterMods' | translate }}</span>
@@ -170,7 +177,7 @@ import {
               href="/texture-packs"
               (click)="selectNavTab('txp', $event)"
               [appTooltip]="'header.filterTxp' | translate"
-              [class]="selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucidePalette class="w-3.5 h-3.5 text-purple-400"></svg>
               <span>{{ 'header.filterTxp' | translate }}</span>
@@ -180,22 +187,37 @@ import {
               href="/git"
               (click)="selectNavTab('git', $event)"
               [appTooltip]="'header.filterGit' | translate"
-              [class]="selectedSource() === 'git' ? 'glass-btn-amber text-amber-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="!packageService.isServersRoute() && selectedSource() === 'git' ? 'glass-btn-amber text-amber-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
               <svg lucideGitBranch class="w-3.5 h-3.5 text-amber-400"></svg>
               <span>{{ 'header.filterGit' | translate }}</span>
+            </a>
+
+            <a
+              href="/servers"
+              (click)="onServersNavClick($event)"
+              [appTooltip]="'header.filterServers' | translate"
+              [class]="packageService.isServersRoute() ? 'glass-btn-cyan text-cyan-200' : 'glass-btn text-slate-300 hover:text-white'"
+              class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer no-underline">
+              <svg lucideServer class="w-3.5 h-3.5 text-cyan-400"></svg>
+              <span>{{ 'header.filterServers' | translate }}</span>
+              @if (serverListService.total().servers > 0) {
+                <span class="px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-200 text-[10px] font-bold font-mono">
+                  {{ serverListService.total().clients }}
+                </span>
+              }
             </a>
 
             <button
               type="button"
               (click)="selectNavTab('favorites')"
               [appTooltip]="'header.favoritesFilter' | translate"
-              [class]="packageService.showFavoritesOnly() ? 'glass-btn-rose text-rose-200' : 'glass-btn text-slate-300 hover:text-white'"
+              [class]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? 'glass-btn-rose text-rose-200' : 'glass-btn text-slate-300 hover:text-white'"
               class="px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
               <svg
                 lucideHeart
                 class="w-3.5 h-3.5 text-rose-400"
-                [style.fill]="packageService.showFavoritesOnly() ? '#f43f5e' : 'none'"
+                [style.fill]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? '#f43f5e' : 'none'"
                 [color]="'#fb7185'">
               </svg>
               <span>{{ 'header.favoritesFilter' | translate }}</span>
@@ -208,15 +230,19 @@ import {
           </nav>
         </div>
 
-        <!-- Center: Elastic Debounced Search Input -->
-        <search class="flex-1 min-w-[72px] sm:min-w-[110px] md:min-w-[140px] max-w-xl mx-1 sm:mx-2.5 relative">
+        <!-- Center: Elastic Debounced Search Input + Rich Grouped Omnibox Results -->
+        <search (click)="$event.stopPropagation()" class="flex-1 min-w-[72px] sm:min-w-[110px] md:min-w-[140px] max-w-xl mx-1 sm:mx-2.5 relative">
           <div class="relative">
             <input
               type="search"
-              [value]="searchInput()"
+              [value]="activeSearchValue()"
               (input)="onSearchInput($event)"
-              [placeholder]="'header.searchPlaceholder' | translate"
-              [attr.aria-label]="'header.searchPlaceholder' | translate"
+              (focus)="onSearchFocus()"
+              (keydown)="onSearchKeyDown($event)"
+              [placeholder]="(packageService.isServersRoute() ? 'header.searchServersPlaceholder' : 'header.searchPlaceholder') | translate"
+              [attr.aria-label]="(packageService.isServersRoute() ? 'header.searchServersPlaceholder' : 'header.searchPlaceholder') | translate"
+              [attr.aria-expanded]="showRichSearchDropdown()"
+              [attr.aria-controls]="showRichSearchDropdown() ? 'rich-omnibox-listbox' : null"
               [appTooltip]="'header.searchTooltip' | translate"
               appTooltipShortcut="/"
               autocorrect="off"
@@ -229,7 +255,7 @@ import {
             <div class="absolute inset-y-0 left-0 pl-2.5 sm:pl-3 flex items-center pointer-events-none text-slate-400">
               <svg lucideSearch class="w-3.5 h-3.5 sm:w-4 sm:h-4"></svg>
             </div>
-            @if (searchInput()) {
+            @if (activeSearchValue()) {
               <button
                 type="button"
                 (click)="clearSearch()"
@@ -239,6 +265,139 @@ import {
               </button>
             }
           </div>
+
+          @if (showRichSearchDropdown()) {
+            @let groups = groupedSearchResults();
+            <div
+              id="rich-omnibox-listbox"
+              role="listbox"
+              aria-label="Rich search results"
+              class="absolute left-0 right-0 mt-2 rounded-2xl glass-dropdown py-2 z-50 max-h-[70vh] overflow-y-auto space-y-2 shadow-2xl">
+              @if (groups.games.length > 0) {
+                <div>
+                  <div class="px-3 py-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                    <span class="flex items-center gap-1.5">
+                      <svg lucideGamepad2 class="w-3 h-3" aria-hidden="true"></svg>
+                      {{ 'header.richSearchGames' | translate }}
+                    </span>
+                    <button type="button" (click)="viewAllSearchCategory('game')" class="text-slate-400 hover:text-white cursor-pointer">
+                      {{ 'header.richSearchViewAll' | translate }} →
+                    </button>
+                  </div>
+                  @for (pkg of groups.games; track pkg.id; let i = $index) {
+                    @let flatIdx = i;
+                    <button
+                      type="button"
+                      role="option"
+                      [attr.aria-selected]="activeSearchIndex() === flatIdx"
+                      (click)="openOmniboxPackage(pkg)"
+                      [class]="activeSearchIndex() === flatIdx ? 'bg-white/10 text-white' : 'text-slate-200 hover:bg-white/5'"
+                      class="w-full px-3 py-1.5 flex items-center gap-2.5 text-left text-xs transition cursor-pointer">
+                      <img [src]="pkg.thumbnail || '/logo.svg'" appImgFallback [alt]="pkg.title" class="w-7 h-7 rounded-lg object-cover bg-slate-900 flex-shrink-0" />
+                      <div class="min-w-0 flex-1">
+                        <div class="font-semibold truncate">{{ pkg.title }}</div>
+                        <div class="text-[10px] text-slate-400 truncate">{{ pkg.author }} · {{ pkg.short_desc }}</div>
+                      </div>
+                    </button>
+                  }
+                </div>
+              }
+
+              @if (groups.mods.length > 0) {
+                <div class="border-t border-white/10 pt-1.5">
+                  <div class="px-3 py-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                    <span class="flex items-center gap-1.5">
+                      <svg lucideCpu class="w-3 h-3" aria-hidden="true"></svg>
+                      {{ 'header.richSearchMods' | translate }}
+                    </span>
+                    <button type="button" (click)="viewAllSearchCategory('mod')" class="text-slate-400 hover:text-white cursor-pointer">
+                      {{ 'header.richSearchViewAll' | translate }} →
+                    </button>
+                  </div>
+                  @for (pkg of groups.mods; track pkg.id; let i = $index) {
+                    @let flatIdx = groups.games.length + i;
+                    <button
+                      type="button"
+                      role="option"
+                      [attr.aria-selected]="activeSearchIndex() === flatIdx"
+                      (click)="openOmniboxPackage(pkg)"
+                      [class]="activeSearchIndex() === flatIdx ? 'bg-white/10 text-white' : 'text-slate-200 hover:bg-white/5'"
+                      class="w-full px-3 py-1.5 flex items-center gap-2.5 text-left text-xs transition cursor-pointer">
+                      <img [src]="pkg.thumbnail || '/logo.svg'" appImgFallback [alt]="pkg.title" class="w-7 h-7 rounded-lg object-cover bg-slate-900 flex-shrink-0" />
+                      <div class="min-w-0 flex-1">
+                        <div class="font-semibold truncate">{{ pkg.title }}</div>
+                        <div class="text-[10px] text-slate-400 truncate">{{ pkg.author }} · {{ pkg.name }}</div>
+                      </div>
+                    </button>
+                  }
+                </div>
+              }
+
+              @if (groups.txps.length > 0) {
+                <div class="border-t border-white/10 pt-1.5">
+                  <div class="px-3 py-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-purple-300">
+                    <span class="flex items-center gap-1.5">
+                      <svg lucidePalette class="w-3 h-3" aria-hidden="true"></svg>
+                      {{ 'header.richSearchTxp' | translate }}
+                    </span>
+                    <button type="button" (click)="viewAllSearchCategory('txp')" class="text-slate-400 hover:text-white cursor-pointer">
+                      {{ 'header.richSearchViewAll' | translate }} →
+                    </button>
+                  </div>
+                  @for (pkg of groups.txps; track pkg.id; let i = $index) {
+                    @let flatIdx = groups.games.length + groups.mods.length + i;
+                    <button
+                      type="button"
+                      role="option"
+                      [attr.aria-selected]="activeSearchIndex() === flatIdx"
+                      (click)="openOmniboxPackage(pkg)"
+                      [class]="activeSearchIndex() === flatIdx ? 'bg-white/10 text-white' : 'text-slate-200 hover:bg-white/5'"
+                      class="w-full px-3 py-1.5 flex items-center gap-2.5 text-left text-xs transition cursor-pointer">
+                      <img [src]="pkg.thumbnail || '/logo.svg'" appImgFallback [alt]="pkg.title" class="w-7 h-7 rounded-lg object-cover bg-slate-900 flex-shrink-0" />
+                      <div class="min-w-0 flex-1">
+                        <div class="font-semibold truncate">{{ pkg.title }}</div>
+                        <div class="text-[10px] text-slate-400 truncate">{{ pkg.author }}</div>
+                      </div>
+                    </button>
+                  }
+                </div>
+              }
+
+              @if (groups.servers.length > 0) {
+                <div class="border-t border-white/10 pt-1.5">
+                  <div class="px-3 py-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                    <span class="flex items-center gap-1.5">
+                      <svg lucideServer class="w-3 h-3" aria-hidden="true"></svg>
+                      {{ 'header.richSearchServers' | translate }}
+                    </span>
+                    <button type="button" (click)="viewAllSearchCategory('servers')" class="text-slate-400 hover:text-white cursor-pointer">
+                      {{ 'header.richSearchViewAll' | translate }} →
+                    </button>
+                  </div>
+                  @for (srv of groups.servers; track srv.id; let i = $index) {
+                    @let flatIdx = groups.games.length + groups.mods.length + groups.txps.length + i;
+                    <button
+                      type="button"
+                      role="option"
+                      [attr.aria-selected]="activeSearchIndex() === flatIdx"
+                      (click)="openOmniboxServer(srv)"
+                      [class]="activeSearchIndex() === flatIdx ? 'bg-white/10 text-white' : 'text-slate-200 hover:bg-white/5'"
+                      class="w-full px-3 py-1.5 flex items-center justify-between gap-2.5 text-left text-xs transition cursor-pointer">
+                      <div class="min-w-0 flex-1">
+                        <div class="font-semibold truncate text-white">{{ srv.name }}</div>
+                        <div class="text-[10px] font-mono text-slate-400 truncate">
+                          {{ srv.display_address }} · {{ srv.gameid }} · v{{ srv.version }}
+                        </div>
+                      </div>
+                      <span class="text-[10px] font-mono font-bold text-emerald-300 flex-shrink-0">
+                        {{ srv.clients }}/{{ srv.clients_max }}
+                      </span>
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          }
         </search>
 
         <!-- Right: Actions, Language, Profile & Mobile Hamburger Toggle -->
@@ -536,7 +695,7 @@ import {
         <a
           href="/"
           (click)="selectNavTab('all', $event)"
-          [class]="!packageService.hasActiveFilters() ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="!packageService.hasActiveFilters() && !packageService.isServersRoute() ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucideHouse class="w-3.5 h-3.5 text-sky-400"></svg>
           <span>{{ 'header.filterAll' | translate }}</span>
@@ -545,7 +704,7 @@ import {
         <a
           href="/games"
           (click)="selectNavTab('game', $event)"
-          [class]="selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'game' ? 'glass-btn-emerald text-emerald-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucideGamepad2 class="w-3.5 h-3.5 text-emerald-400"></svg>
           <span>{{ 'header.filterGames' | translate }}</span>
@@ -554,7 +713,7 @@ import {
         <a
           href="/mods"
           (click)="selectNavTab('mod', $event)"
-          [class]="selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'mod' ? 'glass-btn-sky text-sky-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucideCpu class="w-3.5 h-3.5 text-sky-400"></svg>
           <span>{{ 'header.filterMods' | translate }}</span>
@@ -563,7 +722,7 @@ import {
         <a
           href="/texture-packs"
           (click)="selectNavTab('txp', $event)"
-          [class]="selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="!packageService.isServersRoute() && selectedSource() === 'all' && selectedType() === 'txp' ? 'glass-btn-purple text-purple-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucidePalette class="w-3.5 h-3.5 text-purple-400"></svg>
           <span>{{ 'header.filterTxp' | translate }}</span>
@@ -572,21 +731,30 @@ import {
         <a
           href="/git"
           (click)="selectNavTab('git', $event)"
-          [class]="selectedSource() === 'git' ? 'glass-btn-amber text-amber-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="!packageService.isServersRoute() && selectedSource() === 'git' ? 'glass-btn-amber text-amber-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
           <svg lucideGitBranch class="w-3.5 h-3.5 text-amber-400"></svg>
           <span>{{ 'header.filterGit' | translate }}</span>
         </a>
 
+        <a
+          href="/servers"
+          (click)="onServersNavClick($event)"
+          [class]="packageService.isServersRoute() ? 'glass-btn-cyan text-cyan-200' : 'glass-btn text-slate-300 hover:text-white'"
+          class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer no-underline">
+          <svg lucideServer class="w-3.5 h-3.5 text-cyan-400"></svg>
+          <span>{{ 'header.filterServers' | translate }}</span>
+        </a>
+
         <button
           type="button"
           (click)="selectNavTab('favorites')"
-          [class]="packageService.showFavoritesOnly() ? 'glass-btn-rose text-rose-200' : 'glass-btn text-slate-300 hover:text-white'"
+          [class]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? 'glass-btn-rose text-rose-200' : 'glass-btn text-slate-300 hover:text-white'"
           class="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer">
           <svg
             lucideHeart
             class="w-3.5 h-3.5 text-rose-400"
-            [style.fill]="packageService.showFavoritesOnly() ? '#f43f5e' : 'none'"
+            [style.fill]="!packageService.isServersRoute() && packageService.showFavoritesOnly() ? '#f43f5e' : 'none'"
             [color]="'#fb7185'">
           </svg>
           <span>{{ 'header.favoritesFilter' | translate }} ({{ settingsService.favorites().length }})</span>
@@ -725,18 +893,27 @@ import {
 })
 export class HeaderComponent {
   readonly packageService = inject(PackageService);
+  readonly serverListService = inject(ServerListService);
   readonly settingsService = inject(SettingsService);
   readonly pwaService = inject(PwaService);
   readonly authService = inject(AuthService);
   readonly translationService = inject(TranslationService);
+  private readonly router = inject(Router, { optional: true });
   private readonly hostEl = inject(ElementRef<HTMLElement>);
 
   readonly searchInput = this.packageService.searchInput;
+  readonly activeSearchValue = computed(() =>
+    this.packageService.isServersRoute()
+      ? this.serverListService.searchQuery()
+      : this.packageService.searchInput()
+  );
   readonly selectedType = this.packageService.selectedType;
   readonly selectedSource = this.packageService.selectedSource;
   readonly currentLocale = this.translationService.currentLocale;
   readonly supportedLocales = this.translationService.supportedLocales;
 
+  readonly isSearchDropdownOpen = signal<boolean>(false);
+  readonly activeSearchIndex = signal<number>(-1);
   readonly isLanguageMenuOpen = signal<boolean>(false);
   readonly isSettingsMenuOpen = signal<boolean>(false);
   readonly isKofiMenuOpen = signal<boolean>(false);
@@ -747,7 +924,76 @@ export class HeaderComponent {
   readonly confirmingClearCache = signal<boolean>(false);
   private clearCacheConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 
+  readonly groupedSearchResults = computed(() => {
+    const q = this.activeSearchValue().trim().toLowerCase();
+    if (q.length < 2) {
+      return { games: [] as LuantiPackage[], mods: [] as LuantiPackage[], txps: [] as LuantiPackage[], servers: [] as PublicServerEntry[], total: 0 };
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const rankedGames: Array<{ pkg: LuantiPackage; score: number }> = [];
+    const rankedMods: Array<{ pkg: LuantiPackage; score: number }> = [];
+    const rankedTxps: Array<{ pkg: LuantiPackage; score: number }> = [];
+
+    const pkgs = this.packageService.packages();
+    for (let i = 0; i < pkgs.length; i++) {
+      const p = pkgs[i];
+      if (!p || p.status === 'delisted') continue;
+      const title = (p.title || '').toLowerCase();
+      const name = (p.name || '').toLowerCase();
+      const author = (p.author || '').toLowerCase();
+      const desc = (p.short_desc || '').toLowerCase();
+      const hay = `${title} ${name} ${author} ${desc}`;
+
+      let score = 0;
+      let allMatched = true;
+      for (const tok of tokens) {
+        if (!hay.includes(tok)) {
+          allMatched = false;
+          break;
+        }
+        if (title === tok || name === tok) score += 120;
+        else if (title.startsWith(tok) || name.startsWith(tok)) score += 80;
+        else if (title.includes(tok) || name.includes(tok)) score += 50;
+        else if (author.includes(tok)) score += 30;
+        else score += 10;
+      }
+      if (!allMatched) continue;
+      if (title === q || name === q) score += 60;
+
+      if (p.type === 'game') rankedGames.push({ pkg: p, score });
+      else if (p.type === 'txp') rankedTxps.push({ pkg: p, score });
+      else rankedMods.push({ pkg: p, score });
+    }
+
+    const pickTop = (list: Array<{ pkg: LuantiPackage; score: number }>, limit: number) =>
+      list
+        .sort((a, b) => b.score - a.score || (b.pkg.downloads || 0) - (a.pkg.downloads || 0))
+        .slice(0, limit)
+        .map(item => item.pkg);
+
+    const games = pickTop(rankedGames, 4);
+    const mods = pickTop(rankedMods, 4);
+    const txps = pickTop(rankedTxps, 3);
+    const servers = this.serverListService.searchServersQuick(q, 5);
+    return {
+      games,
+      mods,
+      txps,
+      servers,
+      total: games.length + mods.length + txps.length + servers.length
+    };
+  });
+
+  readonly showRichSearchDropdown = computed(
+    () =>
+      this.isSearchDropdownOpen() &&
+      this.activeSearchValue().trim().length >= 2 &&
+      this.groupedSearchResults().total > 0
+  );
+
   onDocumentClick(event: MouseEvent): void {
+    this.isSearchDropdownOpen.set(false);
+    this.activeSearchIndex.set(-1);
     if (!this.isLanguageMenuOpen() && !this.isSettingsMenuOpen() && !this.isKofiMenuOpen() && !this.isMobileMenuOpen()) return;
     const target = event.target as Node | null;
     if (target && !this.hostEl.nativeElement.contains(target)) {
@@ -765,6 +1011,8 @@ export class HeaderComponent {
   }
 
   onEscapeKey(): void {
+    this.isSearchDropdownOpen.set(false);
+    this.activeSearchIndex.set(-1);
     this.isLanguageMenuOpen.set(false);
     this.isSettingsMenuOpen.set(false);
     this.isKofiMenuOpen.set(false);
@@ -781,6 +1029,7 @@ export class HeaderComponent {
       event.preventDefault();
     }
     this.isMobileMenuOpen.set(false);
+    this.serverListService.closeServerDetail(false);
     this.packageService.resetFilters(true);
   }
 
@@ -801,6 +1050,7 @@ export class HeaderComponent {
       this.onHomeClick();
       return;
     }
+    this.serverListService.closeServerDetail(false);
     this.packageService.closeAllModals(false);
     this.packageService.selectPrimaryNavTab(tab);
   }
@@ -863,13 +1113,116 @@ export class HeaderComponent {
     this.isMobileMenuOpen.set(false);
   }
 
+  onServersNavClick(event?: MouseEvent): void {
+    if (event && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+    }
+    this.isMobileMenuOpen.set(false);
+    this.isSearchDropdownOpen.set(false);
+    this.packageService.closeAllModals(false);
+    this.serverListService.closeServerDetail(false);
+    if (this.router) {
+      void this.router.navigate(['/servers']).catch(() => {});
+    }
+  }
+
+  onSearchFocus(): void {
+    this.isSearchDropdownOpen.set(true);
+    if (this.activeSearchValue().trim().length >= 1) {
+      void this.serverListService.ensureLoaded();
+    }
+  }
+
+  onSearchKeyDown(event: KeyboardEvent): void {
+    if (!this.showRichSearchDropdown()) return;
+    const g = this.groupedSearchResults();
+    const total = g.total;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      this.activeSearchIndex.update(i => (i + 1) % total);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      this.activeSearchIndex.update(i => (i <= 0 ? total - 1 : i - 1));
+    } else if (event.key === 'Enter') {
+      const idx = this.activeSearchIndex();
+      if (idx < 0 || idx >= total) {
+        this.isSearchDropdownOpen.set(false);
+        return;
+      }
+      event.preventDefault();
+      const pkgs = [...g.games, ...g.mods, ...g.txps];
+      if (idx < pkgs.length) {
+        this.openOmniboxPackage(pkgs[idx]);
+      } else {
+        this.openOmniboxServer(g.servers[idx - pkgs.length]);
+      }
+    } else if (event.key === 'Escape') {
+      this.isSearchDropdownOpen.set(false);
+      this.activeSearchIndex.set(-1);
+    }
+  }
+
+  openOmniboxPackage(pkg: LuantiPackage): void {
+    this.isSearchDropdownOpen.set(false);
+    this.activeSearchIndex.set(-1);
+    if (this.packageService.isServersRoute()) {
+      this.packageService.openPackageModalOverCurrentRoute(pkg);
+    } else {
+      this.packageService.openPackageModal(pkg, true);
+    }
+  }
+
+  openOmniboxServer(srv: PublicServerEntry): void {
+    this.isSearchDropdownOpen.set(false);
+    this.activeSearchIndex.set(-1);
+    this.packageService.closeAllModals(false);
+    this.serverListService.openServerDetail(srv, false);
+    if (this.router && !this.packageService.isServersRoute()) {
+      void this.router.navigate(['/servers'], { queryParams: { server: srv.id } }).catch(() => {});
+    }
+  }
+
+  viewAllSearchCategory(category: 'game' | 'mod' | 'txp' | 'servers'): void {
+    const q = this.activeSearchValue().trim();
+    this.isSearchDropdownOpen.set(false);
+    this.activeSearchIndex.set(-1);
+    if (category === 'servers') {
+      this.serverListService.setSearchQuery(q, false);
+      this.packageService.closeAllModals(false);
+      if (this.router) {
+        void this.router.navigate(['/servers'], { queryParams: { q: q || null } }).catch(() => {});
+      }
+      return;
+    }
+    this.packageService.selectPrimaryNavTab(category);
+    if (q) {
+      this.packageService.setSearchQuery(q);
+    }
+  }
+
   onSearchInput(event: Event): void {
     const input = event.target as HTMLInputElement;
-    this.packageService.setSearchQuery(input.value);
+    const val = input.value;
+    this.activeSearchIndex.set(-1);
+    this.isSearchDropdownOpen.set(val.trim().length >= 2);
+    if (val.trim().length >= 2) {
+      void this.serverListService.ensureLoaded();
+    }
+    if (this.packageService.isServersRoute()) {
+      this.serverListService.setSearchQuery(val, true);
+    } else {
+      this.packageService.setSearchQuery(val);
+    }
   }
 
   clearSearch(): void {
-    this.packageService.setSearchQuery('');
+    this.isSearchDropdownOpen.set(false);
+    this.activeSearchIndex.set(-1);
+    if (this.packageService.isServersRoute()) {
+      this.serverListService.setSearchQuery('', true);
+    } else {
+      this.packageService.setSearchQuery('');
+    }
   }
 
   async onCheckUpdates(event?: MouseEvent): Promise<void> {
